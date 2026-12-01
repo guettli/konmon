@@ -487,3 +487,90 @@ cases:
         conditions:
           - {type: Ready, status: "True", reason: SecretSynced, message: secret synced}
     expect: []
+
+  - name: kstatus Reconciling and Stalled are healthy when False
+    resource: gitrepos.fleet.cattle.io
+    object:
+      metadata: {name: repo, namespace: fleet-default}
+      status:
+        conditions:
+          - {type: Reconciling, status: "False"}
+          - {type: Stalled, status: "False"}
+    expect: []
+
+  - name: kstatus Stalled=True is reported, also in a Rancher group
+    resource: gitrepos.fleet.cattle.io
+    object:
+      metadata: {name: repo, namespace: fleet-default}
+      status:
+        conditions:
+          - {type: Stalled, status: "True", reason: Stalled, message: git clone failed}
+    expect:
+      - {condition: Stalled, message: 'Condition Stalled=True Stalled "git clone failed"'}
+
+  - name: kstatus Stalled outside of Rancher
+    resource: kustomizations.kustomize.toolkit.fluxcd.io
+    object:
+      metadata: {name: apps, namespace: flux-system}
+      status:
+        conditions:
+          - {type: Ready, status: "True"}
+          - {type: Reconciling, status: "False"}
+          - {type: Stalled, status: "False"}
+    expect: []
+
+  - name: Rancher steps are healthy when True
+    resource: clusters.management.cattle.io
+    object:
+      metadata: {name: c-82jdq}
+      status:
+        conditions:
+          - {type: Pending, status: "True"}
+          - {type: Waiting, status: "True"}
+          - {type: Updated, status: "True"}
+          - {type: InitialRolesPopulated, status: "True"}
+          - {type: NoMemoryPressure, status: "True"}
+          - {type: PreBootstrapped, status: "Unknown"}
+    expect: []
+
+  - name: Rancher conditions which are False or Unknown with a message are reported
+    resource: clusters.provisioning.cattle.io
+    object:
+      metadata: {name: prd, namespace: fleet-default}
+      status:
+        conditions:
+          - {type: Updated, status: "False", reason: Error, message: "cluster agent disconnected"}
+          - {type: PreBootstrapped, status: "Unknown", message: "waiting for bootstrap"}
+    expect:
+      - {condition: Updated, message: 'Condition Updated=False Error "cluster agent disconnected"'}
+      - {condition: PreBootstrapped, message: 'Condition PreBootstrapped=Unknown  "waiting for bootstrap"'}
+
+  - name: Rancher fleet and RBAC steps
+    resource: globalroles.management.cattle.io
+    object:
+      metadata: {name: admin}
+      status:
+        conditions:
+          - {type: ClusterRoleExists, status: "True", reason: ClusterRoleExists, message: cattle-globalrole-admin created}
+    expect: []
+
+  - name: Rancher drivers which are switched off
+    resource: nodedrivers.management.cattle.io
+    object:
+      metadata: {name: amazonec2}
+      status:
+        conditions:
+          - {type: Active, status: "False"}
+          - {type: Inactive, status: "True"}
+    expect:
+      - {condition: Active}
+
+  - name: Unknown polarity outside of Rancher groups is unchanged
+    resource: widgets.notcattle.io
+    object:
+      metadata: {name: w}
+      status:
+        conditions:
+          - {type: Pending, status: "True"}
+    expect:
+      - {condition: Pending}

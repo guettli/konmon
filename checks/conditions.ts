@@ -109,6 +109,10 @@ const positivePrefixes = ["Created"];
 const negativeAnyResource = [
   "Error", // an Error condition is only interesting when not False
   "HasErrors", // True means errors (e.g. k8s.keycloak.org)
+  // kstatus "abnormal-true" conditions (Flux, Fleet, Config Connector, ...):
+  // False is the normal state. Reconciling=True is work in progress.
+  "Reconciling",
+  "Stalled",
   "Suspended", // e.g. agents.x-k8s.io sandboxes; added after the port from check-conditions
 ];
 
@@ -201,6 +205,12 @@ const ignore: RegExp[] = [
   // ignores it too; added after the port from check-conditions.)
   /horizontalpodautoscalers ScalingLimited=True TooFewReplicas/,
 
+  // Rancher: switched-off drivers are a choice, not a problem.
+  /(nodedrivers|kontainerdrivers) Inactive=/,
+  // Rancher: PreBootstrapped stays Unknown without reason and message on
+  // every cluster (also "local"). With a message it is still reported.
+  /^clusters PreBootstrapped=Unknown  ""$/,
+
   // Tigera / Calico operator
   /tigerastatuses Progressing=False AllObjectsAvailable/,
   /installations Progressing=False AllObjectsAvailable/,
@@ -233,8 +243,18 @@ function taught(rules: Record<string, Rules>, resource: string, t: string): "Tru
   return undefined;
 }
 
-function positive(resource: string, t: string): boolean {
+// Groups whose conditions are steps which are True once done (Rancher:
+// "Pending=True", "Waiting=True", "InitialRolesPopulated=True"). Rancher
+// shows a problem as False (or Unknown with a message), and its UI treats
+// True as healthy. A type which is unhealthy when True (negative(), e.g.
+// Stalled) is still reported, unless "No" negates it (NoMemoryPressure).
+function trueIsDoneGroup(group: string): boolean {
+  return group === "cattle.io" || group.endsWith(".cattle.io");
+}
+
+function positive(resource: string, group: string, t: string): boolean {
   return (
+    (trueIsDoneGroup(group) && (t.startsWith("No") || !negative(resource, t))) ||
     positiveAnyResource.includes(t) ||
     (positiveByResource[resource] ?? []).includes(t) ||
     positiveSuffixes.some((s) => t.endsWith(s)) ||
@@ -366,7 +386,7 @@ export default defineCheck({
       if (healthy === "skip" || healthy === status) continue;
       if (healthy === undefined) {
         if (typesToSkip.includes(type)) continue;
-        if (status === "True" && positive(resource, type)) continue;
+        if (status === "True" && positive(resource, ctx.resource.group, type)) continue;
         if (status === "False" && negative(resource, type)) continue;
       }
       const reason = typeof c.reason === "string" ? c.reason : "";
