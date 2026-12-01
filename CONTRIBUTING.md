@@ -4,12 +4,17 @@ Thanks! Reports of false positives and ideas for checks are as welcome as code: 
 
 ## Development
 
+Needs Go and [mise](https://mise.jdx.dev) (it installs node, shellcheck, prek and betterleaks in the versions of `mise.toml`):
+
 ```console
-make check   # the same as CI: tests, golangci-lint, actionlint, govulncheck, shellcheck,
-             # generated docs, tsc and prettier for the TypeScript checks
-make fmt     # format Go and TypeScript
-make docs    # regenerate docs/cli and the table of core checks in docs/checks.md
-make e2e     # deploy/ on a kind cluster (needs kind and docker)
+mise install         # once, and after a change of mise.toml
+prek install         # optional: the git hooks of prek.toml (secrets)
+mise run check       # the same as CI: tests, release builds, golangci-lint, actionlint,
+                     # govulncheck, shellcheck, generated docs, tsc and prettier
+mise run fmt         # format Go and TypeScript
+mise run docs        # regenerate docs/cli and the table of core checks in docs/checks.md
+mise run e2e         # deploy/ on a kind cluster (needs kind and docker)
+mise tasks           # all tasks
 ```
 
 Layout:
@@ -32,7 +37,7 @@ Layout:
 1. Write `checks/NAME.ts`. The header comment starts with `// Reports …`: its first sentence becomes the description in [docs/checks.md](docs/checks.md). See [Writing checks](docs/checks.md#writing-checks).
 2. Add `checks/NAME.test.yaml` with healthy and unhealthy cases. Think of states which look broken but are normal (scale to zero, rollouts, completed Jobs): core checks alert, they must not cry wolf.
 3. Code ported from another project: name it in the header comment and in [NOTICE](NOTICE), and check that its license allows it.
-4. `make docs check`, then try it on a real cluster: `go run . check --context <ctx> NAME`.
+4. `mise run docs`, `mise run check`, then try it on a real cluster: `go run . check --context <ctx> NAME`.
 
 ## Tests against real data
 
