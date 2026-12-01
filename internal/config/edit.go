@@ -231,6 +231,15 @@ func (e *Editor) Config() (*Config, error) {
 	return Parse(data, e.path)
 }
 
+// Revert sets the content to data, the file as it was on disk, and writes
+// data as it is: not formatted again like Save.
+func (e *Editor) Revert(data []byte) error {
+	if err := e.load(data, false); err != nil {
+		return err
+	}
+	return e.write(data)
+}
+
 // Save checks the content and writes the file atomically.
 func (e *Editor) Save() error {
 	data, err := e.Bytes()
@@ -240,6 +249,10 @@ func (e *Editor) Save() error {
 	if _, err := Parse(data, e.path); err != nil {
 		return fmt.Errorf("not saved, the result is invalid: %w", err)
 	}
+	return e.write(data)
+}
+
+func (e *Editor) write(data []byte) error {
 	tmp, err := os.CreateTemp(filepath.Dir(e.path), ".konmon-*.yaml")
 	if err != nil {
 		return err

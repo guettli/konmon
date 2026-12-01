@@ -77,9 +77,10 @@ One key decides, without Enter (in a terminal; from a pipe, the answers are line
 
 - **t**, **f**, **b** teach the polarity of the condition for this resource type: `True` is healthy, `False` is healthy, or both (informational, `ignoreTypes`). **T**, **F**, **B** teach it for all resources (`*`).
 - **1**-**9** ignore with that scope, each with the number of findings it hides. The rule has no expiry.
-- **s** snoozes: an ignore rule with `until`, after 7 days (`--snooze-for`). **k** keeps a real problem (`acknowledged:`, still alerts, not asked again).
-- The rules get a comment like `triage 2026-12-01: ignored`. **c** right after it replaces it with your own (a line: why it is fine, a ticket). **u** undoes the last answer and asks about its group again.
-- **?** shows the objects and, with `--from-db`/`--use-db`, the condition history. **n**, Enter or space: next group. **q** or Ctrl-C quits; the answers so far are saved.
+- **s** snoozes: an ignore rule with `until`, after 7 days (`--snooze-for`, a number of days or a date). **k** keeps a real problem (`acknowledged:`, still alerts, not asked again).
+- The rules get a comment like `triage 2026-12-01: ignored`. **c** replaces it with your own (a line: why it is fine, a ticket). **u** undoes the last answer and asks about its group again. Both act on the last answer, which the menu names, e.g. `u) undo the last answer: Ignored these findings everywhere [1/7]`.
+- **?** shows the objects and, with `--from-db`/`--use-db`, the condition history. **n** or space: next group. **q** or Ctrl-C quits; the answers so far are saved.
+- Enter is no answer, so the habit "3, Enter" does not skip the next group. Of a paste only the first key counts.
 - An ignore rule which hides only part of a group (only one object) leaves the rest open: triage asks about them next. The counts leave out what earlier answers already hide. `konmon triage orphaned --config konmon.yaml` walks the orphans one by one, each with its own reason (like `korphan ignore`, but into the config file, not as an annotation in the cluster; the annotation `korphan.guettli.github.io/ignore` still works).
 - Same flags as `konmon check` (`-n`, `--category`, check names), or `--from-db` to triage the findings of a running konmon.
 - With history (`--from-db`, or `--use-db` for a live run), triage ranks condition findings and says why. It is deliberately cautious, it only hints:

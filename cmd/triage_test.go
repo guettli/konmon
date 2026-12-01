@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -476,7 +477,9 @@ func TestTriageUndo(t *testing.T) {
 	input := strings.Join([]string{"T", "u", "u", "3", "u", "k", "c", "ticket 1", "n"}, "\n") + "\n"
 	out := runTriage(t, path, input, stalled, degraded)
 	for _, want := range []string{
-		"Added to conditions.*.healthyWhenTrue: Degraded. u) undo",
+		"Added to conditions.*.healthyWhenTrue: Degraded (for ALL resources). u) undo",
+		"u) undo the last answer: Taught Degraded healthyWhenTrue (for ALL resources) [1/2]",
+		"c) comment or u) undo the last answer: Ignored these findings everywhere [1/2]",
 		"Undone.",
 		"Nothing to undo.",
 		"Saved 1 change",
@@ -532,25 +535,50 @@ func TestTriageRawKeys(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "konmon.yaml")
 	f := conditionFinding("a", "w1", "Stalled", "True", "Waiting")
 	g := conditionFinding("a", "w2", "Degraded", "True", "Broken")
-	// Groups: Degraded, Other, Stalled. An arrow key (ESC [ A) is one
-	// unknown answer, space is next, ä is one unknown answer, F teaches Other for all resources,
-	// Ctrl-C quits (k after it is not read).
 	s, out := newTriage(t, path, "", f, g, conditionFinding("a", "w3", "Other", "True", "X"))
-	keys := bytes.NewReader([]byte("\x1b[A \xc3\xa4F\x03k"))
-	s.in = bufio.NewReader(keys)
-	s.rawKey = s.in.ReadByte
+	// What one read of the terminal returns. Groups: Degraded, Other,
+	// Stalled. An arrow key (ESC [ A) is one unknown answer, space is next,
+	// ä is one unknown answer, Enter is no answer, of a paste only the
+	// first key counts (F teaches Other for all resources), Ctrl-C quits
+	// (k after it is not read).
+	reads := []string{"\x1b[A", " ", "\xc3\xa4", "\r", "Fkk", "\x03", "k"}
+	s.rawKey = func() (byte, error) {
+		if len(reads) == 0 {
+			return 0, io.EOF
+		}
+		s.in = bufio.NewReader(strings.NewReader(reads[0]))
+		reads = reads[1:]
+		return s.in.ReadByte()
+	}
 	if err := s.run(); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Unknown answer that key.", "conditions.*.healthyWhenFalse: Other", "Saved 1 change"} {
+	for _, want := range []string{"conditions.*.healthyWhenFalse: Other (for ALL resources)", "Saved 1 change"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
 	}
-	if strings.Count(out.String(), "Unknown answer") != 2 {
-		t.Errorf("the rest of the escape sequence is taken as answers:\n%s", out)
+	if n := strings.Count(out.String(), "Unknown answer that key."); n != 2 {
+		t.Errorf("%d unknown answers, want 2:\n%s", n, out)
 	}
-	if strings.Contains(out.String(), "Kept") {
-		t.Errorf("Ctrl-C does not quit:\n%s", out)
+	if strings.Contains(out.String(), "Kept") || len(reads) != 1 {
+		t.Errorf("a pasted key is taken, or Ctrl-C does not quit:\n%s", out)
+	}
+}
+
+// Undo back to the start writes the file as it was, not formatted again.
+func TestTriageUndoKeepsTheFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "konmon.yaml")
+	orig := "# mine\nignore:\n    - check: orphaned   # spaced\n      comment: fine\n\n    - check: x\n      comment: y\n"
+	if err := os.WriteFile(path, []byte(orig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := runTriage(t, path, "1\nu\nq\n", conditionFinding("a", "w1", "Ready", "False", "Down"),
+		conditionFinding("a", "w2", "Stalled", "True", "Waiting"))
+	if !strings.Contains(out, "No changes.") {
+		t.Errorf("output:\n%s", out)
+	}
+	if data, _ := os.ReadFile(path); string(data) != orig {
+		t.Errorf("the file changed:\n%s", data)
 	}
 }

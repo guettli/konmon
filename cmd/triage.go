@@ -344,6 +344,9 @@ type triageSession struct {
 	// snooze is the length of a snooze (--snooze-for); "": 7d.
 	snooze string
 	last   *lastAnswer // nil: nothing to undo
+	// original is the config file when the session started: an undo back
+	// to it writes it as it was.
+	original []byte
 }
 
 var errQuit = errors.New("quit")
@@ -367,6 +370,9 @@ func (t *triageSession) run() error {
 	if len(groups) == 0 {
 		t.printf("No findings to triage.\n")
 		return nil
+	}
+	if data, err := os.ReadFile(t.editor.Path()); err == nil {
+		t.original = data
 	}
 	t.printf("%s in %s. Answers are saved to %s after each decision.\n", plural(len(t.all), "finding"), plural(len(groups), "group"), t.editor.Path())
 	if t.hist == nil {
@@ -414,6 +420,7 @@ func (u *undoError) Error() string { return "undo" }
 // lastAnswer is the answer which u undoes and c comments.
 type lastAnswer struct {
 	group  int
+	what   string // e.g. "Ignored only a/w1 [3/9]"
 	before []byte // the content of the config file before it
 	// list and rule: the rule it added to the list ignore or acknowledged;
 	// "" for a taught polarity, which has no comment.
@@ -539,14 +546,14 @@ func (t *triageSession) askGroup(i, total int, g *triageGroup) (again bool, err 
 			}
 			t.printf("  %d) %-60s hides %d%s\n", i+1, r.label, r.count, extra)
 		}
-		last := ""
+		t.printf("  s) snooze %s   k) keep (real problem)   ?) details   n) next   q) quit\n", t.snoozeFor())
 		if t.last != nil {
+			c := ""
 			if t.last.list != "" {
-				last = "   c) comment the last answer"
+				c = "c) comment or "
 			}
-			last += "   u) undo it"
+			t.printf("  %su) undo the last answer: %s\n", c, t.last.what)
 		}
-		t.printf("  s) snooze %s   k) keep (real problem)   ?) details   n) next%s   q) quit\n", t.snoozeFor(), last)
 	}
 	menu()
 	for {
@@ -560,7 +567,7 @@ func (t *triageSession) askGroup(i, total int, g *triageGroup) (again bool, err 
 				t.printf("  Only conditions findings can be taught.\n")
 				continue
 			}
-			return false, t.teach(i, g, answer)
+			return false, t.teach(i, total, g, answer)
 		case "1", "2", "3", "4", "5", "6", "7", "8", "9":
 			n, _ := strconv.Atoi(answer)
 			if n > len(rungs) {
@@ -569,18 +576,18 @@ func (t *triageSession) askGroup(i, total int, g *triageGroup) (again bool, err 
 			}
 			rule := rungs[n-1].rule
 			rule.Comment = t.autoComment("ignored")
-			return true, t.addRule(i, "ignore", &rule, "Ignored "+rungs[n-1].label)
+			return true, t.addRule(i, total, "ignore", &rule, "Ignored "+rungs[n-1].label)
 		case "i":
 			t.printf("  Press the number of what to ignore, 1-%d.\n", len(rungs))
 		case "s":
 			rule := groupRule(g)
 			rule.Until = t.snoozeUntil()
 			rule.Comment = t.autoComment("snoozed")
-			return false, t.addRule(i, "ignore", &rule, "Snoozed until "+rule.Until)
+			return false, t.addRule(i, total, "ignore", &rule, "Snoozed until "+rule.Until)
 		case "k":
 			rule := groupRule(g)
 			rule.Comment = t.autoComment("kept, a real problem")
-			return false, t.addRule(i, "acknowledged", &rule, "Kept: still reported and alerted, triage does not ask again")
+			return false, t.addRule(i, total, "acknowledged", &rule, "Kept: still reported and alerted, triage does not ask again")
 		case "c":
 			if err := t.commentLast(); err != nil {
 				return false, err
@@ -620,11 +627,17 @@ func (t *triageSession) autoComment(what string) string {
 	return "triage " + t.now.UTC().Format(time.DateOnly) + ": " + what
 }
 
-// snoozeFor is the length of a snooze, as typed.
-func (t *triageSession) snoozeFor() string { return cmp.Or(t.snooze, "7d") }
+// snoozeFor is the length of a snooze, as typed: 7d, or until a date.
+func (t *triageSession) snoozeFor() string {
+	s := cmp.Or(t.snooze, "7d")
+	if strings.Contains(s, "-") {
+		return "until " + s
+	}
+	return s
+}
 
 func (t *triageSession) snoozeUntil() string {
-	until, err := parseUntil(t.snoozeFor(), t.now)
+	until, err := parseUntil(cmp.Or(t.snooze, "7d"), t.now)
 	if err != nil { // validated before
 		until, _ = parseUntil("7d", t.now)
 	}
@@ -632,17 +645,17 @@ func (t *triageSession) snoozeUntil() string {
 }
 
 // remember keeps the content of the config file, for undo.
-func (t *triageSession) remember(group int) (*lastAnswer, error) {
+func (t *triageSession) remember(group, total int, what string) (*lastAnswer, error) {
 	before, err := t.editor.Bytes()
 	if err != nil {
 		return nil, err
 	}
-	return &lastAnswer{group: group, before: before}, nil
+	return &lastAnswer{group: group, before: before, what: fmt.Sprintf("%s [%d/%d]", what, group+1, total)}, nil
 }
 
 // addRule adds a rule to list (ignore or acknowledged) and saves.
-func (t *triageSession) addRule(group int, list string, rule *config.IgnoreRule, done string) error {
-	last, err := t.remember(group)
+func (t *triageSession) addRule(group, total int, list string, rule *config.IgnoreRule, done string) error {
+	last, err := t.remember(group, total, done)
 	if err != nil {
 		return err
 	}
@@ -654,7 +667,7 @@ func (t *triageSession) addRule(group int, list string, rule *config.IgnoreRule,
 	}
 	last.list, last.rule = list, *rule
 	t.last = last
-	t.printf("  %s. c) comment  u) undo\n", done)
+	t.printf("  %s. c) comment  u) undo\n", strings.SplitN(done, ":", 2)[0])
 	return nil
 }
 
@@ -695,27 +708,34 @@ func (t *triageSession) commentLast() error {
 func (t *triageSession) undo() error {
 	last := t.last
 	t.last = nil
-	if err := t.editor.Restore(last.before); err != nil {
-		return err
-	}
-	if err := t.editor.Save(); err != nil {
-		return err
-	}
 	t.changes--
+	if t.changes == 0 && t.original != nil {
+		// Back at the start: the file exactly as it was, not formatted.
+		if err := t.editor.Revert(t.original); err != nil {
+			return err
+		}
+	} else {
+		if err := t.editor.Restore(last.before); err != nil {
+			return err
+		}
+		if err := t.editor.Save(); err != nil {
+			return err
+		}
+	}
 	t.printf("  Undone.\n")
 	return &undoError{group: last.group}
 }
 
 // teach teaches the polarity of the condition of the group: key t, f or b
 // for its resource type, T, F or B for all.
-func (t *triageSession) teach(i int, g *triageGroup, key string) error {
+func (t *triageSession) teach(i, total int, g *triageGroup, key string) error {
 	types := strings.Split(g.condition, "/")
 	list := map[string]string{"t": config.HealthyWhenTrue, "f": config.HealthyWhenFalse, "b": config.IgnoreTypes}[strings.ToLower(key)]
-	resource := g.resource
+	resource, scope := g.resource, ""
 	if key != strings.ToLower(key) {
-		resource = "*"
+		resource, scope = "*", " (for ALL resources)"
 	}
-	last, err := t.remember(i)
+	last, err := t.remember(i, total, "Taught "+strings.Join(types, ", ")+" "+list+scope)
 	if err != nil {
 		return err
 	}
@@ -727,7 +747,7 @@ func (t *triageSession) teach(i int, g *triageGroup, key string) error {
 		return err
 	}
 	t.last = last
-	t.printf("  Added to conditions.%s.%s: %s. u) undo\n", resource, list, strings.Join(types, ", "))
+	t.printf("  Added to conditions.%s.%s: %s%s. u) undo\n", resource, list, strings.Join(types, ", "), scope)
 	if (list == config.HealthyWhenTrue && g.status == "False") || (list == config.HealthyWhenFalse && g.status == "True") {
 		t.printf("  Note: the current status %s is unhealthy by this rule, these findings stay.\n", g.status)
 	}
