@@ -35,6 +35,7 @@ Examples:
   konmon check conditions 'pod-*'
   konmon check orphaned -n my-app   # exit code 1 if there are orphans
   konmon check -o json | jq '.findings[] | select(.severity == "critical")'
+  konmon check -o wide   # resource.group, as in ignore rules
   konmon check --while . --timeout 10m   # wait until healthy
   konmon check --repeat --ignore-younger-than 5m
 
@@ -64,7 +65,7 @@ konmon check [CHECK...] [flags]
       --kubeconfig string                  Path of the kubeconfig file. Default: $KUBECONFIG or ~/.kube/config, or the in-cluster config.
       --name string                        Text for the summary line, to tell several terminals apart.
   -n, --namespace strings                  Only show findings of objects in these namespaces (cluster-scoped objects are left out; failing checks are always shown). Comma-separated, glob patterns allowed. A type which may not be listed in all namespaces (RBAC) is listed in each of them, if there is no glob pattern.
-  -o, --output string                      Output format: text or json. (default "text")
+  -o, --output string                      Output format: text, wide (text with resource.group, as in ignore rules) or json. (default "text")
       --repeat                             Repeat forever (until Ctrl-C).
       --retry-count int                    Network errors before the first successful run: retry this often, a second apart. Later runs of --repeat and --while retry forever. 0: retry forever. (default 5)
       --timeout duration                   Give up after this time, exit code 3. 0: no limit.

@@ -19,6 +19,7 @@ konmon check orphaned -n my-app                 # a named check fails (exit 1) o
 konmon check -n 'my-app-*' --category health   # one app, only what is broken
 konmon check conditions 'pod-*'                 # only some checks (and the types they need)
 konmon check -o json | jq '.findings[] | select(.severity == "critical")'
+konmon check -o wide                            # resource.group (widgets.example.com), as in ignore rules
 
 # Again and again, like check-conditions forever / while.
 konmon check --repeat --interval 30s

@@ -132,6 +132,11 @@ func TestFindingsCommand(t *testing.T) {
 		t.Errorf("unexpected output:\n%s", text)
 	}
 
+	wide := runFindings("-o", "wide", "--at", t0.Add(time.Minute).Format(time.RFC3339))
+	if !strings.HasPrefix(wide, "  app-a deployments.apps x broken") {
+		t.Errorf("-o wide should show resource.group:\n%s", wide)
+	}
+
 	var result findingsResult
 	if err := json.Unmarshal([]byte(runFindings("-o", "json", "-n", "app-a")), &result); err != nil {
 		t.Fatal(err)

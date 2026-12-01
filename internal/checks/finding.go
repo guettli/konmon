@@ -51,11 +51,21 @@ func (f *Finding) ID() string {
 // Line formats the finding for the CLI, similar to check-conditions:
 // "  namespace resource name message (age) [check]".
 func (f *Finding) Line(now time.Time) string {
+	return f.line(now, f.GVR.Resource)
+}
+
+// WideLine is Line with resource.group instead of the bare resource
+// ("machines.cluster.x-k8s.io", as in ignore rules), for -o wide.
+func (f *Finding) WideLine(now time.Time) string {
+	return f.line(now, FormatResource(f.GVR.GroupResource()))
+}
+
+func (f *Finding) line(now time.Time, resource string) string {
 	var b strings.Builder
 	if f.UID == "" {
 		b.WriteString("  " + f.Message) // not about one object, e.g. check-error
 	} else {
-		fmt.Fprintf(&b, "  %s %s %s %s", f.Namespace, f.GVR.Resource, f.Name, f.Message)
+		fmt.Fprintf(&b, "  %s %s %s %s", f.Namespace, resource, f.Name, f.Message)
 	}
 	if !f.Since.IsZero() {
 		fmt.Fprintf(&b, " (%s)", now.Sub(f.Since).Round(time.Second))

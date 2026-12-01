@@ -25,7 +25,7 @@ func (o *findingFilter) register(f *pflag.FlagSet) {
 	f.StringSliceVarP(&o.namespaces, "namespace", "n", nil,
 		"Only show findings of objects in these namespaces (cluster-scoped objects are left out; failing checks are always shown). Comma-separated, glob patterns allowed.")
 	f.StringSliceVar(&o.categories, "category", nil, "Only show findings of these categories: health, hygiene (failing checks are always shown). Comma-separated. Default: both.")
-	f.StringVarP(&o.output, "output", "o", "text", "Output format: text or json.")
+	f.StringVarP(&o.output, "output", "o", "text", "Output format: text, wide (text with resource.group, as in ignore rules) or json.")
 }
 
 func (o *findingFilter) validate() error {
@@ -39,10 +39,18 @@ func (o *findingFilter) validate() error {
 			return fmt.Errorf("--namespace: invalid pattern %q: %w", p, err)
 		}
 	}
-	if o.output != "text" && o.output != "json" {
-		return fmt.Errorf("--output %q: want text or json", o.output)
+	if o.output != "text" && o.output != "wide" && o.output != "json" {
+		return fmt.Errorf("--output %q: want text, wide or json", o.output)
 	}
 	return nil
+}
+
+// line is the text line of a finding: with resource.group for -o wide.
+func (o *findingFilter) line(f *checks.Finding, now time.Time) string {
+	if o.output == "wide" {
+		return f.WideLine(now)
+	}
+	return f.Line(now)
 }
 
 // plainNamespaces returns the --namespace values if none is a glob
