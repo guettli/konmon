@@ -5,11 +5,13 @@ Walk through the findings and write ignore rules and condition polarity to a con
 ### Synopsis
 
 Walk through the open findings, grouped by pattern, and decide for each
-group: teach konmon the polarity of a condition, ignore findings like it (with
-a scope you choose, a comment and an optional expiry), snooze them, or keep
-them as a real problem. The answers are written to the config file (the last
---config, or .konmon.yaml without it) after each decision, keeping its
-comments. A missing file is created.
+group with one key: teach konmon the polarity of a condition (t, f, b; T, F, B
+for all resource types), ignore findings like it (1-9: the scope, with the
+number of findings it hides), snooze them (s), or keep them as a real problem
+(k). Rules get a comment like "triage 2026-12-01: ignored": c replaces it
+with your own, u undoes the last answer. The answers are written to the config
+file (the last --config, or .konmon.yaml without it) after each decision,
+keeping its comments. A missing file is created.
 The cluster is never changed: review the file and deploy it like any config.
 
 An ignore rule which hides only part of a group (only one object) leaves the
@@ -60,6 +62,7 @@ konmon triage [CHECK...] [flags]
       --ignore-younger-than string         Hide findings whose problem started more recently than this: a duration (5m: started in the last 5 minutes) or an RFC3339 timestamp. Findings without a start time (e.g. a missing resource request) are always shown.
       --kubeconfig string                  Path of the kubeconfig file. Default: $KUBECONFIG or ~/.kube/config, or the in-cluster config.
   -n, --namespace strings                  Only show findings of objects in these namespaces (cluster-scoped objects are left out; failing checks are always shown). Comma-separated, glob patterns allowed. A type which may not be listed in all namespaces (RBAC) is listed in each of them, if there is no glob pattern.
+      --snooze-for string                  How long s snoozes: a number of days (7d) or YYYY-MM-DD. (default "7d")
       --use-db                             Read condition history for checks from --db.
 ```
 
