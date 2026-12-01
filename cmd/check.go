@@ -107,7 +107,7 @@ type checkLoop struct {
 
 func (l *checkLoop) register(f *pflag.FlagSet) {
 	f.StringVar(&l.while, "while", "",
-		"Repeat while a health finding matches this regular expression, then exit 0. Only matching findings are shown. '.' waits until there are no health findings.")
+		"Repeat while a health finding matches this regular expression, then exit 0. It is matched against the line as shown (with -o wide: resource.group). Only matching findings are shown. '.' waits until there are no health findings.")
 	f.BoolVar(&l.repeat, "repeat", false, "Repeat forever (until Ctrl-C).")
 	f.DurationVar(&l.interval, "interval", 15*time.Second, "With --while or --repeat: pause between two runs.")
 	f.DurationVar(&l.timeout, "timeout", 0, "Give up after this time, exit code 3. 0: no limit.")
@@ -171,6 +171,7 @@ Examples:
   konmon check conditions 'pod-*'
   konmon check orphaned -n my-app   # exit code 1 if there are orphans
   konmon check -o json | jq '.findings[] | select(.severity == "critical")'
+  konmon check -o wide   # resource.group, as in ignore rules
   konmon check --while . --timeout 10m   # wait until healthy
   konmon check --repeat --ignore-younger-than 5m`,
 	Args: cobra.ArbitraryArgs,
@@ -378,7 +379,7 @@ func check(ctx context.Context, cmd *cobra.Command, only []string) error {
 		defer cancel()
 	}
 	out := cmd.OutOrStdout()
-	if checkOpts.filter.output == "text" {
+	if checkOpts.filter.output != "json" {
 		cluster, kubeconfig := checkOpts.kube.describe()
 		_, _ = fmt.Fprintf(out, "Cluster:    %s\nKubeconfig: %s\n\n", cluster, kubeconfig)
 	}
@@ -594,7 +595,7 @@ func checkOnce(ctx context.Context, cmd *cobra.Command, only []string, while *re
 	available := listed.Available
 	shown := make([]shownFinding, 0, len(run.findings))
 	for _, f := range run.findings {
-		line := f.Line(now)
+		line := checkOpts.filter.line(f, now)
 		if while != nil {
 			if f.Category != checks.CategoryHealth || !slices.ContainsFunc(whileLines(f, line), while.MatchString) {
 				continue

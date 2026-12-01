@@ -19,6 +19,7 @@ konmon check orphaned -n my-app                 # a named check fails (exit 1) o
 konmon check -n 'my-app-*' --category health   # one app, only what is broken
 konmon check conditions 'pod-*'                 # only some checks (and the types they need)
 konmon check -o json | jq '.findings[] | select(.severity == "critical")'
+konmon check -o wide                            # resource.group (widgets.example.com), as in ignore rules
 
 # Again and again, like check-conditions forever / while.
 konmon check --repeat --interval 30s
@@ -39,6 +40,7 @@ konmon findings --db konmon.db
 konmon findings --db konmon.db --at 2h
 konmon findings --db konmon.db --at 2026-10-24T03:00:00Z
 konmon findings --db konmon.db -n my-app --category health -o json
+konmon findings --db konmon.db -o wide                    # resource.group, as in ignore rules
 
 # What happened to one object?
 konmon history --db konmon.db -n kube-system pods/coredns-6799fbcd5-abcde

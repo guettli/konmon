@@ -11,6 +11,7 @@ finding was first seen.
 Examples:
   konmon findings
   konmon findings --at 2h -n my-app
+  konmon findings -o wide   # resource.group, as in ignore rules
   konmon findings --at 2026-10-24T03:00:00Z --category health -o json
 
 ```
@@ -25,7 +26,7 @@ konmon findings [flags]
       --config stringArray   Config file with ignore rules: hide the findings they match, to try rules before deploying them. Can be given multiple times.
   -h, --help                 help for findings
   -n, --namespace strings    Only show findings of objects in these namespaces (cluster-scoped objects are left out; failing checks are always shown). Comma-separated, glob patterns allowed.
-  -o, --output string        Output format: text or json. (default "text")
+  -o, --output string        Output format: text, wide (text with resource.group, as in ignore rules) or json. (default "text")
 ```
 
 ### Options inherited from parent commands
