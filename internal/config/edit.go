@@ -34,18 +34,26 @@ func OpenEditor(path string) (*Editor, error) {
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
 		path = resolved
 	}
-	e := &Editor{path: path}
 	data, err := os.ReadFile(path)
 	isNew := errors.Is(err, os.ErrNotExist)
 	if err != nil && !isNew {
 		return nil, err
 	}
-	if _, err := Parse(data, path); err != nil {
+	e := &Editor{path: path}
+	if err := e.load(data, isNew); err != nil {
 		return nil, err
+	}
+	return e, nil
+}
+
+// load sets the content; isNew adds the header comment.
+func (e *Editor) load(data []byte, isNew bool) error {
+	if _, err := Parse(data, e.path); err != nil {
+		return err
 	}
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return fmt.Errorf("%s: %w", e.path, err)
 	}
 	if doc.Kind == 0 { // empty or comments only: keep the comments
 		doc = yaml.Node{Kind: yaml.DocumentNode, HeadComment: strings.TrimSpace(string(data))}
@@ -54,14 +62,18 @@ func OpenEditor(path string) (*Editor, error) {
 		doc.Content = []*yaml.Node{{Kind: yaml.MappingNode, Tag: "!!map"}}
 	}
 	if doc.Content[0].Kind != yaml.MappingNode {
-		return nil, fmt.Errorf("%s: not a mapping", path)
+		return fmt.Errorf("%s: not a mapping", e.path)
 	}
 	if isNew {
 		doc.HeadComment = strings.TrimSpace(header)
 	}
 	e.doc, e.root = &doc, doc.Content[0]
-	return e, nil
+	return nil
 }
+
+// Restore sets the content back to what Bytes returned before (undo). It
+// does not save.
+func (e *Editor) Restore(data []byte) error { return e.load(data, false) }
 
 // Path is the file the editor writes.
 func (e *Editor) Path() string { return e.path }

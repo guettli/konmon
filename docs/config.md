@@ -58,20 +58,28 @@ $ konmon triage --context prod
 Created .konmon.yaml: the answers are written to it.
 [1/7] conditions  widgets.example.com  Stalled=True Waiting   (health, warning)
       12 findings in 4 namespaces, the oldest for 9d
-      history: possibly normal for this type: Stalled=True on all 12 objects of widgets.example.com for at least 9d, all of them Ready=True. Suggestion: if that is right for this type, teach the polarity (t).
       e.g. team-a/widget-1: Condition Stalled=True Waiting "Waiting for upstream"
-  t) teach polarity  i) ignore   s) snooze   k) keep (real problem)   ?) details   n) next   q) quit
-> i
-  Ignore which findings?
+      history: possibly normal for this type: Stalled=True on all 12 objects of widgets.example.com for at least 9d, all of them Ready=True. Suggestion: if that is right for this type, teach the polarity (t).
+  Healthy is   t) True   f) False   b) both (informational)        for widgets.example.com; T F B: for all resources
+  Ignore
   1) only team-a/widget-1                                         hides 1
   2) these findings in namespace team-a                           hides 3
   3) these findings everywhere                                    hides 12
-  4) condition Stalled of widgets.example.com, any status and reason  hides 14  (+2 more)
+  4) condition Stalled of widgets.example.com, any status and reason hides 14  (+2 more)
   5) every conditions finding of widgets.example.com              hides 15  (+3 more)
   6) every finding of check conditions                            hides 40  (+28 more)
+  s) snooze 7d   k) keep (real problem)   ?) details   n) next   q) quit
+> 3
+  Ignored these findings everywhere. c) comment  u) undo
 ```
 
-- **t** teaches the polarity (for this resource type or all), **i** ignores with the scope you pick (each with the number of findings it hides), a required comment and an optional expiry. **s** snoozes (an ignore rule with `until`, default 7 days), **k** keeps a real problem (`acknowledged:`, still alerts, not asked again), **?** shows the objects and, with `--from-db`/`--use-db`, the condition history.
+One key decides, without Enter (in a terminal; from a pipe, the answers are lines):
+
+- **t**, **f**, **b** teach the polarity of the condition for this resource type: `True` is healthy, `False` is healthy, or both (informational, `ignoreTypes`). **T**, **F**, **B** teach it for all resources (`*`).
+- **1**-**9** ignore with that scope, each with the number of findings it hides. The rule has no expiry.
+- **s** snoozes: an ignore rule with `until`, after 7 days (`--snooze-for`). **k** keeps a real problem (`acknowledged:`, still alerts, not asked again).
+- The rules get a comment like `triage 2026-12-01: ignored`. **c** right after it replaces it with your own (a line: why it is fine, a ticket). **u** undoes the last answer and asks about its group again.
+- **?** shows the objects and, with `--from-db`/`--use-db`, the condition history. **n**, Enter or space: next group. **q** or Ctrl-C quits; the answers so far are saved.
 - An ignore rule which hides only part of a group (only one object) leaves the rest open: triage asks about them next. The counts leave out what earlier answers already hide. `konmon triage orphaned --config konmon.yaml` walks the orphans one by one, each with its own reason (like `korphan ignore`, but into the config file, not as an annotation in the cluster; the annotation `korphan.guettli.github.io/ignore` still works).
 - Same flags as `konmon check` (`-n`, `--category`, check names), or `--from-db` to triage the findings of a running konmon.
 - With history (`--from-db`, or `--use-db` for a live run), triage ranks condition findings and says why. It is deliberately cautious, it only hints:
