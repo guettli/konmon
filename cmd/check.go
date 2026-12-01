@@ -107,7 +107,7 @@ type checkLoop struct {
 
 func (l *checkLoop) register(f *pflag.FlagSet) {
 	f.StringVar(&l.while, "while", "",
-		"Repeat while a health finding matches this regular expression, then exit 0. Only matching findings are shown. '.' waits until there are no health findings.")
+		"Repeat while a health finding matches this regular expression, then exit 0. It is matched against the line as shown (with -o wide: resource.group). Only matching findings are shown. '.' waits until there are no health findings.")
 	f.BoolVar(&l.repeat, "repeat", false, "Repeat forever (until Ctrl-C).")
 	f.DurationVar(&l.interval, "interval", 15*time.Second, "With --while or --repeat: pause between two runs.")
 	f.DurationVar(&l.timeout, "timeout", 0, "Give up after this time, exit code 3. 0: no limit.")

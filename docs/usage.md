@@ -40,6 +40,7 @@ konmon findings --db konmon.db
 konmon findings --db konmon.db --at 2h
 konmon findings --db konmon.db --at 2026-10-24T03:00:00Z
 konmon findings --db konmon.db -n my-app --category health -o json
+konmon findings --db konmon.db -o wide                    # resource.group, as in ignore rules
 
 # What happened to one object?
 konmon history --db konmon.db -n kube-system pods/coredns-6799fbcd5-abcde

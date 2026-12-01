@@ -31,6 +31,7 @@ finding was first seen.
 Examples:
   konmon findings
   konmon findings --at 2h -n my-app
+  konmon findings -o wide   # resource.group, as in ignore rules
   konmon findings --at 2026-10-24T03:00:00Z --category health -o json`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
