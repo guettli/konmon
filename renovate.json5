@@ -4,8 +4,8 @@
 // same cadence: weekly, grouped, 14 days after a release. Coverage: Go modules
 // (go.mod, tools/go.mod and tools/actionlint/go.mod, including
 // pseudo-version digests), npm
-// (package.json), GitHub Actions (pinned by commit SHA) and the Node version of
-// setup-node, the Dockerfile base image, and patch releases of the Go toolchain.
+// (package.json), GitHub Actions (pinned by commit SHA), the tools of mise.toml
+// (node, shellcheck, prek, betterleaks), the Dockerfile base image, and patch releases of the Go toolchain.
 {
   $schema: "https://docs.renovatebot.com/renovate-schema.json",
   extends: ["config:recommended", "helpers:pinGitHubActionDigests"],
@@ -36,7 +36,7 @@
       groupName: "golang.org/x",
     },
     {
-      // The tools of CI and the Makefile (go tool -modfile=tools/go.mod).
+      // The Go tools of CI and the mise tasks (go tool -modfile=tools/go.mod).
       matchManagers: ["gomod"],
       matchFileNames: ["tools/go.mod", "tools/actionlint/go.mod"],
       groupName: "tools",

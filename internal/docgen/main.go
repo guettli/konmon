@@ -1,6 +1,6 @@
 // Command docgen writes the generated parts of the documentation: the CLI
 // reference (docs/cli) and the table of core checks in docs/checks.md. CI
-// fails if the committed docs differ: run `make docs` after a change.
+// fails if the committed docs differ: run `mise run docs` after a change.
 package main
 
 import (
@@ -50,7 +50,7 @@ func cliReference(dir string) error {
 }
 
 const (
-	beginMarker = "<!-- BEGIN generated checks table: make docs -->"
+	beginMarker = "<!-- BEGIN generated checks table: mise run docs -->"
 	endMarker   = "<!-- END generated checks table -->"
 )
 

@@ -4,7 +4,7 @@
 
 Health findings can alert; hygiene findings are only recorded and printed. Disable any of them with `--disable-check`, or replace one with your own file of the same name. A check whose default is `off` is too noisy for most clusters and runs only with `--enable-check NAME` (or when `konmon check NAME` names it).
 
-<!-- BEGIN generated checks table: make docs -->
+<!-- BEGIN generated checks table: mise run docs -->
 
 | Check | Category | Severity | Default | Reports | Parameters (`--check-param`) | From |
 |---|---|---|---|---|---|---|
