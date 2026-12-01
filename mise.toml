@@ -13,7 +13,9 @@ GO_TOOL = "go tool -modfile=tools/go.mod"
 
 [tasks.check]
 description = "The checks of CI: tests, release builds, lint, TypeScript"
-depends = ["test", "build-all", "lint", "typescript"]
+# One after another, not as depends (parallel): lint regenerates docs/ and
+# tidies go.mod while the tests read them.
+run = ["mise run test", "mise run build-all", "mise run lint", "mise run typescript"]
 
 [tasks.test]
 description = "Go tests and the tests of the core and example checks"
@@ -29,13 +31,15 @@ done
 
 [tasks.lint]
 description = "golangci-lint, actionlint, govulncheck, go mod tidy, shellcheck, generated docs"
+# Every line on its own or in a subshell: errexit ignores a failure in the
+# middle of an && list.
 run = '''
 set -e
 $GO_TOOL golangci-lint run
 # actionlint is a module of its own, see the comment in tools/actionlint/go.mod.
 go tool -modfile=tools/actionlint/go.mod actionlint
 $GO_TOOL govulncheck ./...
-go mod tidy && git diff --exit-code go.mod go.sum
+(go mod tidy && git diff --exit-code go.mod go.sum)
 (cd tools && go mod tidy && git diff --exit-code go.mod go.sum)
 (cd tools/actionlint && go mod tidy && git diff --exit-code go.mod go.sum)
 shellcheck hack/*.sh

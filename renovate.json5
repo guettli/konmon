@@ -49,5 +49,9 @@
       matchManagers: ["github-actions"],
       groupName: "actions",
     },
+    {
+      matchManagers: ["mise"],
+      groupName: "mise tools",
+    },
   ],
 }

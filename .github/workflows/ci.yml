@@ -51,7 +51,9 @@ jobs:
       - name: Test core and example checks
         run: go run . checks test --checks examples
 
-      - uses: jdx/mise-action@d5574b52816a478f9d4e6529a3f6ff17a8a36785 # v5.2.8
+      - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
+        with:
+          install: false # the task needs no tool of mise.toml
 
       - name: Build all release targets (mise run build-all)
         # The targets of the release workflow, so a platform-specific build
@@ -66,7 +68,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: jdx/mise-action@d5574b52816a478f9d4e6529a3f6ff17a8a36785 # v5.2.8
+      - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
+        with:
+          install_args: node
 
       - name: Type-check and formatting (mise run typescript)
         run: mise run typescript
@@ -87,7 +91,9 @@ jobs:
             tools/go.sum
             tools/actionlint/go.sum
 
-      - uses: jdx/mise-action@d5574b52816a478f9d4e6529a3f6ff17a8a36785 # v5.2.8
+      - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
+        with:
+          install_args: shellcheck
 
       - name: golangci-lint, actionlint, govulncheck, go mod tidy, shellcheck, generated docs (mise run lint)
         # govulncheck fails on vulnerabilities which the code can reach,
@@ -144,7 +150,9 @@ jobs:
         with:
           cluster_name: konmon-e2e
 
-      - uses: jdx/mise-action@d5574b52816a478f9d4e6529a3f6ff17a8a36785 # v5.2.8
+      - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
+        with:
+          install: false # the task needs no tool of mise.toml
 
       - name: End-to-end test (mise run e2e)
         run: mise run e2e
