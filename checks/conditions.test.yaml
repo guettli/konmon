@@ -562,8 +562,48 @@ cases:
         conditions:
           - {type: Active, status: "False"}
           - {type: Inactive, status: "True"}
+    expect: []
+
+  - name: Rancher driver which failed to activate is reported
+    resource: kontainerdrivers.management.cattle.io
+    object:
+      metadata: {name: oraclecontainerengine}
+      status:
+        conditions:
+          - {type: Active, status: "False", reason: Error, message: download failed}
     expect:
       - {condition: Active}
+
+  - name: Rancher NoMemoryPressure=False is pressure
+    resource: clusters.management.cattle.io
+    object:
+      metadata: {name: c-1}
+      status:
+        conditions:
+          - {type: NoMemoryPressure, status: "False"}
+          - {type: NoDiskPressure, status: "True"}
+    expect:
+      - {condition: NoMemoryPressure}
+
+  - name: Rancher types which are unhealthy when True are reported
+    resource: nodes.elemental.cattle.io
+    object:
+      metadata: {name: n1}
+      status:
+        conditions:
+          - {type: NodeUnhealthy, status: "True"}
+    expect:
+      - {condition: NodeUnhealthy}
+
+  - name: canceled Rancher operation
+    resource: operations.operation.cattle.io
+    object:
+      metadata: {name: snapshot, namespace: fleet-default}
+      status:
+        conditions:
+          - {type: Canceled, status: "True"}
+    expect:
+      - {condition: Canceled}
 
   - name: Unknown polarity outside of Rancher groups is unchanged
     resource: widgets.notcattle.io
