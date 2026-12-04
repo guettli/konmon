@@ -55,7 +55,7 @@ func Execute() {
 		}
 		fmt.Fprintln(os.Stderr, "Error:", err)
 		if cmd == checkCmd {
-			// 1 means health findings there.
+			// 1 means findings there.
 			os.Exit(int(errCheckFailed))
 		}
 		os.Exit(1)

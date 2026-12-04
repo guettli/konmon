@@ -50,8 +50,8 @@ func (c *checkFlags) register(f *pflag.FlagSet) {
 }
 
 // engine loads the core checks and the checks of --checks. only (glob
-// patterns) and categories keep just these checks; empty keeps all.
-func (c *checkFlags) engine(log *slog.Logger, only, categories []string) (*checks.Engine, *checks.Files, error) {
+// patterns) keeps just these checks; empty keeps all.
+func (c *checkFlags) engine(log *slog.Logger, only []string) (*checks.Engine, *checks.Files, error) {
 	if _, err := globMatcher(c.excludeNamespaces); err != nil {
 		return nil, nil, fmt.Errorf("--exclude-namespace: %w", err)
 	}
@@ -103,7 +103,7 @@ func (c *checkFlags) engine(log *slog.Logger, only, categories []string) (*check
 		params["conditions"]["rules"] = string(rules)
 	}
 	e, err := checks.Load(checks.CoreFiles().Sources, user.Sources, checks.Options{
-		Disabled: c.disabled, Enable: c.enabled, Only: only, Categories: categories, Params: params,
+		Disabled: c.disabled, Enable: c.enabled, Only: only, Params: params,
 		Timeout: c.timeout, Exclude: exclude, Log: log,
 	})
 	if err != nil && len(cfg.Conditions) > 0 && strings.Contains(err.Error(), `has no param "rules"`) {
@@ -208,7 +208,7 @@ var checksListCmd = &cobra.Command{
 	Short: "List the enabled checks",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		e, _, err := checksFlags.engine(slog.New(slog.DiscardHandler), nil, nil)
+		e, _, err := checksFlags.engine(slog.New(slog.DiscardHandler), nil)
 		if err != nil {
 			return err
 		}
@@ -218,7 +218,7 @@ var checksListCmd = &cobra.Command{
 		if checksListAll {
 			defs, header = e.AllChecks(), "\tSTATE"
 		}
-		_, _ = fmt.Fprintln(w, "NAME\tCATEGORY\tSEVERITY"+header+"\tMATCH\tREADS\tSOURCE")
+		_, _ = fmt.Fprintln(w, "NAME\tSEVERITY"+header+"\tMATCH\tREADS\tSOURCE")
 		for _, d := range defs {
 			match := strings.Join(d.MatchResources, ",")
 			if len(d.ExcludeTypes) > 0 {
@@ -228,7 +228,7 @@ var checksListCmd = &cobra.Command{
 			if checksListAll {
 				state = "\t" + e.State(d.Name)
 			}
-			_, _ = fmt.Fprintf(w, "%s\t%s\t%s%s\t%s\t%s\t%s\n", d.Name, d.Category, d.Severity, state, match,
+			_, _ = fmt.Fprintf(w, "%s\t%s%s\t%s\t%s\t%s\n", d.Name, d.Severity, state, match,
 				strings.Join(d.ReadsResources, ","), d.Path)
 		}
 		return w.Flush()
@@ -244,7 +244,7 @@ time and the expected findings. See the files in the checks directory of the
 konmon repository.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		e, user, err := checksFlags.engine(slog.New(slog.DiscardHandler), nil, nil)
+		e, user, err := checksFlags.engine(slog.New(slog.DiscardHandler), nil)
 		if err != nil {
 			return err
 		}

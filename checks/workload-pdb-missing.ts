@@ -18,7 +18,6 @@ const hpas = "horizontalpodautoscalers.autoscaling";
 
 export default defineCheck({
   name: "workload-pdb-missing",
-  category: "hygiene",
   severity: "info",
   enabled: false,
   match: { resources: ["deployments.apps", "statefulsets.apps"] },

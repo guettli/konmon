@@ -82,7 +82,7 @@ One key decides, without Enter (in a terminal; from a pipe, the answers are line
 - **?** shows the objects and, with `--from-db`/`--use-db`, the condition history. **n** or space: next group. **q** or Ctrl-C quits; the answers so far are saved.
 - Enter is no answer, so the habit "3, Enter" does not skip the next group. Of a paste only the first key counts.
 - An ignore rule which hides only part of a group (only one object) leaves the rest open: triage asks about them next. The counts leave out what earlier answers already hide. `konmon triage orphaned --config konmon.yaml` walks the orphans one by one, each with its own reason (like `korphan ignore`, but into the config file, not as an annotation in the cluster; the annotation `korphan.guettli.github.io/ignore` still works).
-- Same flags as `konmon check` (`-n`, `--category`, check names), or `--from-db` to triage the findings of a running konmon.
+- Same flags as `konmon check` (`-n`, `--min-severity`, check names), or `--from-db` to triage the findings of a running konmon. Info findings (best practice) are hidden unless `--min-severity info` or the check is named (`konmon triage orphaned`); triage says how many.
 - With history (`--from-db`, or `--use-db` for a live run), triage ranks condition findings and says why. It is deliberately cautious, it only hints:
   - **possibly normal for this type**: at least 2 objects, every object of the type has this status (not `Unknown`) since more than a day, and all of them are `Ready=True`;
   - **possibly informational**: it flips often while `Ready` stays `True` the whole time;
@@ -91,7 +91,7 @@ One key decides, without Enter (in a terminal; from a pipe, the answers are line
   It cannot know whether `Ready` of the type summarises the condition: check before you teach.
 - It never changes the cluster: review the file (`git diff`) and deploy it.
 
-**Baseline.** On a cluster with many findings on day one, `konmon triage --baseline` writes one narrow ignore rule (this object) per open finding without asking, expiring after `--baseline-until` (default 90 days). The cluster is quiet now, only new problems are reported, and the expiry brings the old ones back for a real triage. Running it again adds only new findings (also the ones whose baseline rule expired: triage them interactively instead); failing checks and acknowledged findings are never baselined. A baseline rule is by object name, so a recreated object with the same name stays hidden until the rule expires. Narrow it like `check`, e.g. `--category hygiene`.
+**Baseline.** On a cluster with many findings on day one, `konmon triage --baseline` writes one narrow ignore rule (this object) per open finding without asking, expiring after `--baseline-until` (default 90 days). The cluster is quiet now, only new problems are reported, and the expiry brings the old ones back for a real triage. Running it again adds only new findings (also the ones whose baseline rule expired: triage them interactively instead); failing checks and acknowledged findings are never baselined. A baseline rule is by object name, so a recreated object with the same name stays hidden until the rule expires. It baselines the findings `--min-severity` shows (by default not info, which never alerts); narrow it like `check`, e.g. `-n` or check names.
 
 In a cluster, put the file in a ConfigMap and restart konmon on changes (e.g. with [Reloader](https://github.com/stakater/Reloader)).
 

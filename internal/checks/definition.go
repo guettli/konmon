@@ -18,8 +18,11 @@ import (
 // Definition is a loaded check.
 type Definition struct {
 	Name     string
-	Category string
 	Severity string
+	// LegacyCategory is the category of a check written before konmon
+	// 0.1 ("health" or "hygiene"): it is ignored, except that a hygiene
+	// check reports info only, so it still never alerts.
+	LegacyCategory string
 	// Path is the file the check was loaded from; Core is true for the
 	// checks embedded in konmon.
 	Path string
@@ -111,7 +114,7 @@ func define(src Source, prg *goja.Program, core bool) (*Definition, error) {
 		return nil, fmt.Errorf("%s: invalid check definition: %w", src.Path, err)
 	}
 	d := &Definition{
-		Name: raw.Name, Category: raw.Category, Severity: raw.Severity, Path: src.Path, Core: core,
+		Name: raw.Name, LegacyCategory: raw.Category, Severity: raw.Severity, Path: src.Path, Core: core,
 		EnabledByDefault: raw.Enabled == nil || *raw.Enabled,
 		MatchResources:   raw.Match.Resources, ExcludeTypes: raw.Match.Exclude, ReadsResources: raw.Reads,
 		Uses: raw.Uses, Params: raw.Params, program: prg, For: time.Duration(raw.For * float64(time.Second)),
@@ -123,17 +126,17 @@ func define(src Source, prg *goja.Program, core bool) (*Definition, error) {
 	if !nameRE.MatchString(d.Name) || d.Name == ErrorCheck {
 		return nil, fmt.Errorf("%s: invalid check name %q: use lower case letters, digits and dashes", src.Path, d.Name)
 	}
-	if d.Category == "" {
-		d.Category = CategoryHealth
-	}
-	if d.Category != CategoryHealth && d.Category != CategoryHygiene {
-		return nil, fmt.Errorf("%s: category must be %q or %q", src.Path, CategoryHealth, CategoryHygiene)
+	if d.LegacyCategory != "" && d.LegacyCategory != "health" && d.LegacyCategory != "hygiene" {
+		return nil, fmt.Errorf("%s: category is deprecated, use severity; it must be \"health\" or \"hygiene\" if given", src.Path)
 	}
 	if d.Severity == "" {
-		d.Severity = "warning"
+		d.Severity = SeverityWarning
 	}
 	if !validSeverity(d.Severity) {
 		return nil, fmt.Errorf("%s: severity must be critical, warning or info", src.Path)
+	}
+	if d.LegacyCategory == "hygiene" {
+		d.Severity = SeverityInfo
 	}
 	if len(d.MatchResources) == 0 {
 		return nil, fmt.Errorf("%s: match.resources is empty", src.Path)
@@ -207,9 +210,7 @@ func (d *Definition) setParams(overrides map[string]string) error {
 	return nil
 }
 
-func validSeverity(s string) bool {
-	return s == "critical" || s == "warning" || s == "info"
-}
+func validSeverity(s string) bool { return SeverityRank(s) > 0 }
 
 // globMatch reports whether name matches any of the patterns (path.Match).
 func globMatch(name string, patterns []string) bool {

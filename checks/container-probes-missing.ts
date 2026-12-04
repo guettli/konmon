@@ -26,7 +26,6 @@ function list(names: string[]): string {
 
 export default defineCheck({
   name: "container-probes-missing",
-  category: "hygiene",
   severity: "info",
   enabled: false,
   // Jobs run to completion. Pods are reported via their workload.

@@ -12,7 +12,7 @@ Examples:
   konmon findings
   konmon findings --at 2h -n my-app
   konmon findings -o wide   # resource.group, as in ignore rules
-  konmon findings --at 2026-10-24T03:00:00Z --category health -o json
+  konmon findings --at 2026-10-24T03:00:00Z --min-severity info -o json
 
 ```
 konmon findings [flags]
@@ -21,12 +21,12 @@ konmon findings [flags]
 ### Options
 
 ```
-      --at string            Point in time: a duration ago (2h) or an RFC3339 timestamp. Default: now.
-      --category strings     Only show findings of these categories: health, hygiene (failing checks are always shown). Comma-separated. Default: both.
-      --config stringArray   Config file with ignore rules: hide the findings they match, to try rules before deploying them. Can be given multiple times.
-  -h, --help                 help for findings
-  -n, --namespace strings    Only show findings of objects in these namespaces (cluster-scoped objects are left out; failing checks are always shown). Comma-separated, glob patterns allowed.
-  -o, --output string        Output format: text, wide (text with resource.group, as in ignore rules) or json. (default "text")
+      --at string             Point in time: a duration ago (2h) or an RFC3339 timestamp. Default: now.
+      --config stringArray    Config file with ignore rules: hide the findings they match, to try rules before deploying them. Can be given multiple times.
+  -h, --help                  help for findings
+      --min-severity string   Only show findings of this severity or higher: critical, warning or info (best practice, never alerts). Findings of a check named as an argument and failing checks are always shown. (default "warning")
+  -n, --namespace strings     Only show findings of objects in these namespaces (cluster-scoped objects are left out; failing checks are always shown). Comma-separated, glob patterns allowed.
+  -o, --output string         Output format: text, wide (text with resource.group, as in ignore rules) or json. (default "text")
 ```
 
 ### Options inherited from parent commands

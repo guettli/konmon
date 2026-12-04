@@ -9,7 +9,6 @@ import { defineCheck } from "konmon";
 
 export default defineCheck({
   name: "pv-released",
-  category: "hygiene",
   severity: "info",
   match: { resources: ["persistentvolumes"] },
   check(pv) {

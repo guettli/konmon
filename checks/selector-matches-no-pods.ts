@@ -27,7 +27,7 @@ function selectorString(s: LabelSelector): string {
 
 export default defineCheck({
   name: "selector-matches-no-pods",
-  category: "hygiene",
+  severity: "info",
   match: { resources: ["poddisruptionbudgets.policy", "networkpolicies.networking.k8s.io"] },
   reads: ["pods", "namespaces"],
   check(obj, ctx) {

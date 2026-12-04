@@ -8,7 +8,6 @@ import { defineCheck } from "konmon";
 
 export default defineCheck({
   name: "suspended",
-  category: "hygiene",
   severity: "info",
   match: { resources: ["cronjobs.batch", "jobs.batch", "nodes"] },
   check(obj, ctx) {

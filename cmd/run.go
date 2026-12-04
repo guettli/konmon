@@ -67,8 +67,9 @@ var runCmd = &cobra.Command{
 	Short: "Watch the cluster, record history and send alerts",
 	Long: `Watch all resource types of the cluster and store every change in the
 SQLite database. Every --eval-interval all checks run on all objects. A
-health finding which is open for at least --for fires and is sent to
-Alertmanager (if --alertmanager-url is given).
+warning or critical finding which is open for at least --for fires and is
+sent to Alertmanager (if --alertmanager-url is given); info findings (best
+practice) are stored, but never sent.
 
 The kubeconfig is found like kubectl does (KUBECONFIG, ~/.kube/config), or
 in-cluster config is used when running in a Pod.`,
@@ -218,7 +219,7 @@ func run(ctx context.Context) error {
 	// client-go logs reflector errors with klog; send them to our logger.
 	klog.SetSlogLogger(log)
 
-	engine, _, err := runOpts.checks.engine(log, nil, nil)
+	engine, _, err := runOpts.checks.engine(log, nil)
 	if err != nil {
 		return err
 	}

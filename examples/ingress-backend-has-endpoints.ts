@@ -4,8 +4,7 @@ import { defineCheck } from "konmon";
 
 export default defineCheck({
   name: "ingress-backend-has-endpoints",
-  category: "health", // "health" alerts, "hygiene" is report-only
-  severity: "warning", // critical | warning | info
+  severity: "warning", // critical and warning alert; info (best practice) never alerts
   match: { resources: ["ingresses.networking.k8s.io"] },
   reads: ["endpointslices.discovery.k8s.io"], // other types this check reads
   params: { minEndpoints: 1 }, // --check-param ingress-backend-has-endpoints.minEndpoints=2

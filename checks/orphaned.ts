@@ -479,7 +479,6 @@ type Params = {
 
 export default defineCheck<Params>({
   name: "orphaned",
-  category: "hygiene",
   severity: "info",
   enabled: false,
   match: {

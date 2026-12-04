@@ -49,8 +49,7 @@ function reportedViaOwner(obj: KubeObject, resource: string): boolean {
 
 export default defineCheck({
   name: "container-cpu-request-missing",
-  category: "hygiene",
-  severity: "warning",
+  severity: "info",
   match: {
     resources: [
       "pods",

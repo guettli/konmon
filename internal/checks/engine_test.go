@@ -447,14 +447,7 @@ func TestLoadOnly(t *testing.T) {
 	if got := strings.Join(names, ","); got != "conditions,pv-failed" {
 		t.Errorf("checks: %s", got)
 	}
-	e, err = Load(core.Sources, nil, Options{Only: []string{"pv-*"}, Categories: []string{CategoryHygiene}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(e.Checks()) != 1 || e.Checks()[0].Name != "pv-released" {
-		t.Errorf("want only pv-released, got %d checks", len(e.Checks()))
-	}
-	if _, err := Load(core.Sources, nil, Options{Only: []string{"pv-released"}, Categories: []string{CategoryHealth}}); err == nil {
+	if _, err := Load(core.Sources, nil, Options{Only: []string{"pv-released"}, Disabled: []string{"pv-*"}}); err == nil {
 		t.Error("want an error when no check is left")
 	}
 	if _, err := Load(core.Sources, nil, Options{Only: []string{"conditoins"}}); err == nil || !strings.Contains(err.Error(), "conditoins") {
@@ -960,5 +953,34 @@ export default defineCheck({
 	res := evaluate(t, e, []Item{pod("a")})
 	if len(res.Failures) != 1 || res.Failures[0].Uncovered || !strings.Contains(res.Failures[0].Err.Error(), `uses: ["container-usage"]`) {
 		t.Fatalf("failures: %+v", res.Failures)
+	}
+}
+
+// A check written for konmon before 0.1 may have a category: hygiene
+// reports info only (it never alerted), health is ignored.
+func TestLegacyCategory(t *testing.T) {
+	e := load(t, `
+export default {
+  name: "tidy",
+  category: "hygiene",
+  severity: "warning",
+  match: { resources: ["pods"] },
+  check() { return [{ key: "a", message: "m" }, { key: "b", message: "m", severity: "critical" }]; },
+};`)
+	if d := e.Checks()[0]; d.Severity != SeverityInfo || d.LegacyCategory != "hygiene" {
+		t.Errorf("definition: %+v", d)
+	}
+	res := evaluate(t, e, []Item{pod("a")})
+	for _, f := range res.Findings {
+		if f.Severity != SeverityInfo {
+			t.Errorf("a finding of a hygiene check is %s, want info", f.Severity)
+		}
+	}
+	e = load(t, `export default { name: "h", category: "health", match: { resources: ["pods"] }, check() { return []; } };`)
+	if d := e.Checks()[0]; d.Severity != SeverityWarning {
+		t.Errorf("health: %+v", d)
+	}
+	if _, err := Load(nil, []Source{{Path: "x.js", Code: `export default { name: "x", category: "nope", match: { resources: ["pods"] }, check() {} };`}}, Options{}); err == nil {
+		t.Error("want an error for an unknown category")
 	}
 }

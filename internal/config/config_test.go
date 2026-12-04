@@ -16,7 +16,7 @@ var now = time.Date(2026, 10, 27, 12, 0, 0, 0, time.UTC)
 
 func widget(namespace, condition, message string) *checks.Finding {
 	return &checks.Finding{
-		Check: "conditions", Category: checks.CategoryHealth,
+		Check:     "conditions",
 		GVR:       schema.GroupVersionResource{Group: "example.com", Version: "v1", Resource: "widgets"},
 		Namespace: namespace, Name: "w1", UID: "u-w1", Key: condition,
 		Condition: condition, Message: message,

@@ -138,7 +138,7 @@ func TestMarkMissingDeleted(t *testing.T) {
 
 func finding(name string) checks.Finding {
 	return checks.Finding{
-		Check: "conditions", Category: checks.CategoryHealth, GVR: podRef.GVR, Namespace: "ns", Name: name,
+		Check: "conditions", GVR: podRef.GVR, Namespace: "ns", Name: name,
 		UID: "uid-" + name, Key: "Ready", Condition: "Ready", Message: "Condition Ready=False",
 	}
 }
@@ -335,4 +335,22 @@ func TestOpenExisting(t *testing.T) {
 		t.Errorf("query read-only copy: %v", err)
 	}
 	_ = s.Close()
+}
+
+// A finding stored before konmon 0.1 with category hygiene is info now:
+// it must not alert from the store before the next evaluation.
+func TestLegacyHygieneFindingIsInfo(t *testing.T) {
+	var f checks.Finding
+	if err := decodeFinding(`{"check":"pod-unmanaged","category":"hygiene","severity":"warning","name":"p"}`, &f); err != nil {
+		t.Fatal(err)
+	}
+	if f.Severity != checks.SeverityInfo || f.Check != "pod-unmanaged" {
+		t.Errorf("got %+v", f)
+	}
+	if err := decodeFinding(`{"check":"conditions","category":"health","severity":"warning","name":"p"}`, &f); err != nil {
+		t.Fatal(err)
+	}
+	if f.Severity != checks.SeverityWarning {
+		t.Errorf("health: got %+v", f)
+	}
 }

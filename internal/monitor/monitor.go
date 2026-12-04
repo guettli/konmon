@@ -515,11 +515,12 @@ func (m *Monitor) Evaluate(ctx context.Context, now time.Time) error {
 			if now.Sub(r.FirstSeen)-m.cfg.EvalInterval < forDur {
 				m.cfg.Log.Info("finding firing", "finding", r.Finding.Line(now))
 			}
-			if r.Finding.Category == checks.CategoryHealth {
-				if sev, after, rule := m.escalate(&r, now.Sub(r.FirstSeen), now); rule != "" &&
-					now.Sub(r.FirstSeen)-m.cfg.EvalInterval < after {
-					m.cfg.Log.Info("finding escalated", "finding", r.Finding.Line(now), "severity", sev, "rule", rule)
-				}
+			// An escalate rule may raise info, which never alerts, to warning.
+			if sev, after, rule := m.escalate(&r, now.Sub(r.FirstSeen), now); rule != "" &&
+				now.Sub(r.FirstSeen)-m.cfg.EvalInterval < after {
+				m.cfg.Log.Info("finding escalated", "finding", r.Finding.Line(now), "severity", sev, "rule", rule)
+			}
+			if checks.Alerts(r.Finding.Severity) {
 				firing = append(firing, r)
 			}
 		}
@@ -538,10 +539,12 @@ func (m *Monitor) Evaluate(ctx context.Context, now time.Time) error {
 	// Only report resolved findings which fired before.
 	var resolvedFired []store.FindingRow
 	for _, r := range recent {
-		if r.ResolvedAt.Sub(r.FirstSeen) >= m.forOf(&r.Finding) && r.Finding.Category == checks.CategoryHealth {
+		if r.ResolvedAt.Sub(r.FirstSeen) >= m.forOf(&r.Finding) {
 			// The labels of the resolved alert must be those of the firing one.
 			m.escalate(&r, r.ResolvedAt.Sub(r.FirstSeen), now)
-			resolvedFired = append(resolvedFired, r)
+			if checks.Alerts(r.Finding.Severity) {
+				resolvedFired = append(resolvedFired, r)
+			}
 		}
 	}
 	if err := m.notifier.Notify(ctx, now, firing, resolvedFired); err != nil {
@@ -588,9 +591,11 @@ func (m *Monitor) notifyOpen(ctx context.Context, now time.Time, maxAge time.Dur
 	var firing []store.FindingRow
 	for _, r := range open {
 		if r.ResolvedAt.IsZero() && r.LastSeen.Sub(r.FirstSeen) >= m.forOf(&r.Finding) &&
-			(maxAge == 0 || now.Sub(r.LastSeen) < maxAge) && r.Finding.Category == checks.CategoryHealth {
+			(maxAge == 0 || now.Sub(r.LastSeen) < maxAge) {
 			m.escalate(&r, r.LastSeen.Sub(r.FirstSeen), now)
-			firing = append(firing, r)
+			if checks.Alerts(r.Finding.Severity) {
+				firing = append(firing, r)
+			}
 		}
 	}
 	if err := m.notifier.Notify(ctx, now, firing, nil); err != nil {
