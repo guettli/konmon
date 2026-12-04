@@ -8,11 +8,30 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
-// Categories of checks. Only health findings are sent as alerts.
+// Severities, like log levels. Findings of warning and critical are sent
+// as alerts; info (best practice) never alerts and is hidden by default.
 const (
-	CategoryHealth  = "health"
-	CategoryHygiene = "hygiene"
+	SeverityCritical = "critical"
+	SeverityWarning  = "warning"
+	SeverityInfo     = "info"
 )
+
+// SeverityRank orders severities: info 1, warning 2, critical 3, anything
+// else 0.
+func SeverityRank(s string) int {
+	switch s {
+	case SeverityInfo:
+		return 1
+	case SeverityWarning:
+		return 2
+	case SeverityCritical:
+		return 3
+	}
+	return 0
+}
+
+// Alerts reports whether findings of this severity are sent as alerts.
+func Alerts(severity string) bool { return SeverityRank(severity) >= SeverityRank(SeverityWarning) }
 
 // ErrorCheck is the check name of findings which report that a check failed.
 const ErrorCheck = "check-error"
@@ -20,7 +39,6 @@ const ErrorCheck = "check-error"
 // Finding is one problem of one object, reported by one check.
 type Finding struct {
 	Check    string `json:"check"`
-	Category string `json:"category"`
 	Severity string `json:"severity"`
 
 	GVR       schema.GroupVersionResource `json:"gvr"`

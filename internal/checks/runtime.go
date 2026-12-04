@@ -639,7 +639,9 @@ func toFindings(d *Definition, item Item, v goja.Value) ([]Finding, error) {
 			if !validSeverity(sev) {
 				return nil, fmt.Errorf("finding %d: severity must be critical, warning or info", i)
 			}
-			f.Severity = sev
+			if d.LegacyCategory != "hygiene" { // a hygiene check never alerts
+				f.Severity = sev
+			}
 		}
 		if s, ok := m["since"]; ok && s != nil {
 			if f.Since, err = toTime(s); err != nil {
@@ -672,7 +674,7 @@ func toFindings(d *Definition, item Item, v goja.Value) ([]Finding, error) {
 
 func newFinding(d *Definition, item Item) Finding {
 	return Finding{
-		Check: d.Name, Category: d.Category, Severity: d.Severity,
+		Check: d.Name, Severity: d.Severity,
 		GVR: item.GVR, Kind: item.Obj.GetKind(), Namespace: item.Obj.GetNamespace(), Name: item.Obj.GetName(),
 		UID: string(item.Obj.GetUID()), For: d.For,
 	}
@@ -701,7 +703,7 @@ func errorFindings(defs []*Definition, failures []Failure) []Finding {
 			msg = fmt.Sprintf("check %s failed for %d objects, e.g. %s: %v", d.Name, len(fs), fs[0].Object, fs[0].Err)
 		}
 		findings = append(findings, Finding{
-			Check: ErrorCheck, Category: CategoryHealth, Severity: "warning",
+			Check: ErrorCheck, Severity: SeverityWarning,
 			Key: d.Name, Message: msg,
 		})
 	}

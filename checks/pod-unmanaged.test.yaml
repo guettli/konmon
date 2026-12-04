@@ -6,14 +6,14 @@ cases:
       metadata: {name: p, namespace: default}
       status: {phase: Running}
     expect:
-      - {message: Pod is not managed by a controller, severity: warning}
+      - {message: Pod is not managed by a controller, severity: info}
   - name: kubectl debug node
     resource: pods
     object:
       metadata: {name: node-debugger-node1-abcde, namespace: default}
       status: {phase: Running}
     expect:
-      - {message: Pod is not managed by a controller, severity: warning}
+      - {message: Pod is not managed by a controller, severity: info}
   - name: managed by a controller
     resource: pods
     object:

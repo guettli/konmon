@@ -66,7 +66,8 @@ Examples:
   konmon triage --config shared.yaml --config prod.yaml -n 'team-*'
   konmon triage --from-db --db /data/konmon.db --config konmon.yaml
   konmon triage orphaned --context prod --config konmon.yaml
-  konmon triage --context prod --config konmon.yaml --baseline --category hygiene`,
+  konmon triage --context prod --config konmon.yaml --baseline
+  konmon triage --context prod --min-severity info   # also best practice`,
 	Args: cobra.ArbitraryArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return triage(cmd.Context(), cmd, args)
@@ -120,6 +121,8 @@ func triage(ctx context.Context, cmd *cobra.Command, only []string) error {
 	// findings are triaged; universe (not narrowed by -n) is what the
 	// counts of the ignore ladder are based on.
 	var findings, universe []*checks.Finding
+	// hidden: findings --min-severity hides.
+	hidden := 0
 	// partial: some objects could not be listed, so the counts are too low.
 	partial := false
 	now := time.Now()
@@ -164,9 +167,14 @@ func triage(ctx context.Context, cmd *cobra.Command, only []string) error {
 				continue
 			}
 			universe = append(universe, f)
-			if triageOpts.filter.match(f) && inAgeWindow(f, notBefore, notAfter) {
-				findings = append(findings, f)
+			if !triageOpts.filter.matchExceptSeverity(f) || !inAgeWindow(f, notBefore, notAfter) {
+				continue
 			}
+			if triageOpts.filter.belowMin(f, only) {
+				hidden++
+				continue
+			}
+			findings = append(findings, f)
 		}
 	} else {
 		run, err := runChecks(sigCtx, &triageOpts, only)
@@ -174,7 +182,7 @@ func triage(ctx context.Context, cmd *cobra.Command, only []string) error {
 			stop()
 			return err
 		}
-		findings, now = run.findings, run.now
+		findings, now, hidden = run.findings, run.now, run.hidden
 		l := describeListing(run.listed)
 		partial = l.partial()
 		for _, line := range l.notes(run.uncovered) {
@@ -207,7 +215,7 @@ func triage(ctx context.Context, cmd *cobra.Command, only []string) error {
 	t := &triageSession{
 		in: bufio.NewReader(cmd.InOrStdin()), out: cmd.OutOrStdout(),
 		editor: editor, base: base, all: findings, universe: universe, now: now, store: st, hist: hist, ctx: ctx,
-		narrowed: len(only) > 0 || len(triageOpts.filter.categories) > 0, partial: partial,
+		narrowed: len(only) > 0, partial: partial, hidden: hidden, minSeverity: triageOpts.filter.minSeverity,
 		snooze: triageSnoozeFor,
 	}
 	t.rawKey = rawKeys(cmd.InOrStdin(), t.in)
@@ -248,7 +256,17 @@ type triageGroup struct {
 	ev                                         evidence // from the history, if known
 }
 
-func (g *triageGroup) category() string { return g.findings[0].Category }
+// severity is the highest severity of the findings of the group (a check
+// may report some of them as info).
+func (g *triageGroup) severity() string {
+	sev := g.findings[0].Severity
+	for _, f := range g.findings[1:] {
+		if checks.SeverityRank(f.Severity) > checks.SeverityRank(sev) {
+			sev = f.Severity
+		}
+	}
+	return sev
+}
 
 func (g *triageGroup) title() string {
 	s := g.check + "  " + g.resource
@@ -268,7 +286,7 @@ func (g *triageGroup) title() string {
 }
 
 // groupFindings groups the findings. hist (may be nil) ranks likely false
-// positives first within a category.
+// positives first within a severity.
 func groupFindings(findings []*checks.Finding, hist *historyData, now time.Time) []*triageGroup {
 	byKey := map[string]*triageGroup{}
 	var groups []*triageGroup
@@ -294,7 +312,7 @@ func groupFindings(findings []*checks.Finding, hist *historyData, now time.Time)
 	}
 	slices.SortFunc(groups, func(a, b *triageGroup) int {
 		return cmp.Or(
-			cmp.Compare(categoryRank(a.category()), categoryRank(b.category())),
+			cmp.Compare(checks.SeverityRank(b.severity()), checks.SeverityRank(a.severity())), // critical first
 			cmp.Compare(verdictRank(a.ev.verdict), verdictRank(b.ev.verdict)),
 			cmp.Compare(len(b.findings), len(a.findings)),
 			cmp.Compare(a.title(), b.title()),
@@ -347,6 +365,9 @@ type triageSession struct {
 	// original is the config file when the session started: an undo back
 	// to it writes it as it was.
 	original []byte
+	// hidden are the findings --min-severity hid; minSeverity is its value.
+	hidden      int
+	minSeverity string
 }
 
 var errQuit = errors.New("quit")
@@ -367,6 +388,10 @@ func (t *triageSession) ask(prompt string) (string, error) {
 
 func (t *triageSession) run() error {
 	groups := groupFindings(t.all, t.hist, t.now)
+	if t.hidden > 0 {
+		t.printf("%s hidden by --min-severity %s (--min-severity info: also best practice).\n",
+			plural(t.hidden, "finding"), cmp.Or(t.minSeverity, checks.SeverityWarning))
+	}
 	if len(groups) == 0 {
 		t.printf("No findings to triage.\n")
 		return nil
@@ -507,7 +532,7 @@ func (t *triageSession) askGroup(i, total int, g *triageGroup) (again bool, err 
 			oldest = f.Since
 		}
 	}
-	t.printf("\n[%d/%d] %s   (%s, %s)\n", i+1, total, g.title(), g.category(), g.findings[0].Severity)
+	t.printf("\n[%d/%d] %s   (%s)\n", i+1, total, g.title(), g.severity())
 	where := plural(len(g.findings), "finding")
 	if len(namespaces) > 1 || !namespaces[""] {
 		where += " in " + plural(len(namespaces), "namespace")

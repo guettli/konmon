@@ -19,7 +19,7 @@ import (
 
 func conditionFinding(namespace, name, condition, status, reason string) *checks.Finding {
 	return &checks.Finding{
-		Check: "conditions", Category: checks.CategoryHealth, Severity: "warning",
+		Check: "conditions", Severity: "warning",
 		GVR:       schema.GroupVersionResource{Group: "example.com", Version: "v1", Resource: "widgets"},
 		Namespace: namespace, Name: name, UID: namespace + "/" + name, Key: condition, Condition: condition,
 		Message: "Condition " + condition + "=" + status + " " + reason + ` "x"`,
@@ -59,12 +59,12 @@ func TestTriage(t *testing.T) {
 	}
 	degraded := conditionFinding("team-a", "w3", "Degraded", "True", "Broken")
 	image := &checks.Finding{
-		Check: "container-image-tag", Category: checks.CategoryHygiene, Severity: "info",
+		Check: "container-image-tag", Severity: "info",
 		GVR:       schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"},
 		Namespace: "dev", Name: "d", UID: "d", Key: "c", Message: "container c uses image x:latest",
 	}
 	pvc := &checks.Finding{
-		Check: "pvc-not-bound", Category: checks.CategoryHealth, Severity: "warning",
+		Check: "pvc-not-bound", Severity: "warning",
 		GVR:       schema.GroupVersionResource{Version: "v1", Resource: "persistentvolumeclaims"},
 		Namespace: "db", Name: "data", UID: "p", Message: "PVC is Pending",
 	}
@@ -178,7 +178,7 @@ func TestTriageTaughtButStillUnhealthyIsAsked(t *testing.T) {
 
 func TestTriageCheckErrorLadder(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "konmon.yaml")
-	f := &checks.Finding{Check: checks.ErrorCheck, Category: checks.CategoryHealth, Severity: "warning", Key: "boom", Message: "check boom failed"}
+	f := &checks.Finding{Check: checks.ErrorCheck, Severity: "warning", Key: "boom", Message: "check boom failed"}
 	out := runTriage(t, path, "q\n", f)
 	if !strings.Contains(out, "1) only failures of check boom") || strings.Contains(out, "every finding of check") {
 		t.Errorf("ladder for a check-error:\n%s", out)
@@ -187,8 +187,8 @@ func TestTriageCheckErrorLadder(t *testing.T) {
 
 func TestTriageSnoozeCheckErrorOnlyThatCheck(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "konmon.yaml")
-	boom := &checks.Finding{Check: checks.ErrorCheck, Category: checks.CategoryHealth, Severity: "warning", Key: "boom", Message: "check boom failed"}
-	bang := &checks.Finding{Check: checks.ErrorCheck, Category: checks.CategoryHealth, Severity: "warning", Key: "bang", Message: "check bang failed"}
+	boom := &checks.Finding{Check: checks.ErrorCheck, Severity: "warning", Key: "boom", Message: "check boom failed"}
+	bang := &checks.Finding{Check: checks.ErrorCheck, Severity: "warning", Key: "bang", Message: "check bang failed"}
 	out := runTriage(t, path, "s\nq\n", boom, bang)
 	if !strings.Contains(out, "[1/2]") {
 		t.Errorf("want one group per failing check:\n%s", out)
@@ -313,7 +313,7 @@ func TestTriageBaseline(t *testing.T) {
 	findings := []*checks.Finding{
 		conditionFinding("a", "w1", "Ready", "False", "Down"),
 		odd,
-		{Check: checks.ErrorCheck, Category: checks.CategoryHealth, Key: "boom", Message: "check boom failed"},
+		{Check: checks.ErrorCheck, Key: "boom", Message: "check boom failed"},
 	}
 	editor, err := config.OpenEditor(path)
 	if err != nil {
@@ -390,7 +390,7 @@ func TestTriageWalksAGroupObjectByObject(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "konmon.yaml")
 	orphan := func(name string) *checks.Finding {
 		return &checks.Finding{
-			Check: "orphaned", Category: checks.CategoryHygiene, Severity: "info",
+			Check: "orphaned", Severity: "info",
 			GVR:       schema.GroupVersionResource{Version: "v1", Resource: "secrets"},
 			Namespace: "app", Name: name, UID: name, Message: "not managed by a controller or GitOps tool",
 		}
@@ -436,7 +436,7 @@ func TestTriageGroupShowsOnlyFindingsStillOpen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "konmon.yaml")
 	waiting := func(namespace, name, reason string) *checks.Finding {
 		return &checks.Finding{
-			Check: "pod-container-waiting", Category: checks.CategoryHealth, Severity: "warning",
+			Check: "pod-container-waiting", Severity: "warning",
 			GVR:       schema.GroupVersionResource{Version: "v1", Resource: "pods"},
 			Namespace: namespace, Name: name, UID: name, Key: "c", Message: "container c is waiting: " + reason,
 			Details: map[string]string{"reason": reason},
@@ -511,7 +511,7 @@ func TestTriageUndo(t *testing.T) {
 func TestTriageKeysOnTheFirstMenu(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "konmon.yaml")
 	image := &checks.Finding{
-		Check: "container-image-tag", Category: checks.CategoryHygiene, Severity: "info",
+		Check: "container-image-tag", Severity: "info",
 		GVR:       schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"},
 		Namespace: "dev", Name: "d", UID: "d", Key: "c", Message: "container c uses image x:latest",
 	}
@@ -580,5 +580,19 @@ func TestTriageUndoKeepsTheFile(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(path); string(data) != orig {
 		t.Errorf("the file changed:\n%s", data)
+	}
+}
+
+func TestTriageSaysWhatMinSeverityHides(t *testing.T) {
+	s, out := newTriage(t, filepath.Join(t.TempDir(), "konmon.yaml"), "q\n", conditionFinding("a", "w1", "Ready", "False", "Down"))
+	s.hidden = 3
+	if err := s.run(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "3 findings hidden by --min-severity warning (--min-severity info: also best practice).") {
+		t.Errorf("output:\n%s", out)
+	}
+	if !strings.Contains(out.String(), "Ready=False Down   (warning)") {
+		t.Errorf("the group header shows its severity:\n%s", out)
 	}
 }

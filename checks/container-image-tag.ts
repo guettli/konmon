@@ -29,7 +29,6 @@ function tag(image: string): string | undefined {
 
 export default defineCheck({
   name: "container-image-tag",
-  category: "hygiene",
   severity: "info",
   match: {
     resources: [

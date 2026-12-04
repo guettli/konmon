@@ -29,9 +29,6 @@ type Options struct {
 	// run no check at all). A pattern which is a check name turns that
 	// check on, also one which is off by default.
 	Only []string
-	// Categories keeps only the checks of these categories; empty keeps
-	// all.
-	Categories []string
 	// Params overrides parameters: check name → param → value (JSON or a
 	// plain string).
 	Params map[string]map[string]string
@@ -50,8 +47,8 @@ type Engine struct {
 	defs []*Definition
 	// all are the loaded checks, also the ones which do not run.
 	all []*Definition
-	// flagOff are the checks which flags turned off (Disabled, Only,
-	// Categories), not the ones which are only off by default.
+	// flagOff are the checks which flags turned off (Disabled, Only), not
+	// the ones which are only off by default.
 	flagOff  map[string]bool
 	opts     Options
 	mu       sync.Mutex
@@ -116,8 +113,7 @@ func Load(core, user []Source, opts Options) (*Engine, error) {
 	for _, name := range order {
 		d := byName[name]
 		e.all = append(e.all, d)
-		if globMatch(name, opts.Disabled) || (len(opts.Only) > 0 && !globMatch(name, opts.Only)) ||
-			(len(opts.Categories) > 0 && !slices.Contains(opts.Categories, d.Category)) {
+		if globMatch(name, opts.Disabled) || (len(opts.Only) > 0 && !globMatch(name, opts.Only)) {
 			e.flagOff[name] = true
 			continue
 		}
@@ -131,9 +127,19 @@ func Load(core, user []Source, opts Options) (*Engine, error) {
 		}
 		e.defs = append(e.defs, d)
 	}
-	if len(e.defs) == 0 && (len(opts.Only) > 0 || len(opts.Categories) > 0) {
-		return nil, fmt.Errorf("no check left to run: selected %v, categories %v, enabled %v, disabled %v",
-			opts.Only, opts.Categories, opts.Enable, opts.Disabled)
+	if len(e.defs) == 0 && len(opts.Only) > 0 {
+		return nil, fmt.Errorf("no check left to run: selected %v, enabled %v, disabled %v",
+			opts.Only, opts.Enable, opts.Disabled)
+	}
+	if opts.Log != nil {
+		for _, d := range e.all {
+			switch d.LegacyCategory {
+			case "hygiene":
+				opts.Log.Warn("category is deprecated, use severity: this hygiene check reports info, which never alerts", "check", d.Name, "path", d.Path)
+			case "health":
+				opts.Log.Warn("category is deprecated and ignored, use severity", "check", d.Name, "path", d.Path)
+			}
+		}
 	}
 	byNameAsc := func(defs []*Definition) { sort.Slice(defs, func(i, j int) bool { return defs[i].Name < defs[j].Name }) }
 	byNameAsc(e.defs)

@@ -67,10 +67,10 @@ func checksTable(path string) error {
 	}
 	var b bytes.Buffer
 	b.WriteString(beginMarker + "\n\n")
-	b.WriteString("| Check | Category | Severity | Default | Reports | Parameters (`--check-param`) | From |\n|---|---|---|---|---|---|---|\n")
-	for _, category := range []string{checks.CategoryHealth, checks.CategoryHygiene} {
+	b.WriteString("| Check | Severity | Default | Reports | Parameters (`--check-param`) | From |\n|---|---|---|---|---|---|\n")
+	for _, severity := range []string{checks.SeverityCritical, checks.SeverityWarning, checks.SeverityInfo} {
 		for _, d := range engine.AllChecks() {
-			if d.Category != category {
+			if d.Severity != severity {
 				continue
 			}
 			file := strings.TrimPrefix(d.Path, "core/")
@@ -79,8 +79,8 @@ func checksTable(path string) error {
 			if !d.EnabledByDefault {
 				def = "off"
 			}
-			fmt.Fprintf(&b, "| [`%s`](../checks/%s) | %s | %s | %s | %s | %s | %s |\n",
-				d.Name, file, d.Category, d.Severity, def, reports, params(d.Params), from)
+			fmt.Fprintf(&b, "| [`%s`](../checks/%s) | %s | %s | %s | %s | %s |\n",
+				d.Name, file, d.Severity, def, reports, params(d.Params), from)
 		}
 	}
 	b.WriteString("\n" + endMarker)

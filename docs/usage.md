@@ -11,19 +11,20 @@ konmon run --db konmon.db --cluster-name prod --alertmanager-url http://alertman
 konmon run --db konmon.db -n my-app,'team-*'
 
 # Ad hoc, like check-conditions: list everything once and print findings,
-# health first, hygiene (never alerts) below.
-# Exit code 1: health findings (or hygiene findings of a named check);
+# critical and warning; info (best practice, never alerts) is hidden unless
+# --min-severity info.
+# Exit code 1: warning or critical findings (or any finding of a named check);
 # 2: some types could not be listed; 3: konmon could not check.
 konmon check --context prod
-konmon check orphaned -n my-app                 # a named check fails (exit 1) on its hygiene findings too
-konmon check -n 'my-app-*' --category health   # one app, only what is broken
+konmon check orphaned -n my-app                 # a named check shows and fails (exit 1) on its info findings too
+konmon check -n 'my-app-*' --min-severity info  # one app, also best practice
 konmon check conditions 'pod-*'                 # only some checks (and the types they need)
 konmon check -o json | jq '.findings[] | select(.severity == "critical")'
 konmon check -o wide                            # resource.group (widgets.example.com), as in ignore rules
 
 # Again and again, like check-conditions forever / while.
 konmon check --repeat --interval 30s
-konmon check --while StillProvisioning && music   # until no health finding matches
+konmon check --while StillProvisioning && music   # until no warning or critical finding matches
 konmon check --while . --timeout 15m              # until healthy; exit 3 on timeout
 
 # Before draining a node: would a PodDisruptionBudget make the drain hang?
@@ -39,7 +40,7 @@ konmon check pdb-blocks-drain --check-param pdb-blocks-drain.node=NODE --while .
 konmon findings --db konmon.db
 konmon findings --db konmon.db --at 2h
 konmon findings --db konmon.db --at 2026-10-24T03:00:00Z
-konmon findings --db konmon.db -n my-app --category health -o json
+konmon findings --db konmon.db -n my-app --min-severity critical -o json
 konmon findings --db konmon.db -o wide                    # resource.group, as in ignore rules
 
 # What happened to one object?

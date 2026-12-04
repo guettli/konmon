@@ -19,6 +19,11 @@ escalate:
   - namespace: dev-*
     after: 5m
     severity: warning
+  - check: suspended
+    after: 24h
+    severity: warning
+  - check: suspen*
+    after: 1h
 `), "konmon.yaml")
 	if err != nil {
 		t.Fatal(err)
@@ -39,8 +44,8 @@ escalate:
 		{"too young", crash, 10 * time.Minute, "warning", ""},
 		{"crash loop", crash, 15 * time.Minute, "critical", "konmon.yaml:escalate[1]"},
 		{"catch-all", &checks.Finding{Check: "conditions", Severity: "warning", Namespace: "a"}, time.Hour, "critical", "konmon.yaml:escalate[0]"},
-		{"info to warning", info, 6 * time.Minute, "warning", "konmon.yaml:escalate[2]"},
-		{"info to critical wins", info, 2 * time.Hour, "critical", "konmon.yaml:escalate[0]"},
+		{"info: not by a catch-all, a namespace or a glob", info, 2 * time.Hour, "info", ""},
+		{"info: by a rule which names the check", info, 24 * time.Hour, "warning", "konmon.yaml:escalate[3]"},
 		{"a catch-all never escalates check-error", failing, 2 * time.Hour, "warning", ""},
 		{"never lowers", &checks.Finding{Check: "x", Severity: "critical", Namespace: "dev-a"}, time.Hour, "critical", ""},
 	}

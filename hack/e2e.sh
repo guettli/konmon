@@ -43,10 +43,10 @@ if ! grep -Eq '^konmon_evaluations_total [1-9]' <<<"$metrics"; then
   exit 1
 fi
 
-echo "--- a healthy cluster has no health findings"
+echo "--- a healthy cluster has no warning or critical findings"
 kubectl --context "$ctx" delete namespace e2e --ignore-not-found --wait # an earlier run
 kubectl --context "$ctx" wait --for=condition=Ready pod --all --all-namespaces --timeout=180s
-./dist/konmon check --context "$ctx" --category health
+./dist/konmon check --context "$ctx"
 
 echo "--- break a Deployment"
 kubectl --context "$ctx" create namespace e2e --dry-run=client -o yaml | kubectl --context "$ctx" apply -f -
@@ -98,7 +98,7 @@ done
 
 echo "--- the running konmon recorded it"
 for i in $(seq 1 30); do
-  out=$(kubectl --context "$ctx" -n konmon exec deploy/konmon -- /konmon findings --db /data/konmon.db -n e2e --category health || true)
+  out=$(kubectl --context "$ctx" -n konmon exec deploy/konmon -- /konmon findings --db /data/konmon.db -n e2e || true)
   if grep -q "pod-container-waiting" <<<"$out"; then
     echo "$out"
     break

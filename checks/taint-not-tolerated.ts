@@ -66,7 +66,6 @@ function tolerates(t: any, taint: any): boolean {
 
 export default defineCheck({
   name: "taint-not-tolerated",
-  category: "hygiene",
   severity: "info",
   enabled: false,
   match: { resources: ["nodes"] },

@@ -9,8 +9,7 @@ const isDefault = (sc: any) => sc.metadata?.annotations?.["storageclass.kubernet
 
 export default defineCheck({
   name: "storageclass-multiple-default",
-  category: "hygiene",
-  severity: "warning",
+  severity: "info",
   match: { resources: ["storageclasses.storage.k8s.io"] },
   check(sc, ctx) {
     if (!isDefault(sc)) return [];

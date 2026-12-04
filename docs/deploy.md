@@ -86,7 +86,6 @@ Parameters of the checks: see [Checks](checks.md#core-checks).
 | `alertname` | `KonmonFinding` |
 | `check` | the check name, e.g. `conditions`; `check-error` if a check failed |
 | `severity` | from the check |
-| `category` | `health` (only health findings are sent) |
 | `cluster` | `--cluster-name` |
 | `group`, `resource`, `namespace`, `name` | the object |
 | `condition` | condition type(s), e.g. `Ready` or `Failed/FailureTarget` |

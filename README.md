@@ -51,12 +51,14 @@ Binaries for Linux, macOS and Windows are attached to every [release](https://gi
 ## Quick start
 
 ```console
-# What is wrong in the cluster right now? Health first, hygiene below.
-# Exit code 1: health findings (or hygiene findings of a named check);
-# 2: some resource types could not be listed; 3: konmon could not check.
+# What is wrong in the cluster right now? Severities are like log levels:
+# critical and warning alert, info (best practice) is hidden by default.
+# Exit code 1: warning or critical findings (or any finding of a named
+# check); 2: some resource types could not be listed; 3: konmon could not check.
 konmon check --context prod
+konmon check --context prod --min-severity info   # also best practice
 
-# A check named as an argument fails on its hygiene findings too: a CI gate.
+# A check named as an argument shows and fails on its info findings too: a CI gate.
 konmon check orphaned -n my-app
 
 # Wait until a condition is gone, or until all is healthy.

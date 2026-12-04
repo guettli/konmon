@@ -17,9 +17,9 @@ import (
 	"github.com/guettli/konmon/internal/store"
 )
 
-func testFinding(check, category, namespace, name string) checks.Finding {
+func testFinding(check, severity, namespace, name string) checks.Finding {
 	return checks.Finding{
-		Check: check, Category: category, Severity: "warning",
+		Check: check, Severity: severity,
 		GVR:       schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"},
 		Kind:      "Deployment",
 		Namespace: namespace, Name: name, UID: namespace + "/" + name,
@@ -28,31 +28,35 @@ func testFinding(check, category, namespace, name string) checks.Finding {
 }
 
 func TestFindingFilter(t *testing.T) {
-	health := testFinding("conditions", checks.CategoryHealth, "app-a", "x")
-	hygiene := testFinding("container-image-tag", checks.CategoryHygiene, "app-b", "y")
-	cluster := testFinding("conditions", checks.CategoryHealth, "", "node1")
-	checkError := checks.Finding{Check: checks.ErrorCheck, Category: checks.CategoryHealth, Message: "check x failed for 2 objects, e.g. other/z"}
+	warning := testFinding("conditions", "warning", "app-a", "x")
+	info := testFinding("container-image-tag", "info", "app-b", "y")
+	cluster := testFinding("conditions", "warning", "", "node1")
+	critical := testFinding("webhook-service-unavailable", "critical", "app-b", "w")
+	checkError := checks.Finding{Check: checks.ErrorCheck, Severity: "warning", Message: "check x failed for 2 objects, e.g. other/z"}
 
 	cases := []struct {
 		filter findingFilter
-		want   []bool // health, hygiene, cluster, checkError
+		only   []string
+		want   []bool // warning, info, cluster, critical, checkError
 	}{
-		{findingFilter{}, []bool{true, true, true, true}},
-		{findingFilter{categories: []string{"health"}}, []bool{true, false, true, true}},
-		{findingFilter{categories: []string{"hygiene"}}, []bool{false, true, false, true}},
-		{findingFilter{namespaces: []string{"app-*"}}, []bool{true, true, false, true}},
-		{findingFilter{namespaces: []string{"app-b"}, categories: []string{"health"}}, []bool{false, false, false, true}},
+		{findingFilter{}, nil, []bool{true, false, true, true, true}},
+		{findingFilter{minSeverity: "info"}, nil, []bool{true, true, true, true, true}},
+		{findingFilter{minSeverity: "critical"}, nil, []bool{false, false, false, true, true}},
+		{findingFilter{}, []string{"container-image-tag"}, []bool{true, true, true, true, true}}, // named: shown
+		{findingFilter{}, []string{"container-*"}, []bool{true, false, true, true, true}},        // a glob does not name it
+		{findingFilter{namespaces: []string{"app-*"}, minSeverity: "info"}, nil, []bool{true, true, false, true, true}},
+		{findingFilter{namespaces: []string{"app-b"}}, nil, []bool{false, false, false, true, true}},
 	}
 	for i, c := range cases {
-		for j, f := range []checks.Finding{health, hygiene, cluster, checkError} {
-			if got := c.filter.match(&f); got != c.want[j] {
+		for j, f := range []checks.Finding{warning, info, cluster, critical, checkError} {
+			if got := c.filter.match(&f, c.only); got != c.want[j] {
 				t.Errorf("case %d, finding %d: match = %v, want %v", i, j, got, c.want[j])
 			}
 		}
 	}
 
 	for _, bad := range []findingFilter{
-		{categories: []string{"healthy"}, output: "text"},
+		{minSeverity: "debug", output: "text"},
 		{namespaces: []string{"["}, output: "text"},
 		{output: "yaml"},
 	} {
@@ -63,30 +67,35 @@ func TestFindingFilter(t *testing.T) {
 }
 
 func TestPrintFindingLines(t *testing.T) {
-	a := testFinding("conditions", checks.CategoryHealth, "b", "x")
-	b := testFinding("conditions", checks.CategoryHealth, "a", "x")
-	c := testFinding("container-image-tag", checks.CategoryHygiene, "a", "y")
+	a := testFinding("conditions", "warning", "b", "x")
+	b := testFinding("conditions", "warning", "a", "x")
+	c := testFinding("container-image-tag", "info", "a", "y")
 	var buf bytes.Buffer
-	health, hygiene := printFindingLines(&buf, []shownFinding{{&c, "  c"}, {&a, "  b"}, {&b, "  a"}})
-	if health != 2 || hygiene != 1 {
-		t.Errorf("counts %d %d", health, hygiene)
+	alerting, info := printFindingLines(&buf, []shownFinding{{&c, "  c"}, {&a, "  b"}, {&b, "  a"}})
+	if alerting != 2 || info != 1 {
+		t.Errorf("counts %d %d", alerting, info)
 	}
-	if got, want := buf.String(), "  a\n  b\nHygiene (never alerts):\n  c\n"; got != want {
+	if got, want := buf.String(), "  a\n  b\nInfo (best practice, never alerts):\n  c\n"; got != want {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
 	buf.Reset()
 	printFindingLines(&buf, []shownFinding{{&a, "  b"}})
-	if strings.Contains(buf.String(), "Hygiene") {
-		t.Errorf("no hygiene header without hygiene findings: %q", buf.String())
+	if strings.Contains(buf.String(), "Info") {
+		t.Errorf("no info header without info findings: %q", buf.String())
 	}
 
-	all := findingFilter{}
-	if got := all.countText(1, 2); got != "1 health finding, 2 hygiene findings" {
-		t.Error(got)
-	}
-	onlyHealth := findingFilter{categories: []string{"health"}}
-	if got := onlyHealth.countText(0, 0); got != "0 health findings" {
-		t.Error(got)
+	f := findingFilter{}
+	for _, c := range []struct {
+		alerting, info, hidden int
+		want                   string
+	}{
+		{0, 0, 0, "0 findings"},
+		{1, 2, 0, "1 finding, 2 info findings"},
+		{2, 0, 5, "2 findings, 5 hidden by --min-severity warning"},
+	} {
+		if got := f.countText(c.alerting, c.info, c.hidden); got != c.want {
+			t.Errorf("countText(%d, %d, %d) = %q, want %q", c.alerting, c.info, c.hidden, got, c.want)
+		}
 	}
 }
 
@@ -100,9 +109,9 @@ func TestFindingsCommand(t *testing.T) {
 	t0 := time.Date(2026, 10, 24, 3, 0, 0, 0, time.UTC)
 	err = st.Update(ctx, func(tx *store.Tx) error {
 		_, _, err := tx.SyncFindings([]checks.Finding{
-			testFinding("container-image-tag", checks.CategoryHygiene, "app-a", "y"),
-			testFinding("conditions", checks.CategoryHealth, "app-b", "x"),
-			testFinding("conditions", checks.CategoryHealth, "app-a", "x"),
+			testFinding("container-image-tag", "info", "app-a", "y"),
+			testFinding("conditions", "warning", "app-b", "x"),
+			testFinding("conditions", "warning", "app-a", "x"),
 		}, nil, t0)
 		return err
 	})
@@ -126,10 +135,16 @@ func TestFindingsCommand(t *testing.T) {
 
 	text := runFindings("--at", t0.Add(time.Minute).Format(time.RFC3339))
 	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
-	if len(lines) != 5 || !strings.HasPrefix(lines[0], "  app-a deployments x broken") ||
-		!strings.HasPrefix(lines[1], "  app-b ") || lines[2] != "Hygiene (never alerts):" ||
-		!strings.HasPrefix(lines[4], "2 health findings, 1 hygiene finding open at ") {
+	if len(lines) != 3 || !strings.HasPrefix(lines[0], "  app-a deployments x broken") ||
+		!strings.HasPrefix(lines[1], "  app-b ") ||
+		!strings.HasPrefix(lines[2], "2 findings, 1 hidden by --min-severity warning open at ") {
 		t.Errorf("unexpected output:\n%s", text)
+	}
+	text = runFindings("--min-severity", "info", "--at", t0.Add(time.Minute).Format(time.RFC3339))
+	lines = strings.Split(strings.TrimRight(text, "\n"), "\n")
+	if len(lines) != 5 || lines[2] != "Info (best practice, never alerts):" ||
+		!strings.HasPrefix(lines[4], "2 findings, 1 info finding open at ") {
+		t.Errorf("unexpected output with --min-severity info:\n%s", text)
 	}
 
 	wide := runFindings("-o", "wide", "--at", t0.Add(time.Minute).Format(time.RFC3339))
@@ -138,12 +153,20 @@ func TestFindingsCommand(t *testing.T) {
 	}
 
 	var result findingsResult
-	if err := json.Unmarshal([]byte(runFindings("-o", "json", "-n", "app-a")), &result); err != nil {
+	if err := json.Unmarshal([]byte(runFindings("-o", "json", "-n", "app-a", "--min-severity", "info")), &result); err != nil {
 		t.Fatal(err)
 	}
 	if len(result.Findings) != 2 || result.Findings[0].Check != "conditions" || result.Findings[0].Resource != "deployments.apps" ||
-		!result.Findings[0].FirstSeen.Equal(t0) || result.Findings[1].Category != checks.CategoryHygiene {
+		!result.Findings[0].FirstSeen.Equal(t0) || result.Findings[1].Severity != "info" {
 		t.Errorf("unexpected JSON: %+v", result)
+	}
+
+	result = findingsResult{}
+	if err := json.Unmarshal([]byte(runFindings("-o", "json", "-n", "app-a")), &result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Findings) != 1 || result.Hidden != 1 {
+		t.Errorf("JSON without info: %+v", result)
 	}
 
 	cfgPath := filepath.Join(t.TempDir(), "konmon.yaml")
@@ -152,7 +175,7 @@ func TestFindingsCommand(t *testing.T) {
 	}
 	findingsConfigs = nil
 	text = runFindings("--at", t0.Add(time.Minute).Format(time.RFC3339), "--config", cfgPath)
-	if strings.Contains(text, "app-b") || !strings.Contains(text, "1 health finding, 1 hygiene finding, 1 ignored open at") {
+	if strings.Contains(text, "app-b") || !strings.Contains(text, "1 finding, 1 hidden by --min-severity warning, 1 ignored open at") {
 		t.Errorf("--config should hide app-b:\n%s", text)
 	}
 	findingsConfigs = nil
@@ -170,7 +193,7 @@ func TestIgnorer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := testFinding("conditions", checks.CategoryHealth, "a", "x")
+	f := testFinding("conditions", "warning", "a", "x")
 	if ig.ignored(&f, time.Now()) == "" {
 		t.Error("the regex should match")
 	}
@@ -189,7 +212,7 @@ func TestConfigConditionsBecomeParam(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := checkFlags{configs: []string{path}, timeout: time.Second}
-	e, _, err := c.engine(slog.New(slog.DiscardHandler), nil, nil)
+	e, _, err := c.engine(slog.New(slog.DiscardHandler), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +225,7 @@ func TestConfigConditionsBecomeParam(t *testing.T) {
 		}
 	}
 	c = checkFlags{configs: []string{path}, params: []string{`conditions.rules={}`}}
-	if _, _, err := c.engine(slog.New(slog.DiscardHandler), nil, nil); err == nil {
+	if _, _, err := c.engine(slog.New(slog.DiscardHandler), nil); err == nil {
 		t.Error("want an error for --check-param conditions.rules together with a config")
 	}
 }
@@ -233,7 +256,7 @@ func TestConfigConditionsWithOwnConditionsCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := checkFlags{configs: []string{path}, dirs: []string{own}, timeout: time.Second}
-	if _, _, err := c.engine(slog.New(slog.DiscardHandler), nil, nil); err == nil || !strings.Contains(err.Error(), "conditions section") {
+	if _, _, err := c.engine(slog.New(slog.DiscardHandler), nil); err == nil || !strings.Contains(err.Error(), "conditions section") {
 		t.Errorf("want a hint about the conditions section, got %v", err)
 	}
 }

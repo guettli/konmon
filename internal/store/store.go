@@ -560,7 +560,7 @@ func scanFindings(rows *sql.Rows) ([]FindingRow, error) {
 		if err := rows.Scan(&r.ID, &r.Key, &data, &first, &last, &resolved); err != nil {
 			return nil, err
 		}
-		if err := json.Unmarshal([]byte(data), &r.Finding); err != nil {
+		if err := decodeFinding(data, &r.Finding); err != nil {
 			return nil, fmt.Errorf("decode finding %d: %w", r.ID, err)
 		}
 		r.FirstSeen, r.LastSeen, r.ResolvedAt = fromMS(first), fromMS(last), fromNullMS(resolved)
@@ -861,4 +861,23 @@ func (s *Store) ObjectJSON(ctx context.Context, gr schema.GroupResource, namespa
 		return nil, fmt.Errorf("read object: %w", err)
 	}
 	return []byte(raw), nil
+}
+
+// decodeFinding decodes a stored finding. A finding stored before konmon
+// 0.1 may be of category hygiene: it is info now, so it does not alert
+// before the next evaluation stores it again.
+func decodeFinding(data string, f *checks.Finding) error {
+	if err := json.Unmarshal([]byte(data), f); err != nil {
+		return err
+	}
+	var legacy struct {
+		Category string `json:"category"`
+	}
+	if err := json.Unmarshal([]byte(data), &legacy); err != nil {
+		return err
+	}
+	if legacy.Category == "hygiene" {
+		f.Severity = checks.SeverityInfo
+	}
+	return nil
 }

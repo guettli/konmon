@@ -7,7 +7,6 @@ import { defineCheck } from "konmon";
 
 export default defineCheck({
   name: "admission-policy-warnings",
-  category: "hygiene",
   severity: "info",
   match: { resources: ["validatingadmissionpolicies.admissionregistration.k8s.io"] },
   check(policy) {

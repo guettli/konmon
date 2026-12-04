@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -97,7 +98,7 @@ export default {
 const tidy = `
 export default {
   name: "tidy",
-  category: "hygiene",
+  severity: "info",
   match: { resources: ["jobs.batch"] },
   check(job) { return [{ message: "jobs should have labels" }]; },
 };`
@@ -441,7 +442,7 @@ func firingChecks(rows []store.FindingRow) []string {
 	return result
 }
 
-func TestEvaluateKeepsFindingsOfFailedChecksAndSkipsHygiene(t *testing.T) {
+func TestEvaluateKeepsFindingsOfFailedChecksAndSkipsInfo(t *testing.T) {
 	src := &fakeSource{synced: true}
 	n := &recordingNotifier{}
 	m, st := newTestMonitor(t, src, n)
@@ -454,7 +455,7 @@ func TestEvaluateKeepsFindingsOfFailedChecksAndSkipsHygiene(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := firingChecks(n.firing); len(got) != 2 || got[0] != "conditions flaky" || got[1] != "flaky flaky" {
-		t.Fatalf("want conditions and flaky firing (not the hygiene check), got %v", got)
+		t.Fatalf("want conditions and flaky firing (not the info check), got %v", got)
 	}
 
 	// The check throws now: its finding must stay open with its start
@@ -618,7 +619,7 @@ func TestEscalateRaisesSeverityOfLongFindings(t *testing.T) {
 	m, _ := newTestMonitor(t, src, n)
 	ctx := context.Background()
 	m.cfg.Escalate = func(f *checks.Finding, openFor time.Duration, _ time.Time) (string, time.Duration, string) {
-		if openFor >= 10*time.Minute {
+		if openFor >= 10*time.Minute && f.Check == "conditions" {
 			return "critical", 10 * time.Minute, "rule"
 		}
 		return f.Severity, 0, ""
@@ -650,6 +651,55 @@ func TestEscalateRaisesSeverityOfLongFindings(t *testing.T) {
 	eval(11 * time.Minute)
 	if len(n.resolved) != 1 || n.resolved[0].Finding.Severity != "critical" {
 		t.Fatalf("resolved alert must keep the escalated severity, got %+v", n.resolved)
+	}
+}
+
+// An escalate rule can raise info, which never alerts, so that it alerts.
+func TestEscalateInfoAlerts(t *testing.T) {
+	src := &fakeSource{synced: true}
+	n := &recordingNotifier{}
+	m, _ := newTestMonitor(t, src, n)
+	ctx := context.Background()
+	m.cfg.Escalate = func(f *checks.Finding, openFor time.Duration, _ time.Time) (string, time.Duration, string) {
+		if openFor >= 5*time.Minute && f.Check == "tidy" {
+			return "warning", 5 * time.Minute, "rule"
+		}
+		return f.Severity, 0, ""
+	}
+	src.items = []watch.Item{{GVR: jobsGVR, Obj: job("j", "u1", false, "")}}
+	for _, at := range []time.Duration{0, time.Minute, 5 * time.Minute} {
+		n.firing = nil
+		if err := m.Evaluate(ctx, t0.Add(at)); err != nil {
+			t.Fatal(err)
+		}
+		got := firingChecks(n.firing)
+		if want := at >= 5*time.Minute; slices.Contains(got, "tidy j") != want {
+			t.Fatalf("at %v: tidy firing = %v, want %v (%v)", at, !want, want, got)
+		}
+	}
+}
+
+// A finding which goes away before it fired is not sent as resolved.
+func TestResolvedOnlyIfFired(t *testing.T) {
+	src := &fakeSource{synced: true}
+	n := &recordingNotifier{}
+	m, _ := newTestMonitor(t, src, n) // --for 1m, evaluations every 30s
+	ctx := context.Background()
+	for _, ev := range []struct {
+		at     time.Duration
+		failed bool
+	}{{0, true}, {30 * time.Second, true}, {time.Minute, false}} {
+		src.items = []watch.Item{{GVR: jobsGVR, Obj: job("j", "u1", ev.failed, "")}}
+		n.firing, n.resolved = nil, nil
+		if err := m.Evaluate(ctx, t0.Add(ev.at)); err != nil {
+			t.Fatal(err)
+		}
+		if got := firingChecks(n.firing); slices.Contains(got, "conditions j") {
+			t.Fatalf("at %v: fired before --for: %v", ev.at, got)
+		}
+	}
+	if got := firingChecks(n.resolved); slices.Contains(got, "conditions j") {
+		t.Errorf("resolved without having fired: %v", got)
 	}
 }
 

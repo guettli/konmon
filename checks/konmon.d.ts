@@ -172,9 +172,13 @@ declare module "konmon" {
   export interface CheckDefinition<P = Record<string, never>> {
     /** Unique name; a user check with the name of a core check replaces it. */
     name: string;
-    /** "health" (default) may alert; "hygiene" is report-only. */
-    category?: "health" | "hygiene";
+    /**
+     * Like log levels. "critical" and "warning" (default) alert; "info" is
+     * best practice: it never alerts and is hidden unless --min-severity info.
+     */
     severity?: "critical" | "warning" | "info";
+    /** @deprecated Use severity. "hygiene" makes the check report info. */
+    category?: "health" | "hygiene";
     /** false: the check is off by default and runs only with --enable-check. */
     enabled?: boolean;
     match: {

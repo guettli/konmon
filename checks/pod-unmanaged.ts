@@ -10,8 +10,7 @@ import { defineCheck } from "konmon";
 
 export default defineCheck({
   name: "pod-unmanaged",
-  category: "hygiene",
-  severity: "warning",
+  severity: "info",
   match: { resources: ["pods"] },
   check(pod) {
     if ((pod.metadata.ownerReferences ?? []).some((r) => r.controller)) return [];

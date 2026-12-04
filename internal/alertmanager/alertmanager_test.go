@@ -29,7 +29,7 @@ func TestNotifyPostsFiringResolvedAndWatchdog(t *testing.T) {
 
 	now := time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
 	f := checks.Finding{
-		Check: "conditions", Category: checks.CategoryHealth, Severity: "warning",
+		Check: "conditions", Severity: "warning",
 		GVR:       schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"},
 		Namespace: "ns", Name: "web", UID: "u1", Key: "Available", Condition: "Available",
 		Message: `Condition Available=False MinimumReplicasUnavailable ""`,
@@ -58,7 +58,7 @@ func TestNotifyPostsFiringResolvedAndWatchdog(t *testing.T) {
 	}
 	a := got[0]
 	want := map[string]string{
-		"alertname": "KonmonFinding", "check": "conditions", "severity": "warning", "category": "health", "cluster": "prod",
+		"alertname": "KonmonFinding", "check": "conditions", "severity": "warning", "cluster": "prod",
 		"group": "apps", "resource": "deployments", "namespace": "ns", "name": "web", "condition": "Available",
 	}
 	for k, v := range want {
@@ -111,7 +111,7 @@ func TestNotifyResolvesAnAlertWhoseLabelsChanged(t *testing.T) {
 	}))
 	defer srv.Close()
 	now := time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
-	f := checks.Finding{Check: "c", Category: checks.CategoryHealth, Severity: "warning", Name: "web", UID: "u1", Message: "m"}
+	f := checks.Finding{Check: "c", Severity: "warning", Name: "web", UID: "u1", Message: "m"}
 	c := &Client{URLs: []string{srv.URL}, ResolveTimeout: 2 * time.Minute}
 	if err := c.Notify(context.Background(), now, []store.FindingRow{{Finding: f, FirstSeen: now}}, nil); err != nil {
 		t.Fatal(err)
@@ -154,7 +154,7 @@ func TestNotifyAddsLogsToFiringAlerts(t *testing.T) {
 	now := time.Date(2026, 11, 8, 12, 0, 0, 0, time.UTC)
 	pod := func(name string) checks.Finding {
 		return checks.Finding{
-			Check: "pod-container-restarts", Category: checks.CategoryHealth, Severity: "warning",
+			Check: "pod-container-restarts", Severity: "warning",
 			GVR:       schema.GroupVersionResource{Version: "v1", Resource: "pods"},
 			Namespace: "db", Name: name, UID: name, Key: "postgres", Container: "postgres",
 			Message: "container postgres restarted 1389 times, currently CrashLoopBackOff",

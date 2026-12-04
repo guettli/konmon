@@ -1,4 +1,4 @@
-// Reports evicted Pods (node pressure, preemption). Hygiene, not health:
+// Reports evicted Pods (node pressure, preemption). Info, it never alerts:
 // the controller has usually replaced the Pod, and the evicted one stays
 // until garbage collection (by default only above 12,500 terminated Pods).
 // The pressure itself shows up in the Node conditions.
@@ -9,7 +9,6 @@ import { defineCheck } from "konmon";
 
 export default defineCheck({
   name: "pod-evicted",
-  category: "hygiene",
   severity: "info",
   match: { resources: ["pods"] },
   check(pod) {

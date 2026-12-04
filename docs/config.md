@@ -45,9 +45,12 @@ escalate:
   - namespace: dev-*
     after: 30m
     severity: warning               # critical (default) or warning
+  - check: pv-released              # info: only a rule which names the check
+    after: 720h
+    severity: warning
 ```
 
-The time counts from when konmon first saw the finding, not from when it fired. Rules are matched against the finding of each evaluation: prefer fields which do not change while the finding is open (`check`, `resource`, `namespace`, `name`, `condition`). A `message` which changes (`pod-container-restarts` says `CrashLoopBackOff` while the container waits and `not ready` while it runs) makes the severity, and so the alert, flip. A rule never lowers a severity; of several matching rules the highest severity wins. A rule without match fields does not escalate failing checks (`check-error`); name `check: check-error` for that. Escalation changes the `severity` label of the alert: Alertmanager sees a new alert, and the one with the old severity is resolved. It applies to the alerts of `konmon run` only: `konmon check` and `konmon findings` show the severity of the check. `konmon run` logs `finding escalated` with the rule.
+The time counts from when konmon first saw the finding, not from when it fired. Rules are matched against the finding of each evaluation: prefer fields which do not change while the finding is open (`check`, `resource`, `namespace`, `name`, `condition`). A `message` which changes (`pod-container-restarts` says `CrashLoopBackOff` while the container waits and `not ready` while it runs) makes the severity, and so the alert, flip. A rule never lowers a severity; of several matching rules the highest severity wins. A rule without match fields does not escalate failing checks (`check-error`); name `check: check-error` for that. Info findings (best practice) never alert, unless a rule which names their check exactly (no glob pattern) raises them: a rule for every finding or for a namespace leaves them alone. If the severity flips back to info, the alert is resolved. Escalation changes the `severity` label of the alert: Alertmanager sees a new alert, and the one with the old severity is resolved. It applies to the alerts of `konmon run` only: `konmon check` and `konmon findings` show the severity of the check. `konmon run` logs `finding escalated` with the rule.
 
 ## Interactive: `konmon triage`
 
@@ -56,7 +59,7 @@ You don't have to write the file by hand. `konmon triage` walks through the open
 ```console
 $ konmon triage --context prod
 Created .konmon.yaml: the answers are written to it.
-[1/7] conditions  widgets.example.com  Stalled=True Waiting   (health, warning)
+[1/7] conditions  widgets.example.com  Stalled=True Waiting   (warning)
       12 findings in 4 namespaces, the oldest for 9d
       e.g. team-a/widget-1: Condition Stalled=True Waiting "Waiting for upstream"
       history: possibly normal for this type: Stalled=True on all 12 objects of widgets.example.com for at least 9d, all of them Ready=True. Suggestion: if that is right for this type, teach the polarity (t).
@@ -82,7 +85,7 @@ One key decides, without Enter (in a terminal; from a pipe, the answers are line
 - **?** shows the objects and, with `--from-db`/`--use-db`, the condition history. **n** or space: next group. **q** or Ctrl-C quits; the answers so far are saved.
 - Enter is no answer, so the habit "3, Enter" does not skip the next group. Of a paste only the first key counts.
 - An ignore rule which hides only part of a group (only one object) leaves the rest open: triage asks about them next. The counts leave out what earlier answers already hide. `konmon triage orphaned --config konmon.yaml` walks the orphans one by one, each with its own reason (like `korphan ignore`, but into the config file, not as an annotation in the cluster; the annotation `korphan.guettli.github.io/ignore` still works).
-- Same flags as `konmon check` (`-n`, `--category`, check names), or `--from-db` to triage the findings of a running konmon.
+- Same flags as `konmon check` (`-n`, `--min-severity`, check names), or `--from-db` to triage the findings of a running konmon. Info findings (best practice) are hidden unless `--min-severity info` or the check is named (`konmon triage orphaned`); triage says how many.
 - With history (`--from-db`, or `--use-db` for a live run), triage ranks condition findings and says why. It is deliberately cautious, it only hints:
   - **possibly normal for this type**: at least 2 objects, every object of the type has this status (not `Unknown`) since more than a day, and all of them are `Ready=True`;
   - **possibly informational**: it flips often while `Ready` stays `True` the whole time;
@@ -91,7 +94,7 @@ One key decides, without Enter (in a terminal; from a pipe, the answers are line
   It cannot know whether `Ready` of the type summarises the condition: check before you teach.
 - It never changes the cluster: review the file (`git diff`) and deploy it.
 
-**Baseline.** On a cluster with many findings on day one, `konmon triage --baseline` writes one narrow ignore rule (this object) per open finding without asking, expiring after `--baseline-until` (default 90 days). The cluster is quiet now, only new problems are reported, and the expiry brings the old ones back for a real triage. Running it again adds only new findings (also the ones whose baseline rule expired: triage them interactively instead); failing checks and acknowledged findings are never baselined. A baseline rule is by object name, so a recreated object with the same name stays hidden until the rule expires. Narrow it like `check`, e.g. `--category hygiene`.
+**Baseline.** On a cluster with many findings on day one, `konmon triage --baseline` writes one narrow ignore rule (this object) per open finding without asking, expiring after `--baseline-until` (default 90 days). The cluster is quiet now, only new problems are reported, and the expiry brings the old ones back for a real triage. Running it again adds only new findings (also the ones whose baseline rule expired: triage them interactively instead); failing checks and acknowledged findings are never baselined. A baseline rule is by object name, so a recreated object with the same name stays hidden until the rule expires. It baselines the findings `--min-severity` shows (by default not info, which never alerts); narrow it like `check`, e.g. `-n` or check names.
 
 In a cluster, put the file in a ConfigMap and restart konmon on changes (e.g. with [Reloader](https://github.com/stakater/Reloader)).
 
