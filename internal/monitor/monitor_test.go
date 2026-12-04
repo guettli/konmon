@@ -679,6 +679,30 @@ func TestEscalateInfoAlerts(t *testing.T) {
 	}
 }
 
+// A finding which goes away before it fired is not sent as resolved.
+func TestResolvedOnlyIfFired(t *testing.T) {
+	src := &fakeSource{synced: true}
+	n := &recordingNotifier{}
+	m, _ := newTestMonitor(t, src, n) // --for 1m, evaluations every 30s
+	ctx := context.Background()
+	for _, ev := range []struct {
+		at     time.Duration
+		failed bool
+	}{{0, true}, {30 * time.Second, true}, {time.Minute, false}} {
+		src.items = []watch.Item{{GVR: jobsGVR, Obj: job("j", "u1", ev.failed, "")}}
+		n.firing, n.resolved = nil, nil
+		if err := m.Evaluate(ctx, t0.Add(ev.at)); err != nil {
+			t.Fatal(err)
+		}
+		if got := firingChecks(n.firing); slices.Contains(got, "conditions j") {
+			t.Fatalf("at %v: fired before --for: %v", ev.at, got)
+		}
+	}
+	if got := firingChecks(n.resolved); slices.Contains(got, "conditions j") {
+		t.Errorf("resolved without having fired: %v", got)
+	}
+}
+
 type failingNotifier struct{ err error }
 
 func (f *failingNotifier) Notify(context.Context, time.Time, []store.FindingRow, []store.FindingRow) error {

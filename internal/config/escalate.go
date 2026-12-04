@@ -74,8 +74,14 @@ func (r *EscalateRule) Compile() error {
 func (r *EscalateRule) AfterDuration() time.Duration { return r.after }
 
 // Match reports whether the rule escalates the finding, open for openFor.
+// An info finding (best practice, never alerts) is escalated only by a rule
+// which names its check (no glob pattern): a rule for every finding, or
+// for a namespace, must not make best practice alert.
 func (r *EscalateRule) Match(f *checks.Finding, openFor time.Duration, now time.Time) bool {
 	if openFor < r.after {
+		return false
+	}
+	if f.Severity == checks.SeverityInfo && (r.Check != f.Check || strings.ContainsAny(r.Check, `*?[\`)) {
 		return false
 	}
 	if r.match == nil {

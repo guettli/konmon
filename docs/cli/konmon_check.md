@@ -16,7 +16,8 @@ default runs if an argument is its name ('konmon checks list --all' shows
 them); a glob pattern does not turn it on.
 
 Exit codes: 0 no such findings as for 1; 1 warning or critical findings,
-or any finding of a check named as an argument; 2 no such findings, but some
+or any finding of a check named as an argument (of the findings shown:
+with --min-severity critical, warnings do not count); 2 no such findings, but some
 resource types or API groups could not be listed (other than forbidden
 ones, which are printed); 3 konmon could not check (invalid flags, cluster
 not reachable, --timeout). A glob pattern does not name a check: 'konmon

@@ -81,7 +81,7 @@ func printFindings(w io.Writer, rows []store.FindingRow, at time.Time, filter *f
 	}
 	rows = kept
 	if filter.output == "json" {
-		result := findingsResult{At: at.UTC().Truncate(time.Millisecond), Findings: []jsonFinding{}, Ignored: ignored}
+		result := findingsResult{At: at.UTC().Truncate(time.Millisecond), Findings: []jsonFinding{}, Ignored: ignored, Hidden: hidden}
 		for i := range rows {
 			j := toJSONFinding(&rows[i].Finding)
 			j.FirstSeen = rows[i].FirstSeen
@@ -106,6 +106,8 @@ type findingsResult struct {
 	Findings []jsonFinding `json:"findings"`
 	// Ignored is the number of findings dropped by --config.
 	Ignored int `json:"ignored"`
+	// Hidden is the number of findings --min-severity hid.
+	Hidden int `json:"hidden"`
 }
 
 var (

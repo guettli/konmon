@@ -256,8 +256,17 @@ type triageGroup struct {
 	ev                                         evidence // from the history, if known
 }
 
-// severity is the severity of the group: it is part of the pattern.
-func (g *triageGroup) severity() string { return g.findings[0].Severity }
+// severity is the highest severity of the findings of the group (a check
+// may report some of them as info).
+func (g *triageGroup) severity() string {
+	sev := g.findings[0].Severity
+	for _, f := range g.findings[1:] {
+		if checks.SeverityRank(f.Severity) > checks.SeverityRank(sev) {
+			sev = f.Severity
+		}
+	}
+	return sev
+}
 
 func (g *triageGroup) title() string {
 	s := g.check + "  " + g.resource
@@ -286,8 +295,7 @@ func groupFindings(findings []*checks.Finding, hist *historyData, now time.Time)
 			check: f.Check, resource: findingResource(f), condition: f.Condition,
 			status: f.Details["status"], reason: f.Details["reason"],
 		}
-		// The severity too: a check may report some findings as info.
-		key := strings.Join([]string{g.check, g.resource, g.condition, g.status, g.reason, f.Severity}, "|")
+		key := strings.Join([]string{g.check, g.resource, g.condition, g.status, g.reason}, "|")
 		if f.Check == checks.ErrorCheck {
 			key += "|" + f.Key // one group per failing check
 		}

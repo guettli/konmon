@@ -161,6 +161,14 @@ func TestFindingsCommand(t *testing.T) {
 		t.Errorf("unexpected JSON: %+v", result)
 	}
 
+	result = findingsResult{}
+	if err := json.Unmarshal([]byte(runFindings("-o", "json", "-n", "app-a")), &result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Findings) != 1 || result.Hidden != 1 {
+		t.Errorf("JSON without info: %+v", result)
+	}
+
 	cfgPath := filepath.Join(t.TempDir(), "konmon.yaml")
 	if err := os.WriteFile(cfgPath, []byte("ignore:\n  - namespace: app-b\n    comment: test\n"), 0o600); err != nil {
 		t.Fatal(err)

@@ -539,9 +539,11 @@ func (m *Monitor) Evaluate(ctx context.Context, now time.Time) error {
 	// Only report resolved findings which fired before.
 	var resolvedFired []store.FindingRow
 	for _, r := range recent {
-		if r.ResolvedAt.Sub(r.FirstSeen) >= m.forOf(&r.Finding) {
-			// The labels of the resolved alert must be those of the firing one.
-			m.escalate(&r, r.ResolvedAt.Sub(r.FirstSeen), now)
+		// LastSeen, not ResolvedAt: the alert must have fired at the last
+		// evaluation which saw the finding, and the labels of the resolved
+		// alert must be those of the firing one.
+		if r.LastSeen.Sub(r.FirstSeen) >= m.forOf(&r.Finding) {
+			m.escalate(&r, r.LastSeen.Sub(r.FirstSeen), now)
 			if checks.Alerts(r.Finding.Severity) {
 				resolvedFired = append(resolvedFired, r)
 			}

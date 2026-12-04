@@ -152,7 +152,8 @@ default runs if an argument is its name ('konmon checks list --all' shows
 them); a glob pattern does not turn it on.
 
 Exit codes: 0 no such findings as for 1; 1 warning or critical findings,
-or any finding of a check named as an argument; 2 no such findings, but some
+or any finding of a check named as an argument (of the findings shown:
+with --min-severity critical, warnings do not count); 2 no such findings, but some
 resource types or API groups could not be listed (other than forbidden
 ones, which are printed); 3 konmon could not check (invalid flags, cluster
 not reachable, --timeout). A glob pattern does not name a check: 'konmon
@@ -339,14 +340,14 @@ func runChecks(ctx context.Context, o *checkOptions, only []string) (*checkRun, 
 		if !o.filter.matchExceptSeverity(f) || !inAgeWindow(f, notBefore, notAfter) {
 			continue
 		}
-		if o.filter.belowMin(f, only) {
-			if ignore.ignored(f, now) == "" {
-				run.hidden++
-			}
-			continue
-		}
+		// Ignored first, like 'konmon findings': the number of ignored
+		// findings does not depend on --min-severity.
 		if ignore.ignored(f, now) != "" {
 			run.ignored++
+			continue
+		}
+		if o.filter.belowMin(f, only) {
+			run.hidden++
 			continue
 		}
 		run.findings = append(run.findings, f)
@@ -621,7 +622,7 @@ func checkOnce(ctx context.Context, cmd *cobra.Command, only []string, while *re
 			Findings: []jsonFinding{}, NotAllowed: l.notAllowed, NotChecked: l.notChecked,
 			PerNamespace: l.perNamespace, ForbiddenIn: l.forbiddenIn, NotCovered: append([]string{}, run.uncovered...),
 			Objects: res.Objects, Types: len(available), Checks: len(engine.Checks()), DurationMS: took.Milliseconds(),
-			Ignored: ignored,
+			Ignored: ignored, Hidden: run.hidden,
 		}
 		for _, s := range shown {
 			result.Findings = append(result.Findings, toJSONFinding(s.finding))
@@ -705,7 +706,9 @@ type checkResult struct {
 	// not be listed.
 	NotChecked []string `json:"notChecked"`
 	// Ignored is the number of findings dropped by ignore rules.
-	Ignored    int   `json:"ignored"`
+	Ignored int `json:"ignored"`
+	// Hidden is the number of findings --min-severity hid.
+	Hidden     int   `json:"hidden"`
 	Objects    int   `json:"objects"`
 	Types      int   `json:"types"`
 	Checks     int   `json:"checks"`

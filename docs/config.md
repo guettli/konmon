@@ -45,9 +45,12 @@ escalate:
   - namespace: dev-*
     after: 30m
     severity: warning               # critical (default) or warning
+  - check: pv-released              # info: only a rule which names the check
+    after: 720h
+    severity: warning
 ```
 
-The time counts from when konmon first saw the finding, not from when it fired. Rules are matched against the finding of each evaluation: prefer fields which do not change while the finding is open (`check`, `resource`, `namespace`, `name`, `condition`). A `message` which changes (`pod-container-restarts` says `CrashLoopBackOff` while the container waits and `not ready` while it runs) makes the severity, and so the alert, flip. A rule never lowers a severity; of several matching rules the highest severity wins. A rule without match fields does not escalate failing checks (`check-error`); name `check: check-error` for that. Escalation changes the `severity` label of the alert: Alertmanager sees a new alert, and the one with the old severity is resolved. It applies to the alerts of `konmon run` only: `konmon check` and `konmon findings` show the severity of the check. `konmon run` logs `finding escalated` with the rule.
+The time counts from when konmon first saw the finding, not from when it fired. Rules are matched against the finding of each evaluation: prefer fields which do not change while the finding is open (`check`, `resource`, `namespace`, `name`, `condition`). A `message` which changes (`pod-container-restarts` says `CrashLoopBackOff` while the container waits and `not ready` while it runs) makes the severity, and so the alert, flip. A rule never lowers a severity; of several matching rules the highest severity wins. A rule without match fields does not escalate failing checks (`check-error`); name `check: check-error` for that. Info findings (best practice) never alert, unless a rule which names their check exactly (no glob pattern) raises them: a rule for every finding or for a namespace leaves them alone. If the severity flips back to info, the alert is resolved. Escalation changes the `severity` label of the alert: Alertmanager sees a new alert, and the one with the old severity is resolved. It applies to the alerts of `konmon run` only: `konmon check` and `konmon findings` show the severity of the check. `konmon run` logs `finding escalated` with the rule.
 
 ## Interactive: `konmon triage`
 
@@ -56,7 +59,7 @@ You don't have to write the file by hand. `konmon triage` walks through the open
 ```console
 $ konmon triage --context prod
 Created .konmon.yaml: the answers are written to it.
-[1/7] conditions  widgets.example.com  Stalled=True Waiting   (health, warning)
+[1/7] conditions  widgets.example.com  Stalled=True Waiting   (warning)
       12 findings in 4 namespaces, the oldest for 9d
       e.g. team-a/widget-1: Condition Stalled=True Waiting "Waiting for upstream"
       history: possibly normal for this type: Stalled=True on all 12 objects of widgets.example.com for at least 9d, all of them Ready=True. Suggestion: if that is right for this type, teach the polarity (t).
