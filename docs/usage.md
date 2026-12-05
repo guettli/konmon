@@ -73,7 +73,7 @@ kustomizations.kustomize.toolkit.fluxcd.io flux-system/infra uid=10cb7e5c-… fi
 
 ## Volume usage
 
-`konmon volumes` shows how full the volumes of PersistentVolumeClaims are, the fullest first (by free space in percent), and the total:
+`konmon volumes` shows how full the volumes of PersistentVolumeClaims are, the fullest first (by free space or free inodes in percent, whichever is lower), and the total:
 
 ```console
 $ konmon volumes
@@ -86,9 +86,9 @@ Total      2 volumes                70.0Gi  50.1Gi  19.9Gi  28%
 No numbers (not mounted): 1 PVC: db/data-pg-1
 ```
 
-- The numbers come from the kubelets, like those of [`pvc-almost-full`](checks.md) (`list` on `nodes`, `get` on `nodes/proxy`), so only mounted volumes have them. FREE% is like `df`: free / (used + free), space reserved for root does not count as free.
-- Volumes of local-path and OpenEBS LocalPV hostpath are marked `(node fs)`: they are directories on the node's disk, and their numbers are the node's. They are not added to the total, which would count the same disk several times.
-- If a kubelet cannot be asked, konmon warns and the PVCs without numbers may be mounted there.
+- The numbers come from the kubelets, like those of [`pvc-almost-full`](checks.md) (`list` on `nodes`, `get` on `nodes/proxy`), so only mounted volumes have them. FREE% is like `df`: free / (used + free), space reserved for root does not count as free; it is rounded down.
+- Volumes of local-path and OpenEBS LocalPV hostpath are marked `(node fs)`: they are directories on the node's disk, and their numbers are the node's. They are not added to the total, which would count the same disk several times. This needs `list` on PersistentVolumes. Other provisioners which hand out directories of one share (e.g. nfs-subdir-external-provisioner) report the whole share for each PVC, and are counted in the total.
+- If a kubelet cannot be asked, konmon warns, and the PVCs without numbers may be mounted there; if none can be asked, it fails. Nodes left out by `--volume-stats-node-selector` (virtual kubelets) are not asked: their PVCs show up as not mounted.
 - `-n` selects namespaces (glob patterns allowed), `-o json` prints everything, with bytes.
 
 ## Suggesting resource requests

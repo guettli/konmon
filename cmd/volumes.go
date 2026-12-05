@@ -3,10 +3,10 @@ package cmd
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -34,7 +34,8 @@ var volumesCmd = &cobra.Command{
 	Use:   "volumes",
 	Short: "Show how full the volumes of PersistentVolumeClaims are, the fullest first",
 	Long: `Show the size, used and free space and the free inodes of the volumes of
-PersistentVolumeClaims, sorted by free space in percent: the fullest first.
+PersistentVolumeClaims, the fullest first: sorted by free space or free
+inodes in percent, whichever is lower.
 The numbers come from the kubelets (needs get on nodes/proxy), like those of
 the check pvc-almost-full, so only mounted volumes have numbers; the others
 are counted below the table.
@@ -61,7 +62,7 @@ func init() {
 		"Only show volumes of PersistentVolumeClaims in these namespaces. Comma-separated, glob patterns allowed.")
 	f.StringVar(&volumesOpts.nodeSelector, "volume-stats-node-selector", defaultVolumeStatsNodeSelector,
 		"Label selector of the Nodes whose kubelets are asked.")
-	f.StringVarP(&volumesOpts.output, "output", "o", "", "Output format: empty (a table) or json.")
+	f.StringVarP(&volumesOpts.output, "output", "o", "table", "Output format: table or json.")
 	rootCmd.AddCommand(volumesCmd)
 }
 
@@ -80,6 +81,16 @@ type volumeRow struct {
 	// FreePercent and InodesFreePercent are nil if not known.
 	FreePercent       *float64 `json:"freePercent,omitempty"`
 	InodesFreePercent *float64 `json:"inodesFreePercent,omitempty"`
+	// sortKey is the lower of both percentages: full is full, of space or
+	// of inodes.
+	sortKey *float64
+}
+
+func lowest(a, b *float64) *float64 {
+	if a == nil || b != nil && *b < *a {
+		return b
+	}
+	return a
 }
 
 // volumeTotal sums the volumes which are not on a node's filesystem and
@@ -98,7 +109,8 @@ type volumeReport struct {
 	// WithoutNumbers: PVCs without numbers (namespace/name); nil if the
 	// PVCs could not be listed. Not mounted, if Complete.
 	WithoutNumbers []string `json:"withoutNumbers"`
-	// Complete: every kubelet could be asked.
+	// Complete: every kubelet could be asked (listing PVCs or PVs may
+	// still have failed: see Warnings).
 	Complete bool `json:"complete"`
 	// Warnings: what could not be read, so numbers may be missing.
 	Warnings []string `json:"warnings,omitempty"`
@@ -133,15 +145,18 @@ func nodeFilesystem(pv *corev1.PersistentVolume) bool {
 }
 
 // buildVolumeReport makes the report from the kubelet stats. pvcs are the
-// listed PVCs (nil if they could not be listed), pvs the PVs by name.
-// namespaces (glob patterns) filters; empty shows all.
+// listed PVCs (nil if they could not be listed), pvs the listed PVs: they
+// are found by their claimRef, which works without the PVCs. namespaces
+// (glob patterns) filters; empty shows all.
 func buildVolumeReport(stats map[checks.VolumeKey]checks.VolumeStats, pvcs []corev1.PersistentVolumeClaim,
-	pvs map[string]*corev1.PersistentVolume, namespaces []string,
+	pvs []corev1.PersistentVolume, namespaces []string,
 ) volumeReport {
 	show := func(ns string) bool { return len(namespaces) == 0 || matchGlob(ns, namespaces) }
-	volumeName := map[checks.VolumeKey]string{}
-	for i := range pvcs {
-		volumeName[checks.VolumeKey{Namespace: pvcs[i].Namespace, PVC: pvcs[i].Name}] = pvcs[i].Spec.VolumeName
+	pvOf := map[checks.VolumeKey]*corev1.PersistentVolume{}
+	for i := range pvs {
+		if ref := pvs[i].Spec.ClaimRef; ref != nil {
+			pvOf[checks.VolumeKey{Namespace: ref.Namespace, PVC: ref.Name}] = &pvs[i]
+		}
 	}
 	r := volumeReport{Volumes: []volumeRow{}}
 	for k, st := range stats {
@@ -150,11 +165,12 @@ func buildVolumeReport(stats map[checks.VolumeKey]checks.VolumeStats, pvcs []cor
 		}
 		row := volumeRow{
 			Namespace: k.Namespace, PVC: k.PVC, Node: st.Node, Pod: st.Pod,
-			NodeFilesystem: nodeFilesystem(pvs[volumeName[k]]),
+			NodeFilesystem: nodeFilesystem(pvOf[k]),
 			CapacityBytes:  st.CapacityBytes, UsedBytes: st.UsedBytes, AvailableBytes: st.AvailableBytes,
 			FreePercent:       freePercent(st.UsedBytes, st.AvailableBytes, st.CapacityBytes),
 			InodesFreePercent: freePercent(st.InodesUsed, st.InodesFree, st.Inodes),
 		}
+		row.sortKey = lowest(row.FreePercent, row.InodesFreePercent)
 		r.Volumes = append(r.Volumes, row)
 		if row.NodeFilesystem || st.UsedBytes == nil || st.AvailableBytes == nil {
 			continue
@@ -171,15 +187,15 @@ func buildVolumeReport(stats map[checks.VolumeKey]checks.VolumeStats, pvcs []cor
 	if r.Total.Volumes > 0 {
 		r.Total.FreePercent = freePercent(&r.Total.UsedBytes, &r.Total.AvailableBytes, nil)
 	}
-	// The fullest first; unknown percentages last.
+	// The fullest first, of space or inodes; unknown percentages last.
 	slices.SortFunc(r.Volumes, func(a, b volumeRow) int {
 		switch {
-		case a.FreePercent == nil && b.FreePercent != nil:
+		case a.sortKey == nil && b.sortKey != nil:
 			return 1
-		case a.FreePercent != nil && b.FreePercent == nil:
+		case a.sortKey != nil && b.sortKey == nil:
 			return -1
-		case a.FreePercent != nil && b.FreePercent != nil && *a.FreePercent != *b.FreePercent:
-			return cmp.Compare(*a.FreePercent, *b.FreePercent)
+		case a.sortKey != nil && b.sortKey != nil && *a.sortKey != *b.sortKey:
+			return cmp.Compare(*a.sortKey, *b.sortKey)
 		}
 		return cmp.Or(cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.PVC, b.PVC))
 	})
@@ -197,7 +213,7 @@ func buildVolumeReport(stats map[checks.VolumeKey]checks.VolumeStats, pvcs []cor
 }
 
 // binary formats bytes like a Kubernetes quantity: 1.5Gi.
-func binary(n uint64) string {
+func binaryBytes(n uint64) string {
 	units := []string{"", "Ki", "Mi", "Gi", "Ti", "Pi", "Ei"}
 	f := float64(n)
 	i := 0
@@ -215,14 +231,16 @@ func optBinary(n *uint64) string {
 	if n == nil {
 		return "-"
 	}
-	return binary(*n)
+	return binaryBytes(*n)
 }
 
 func optPercent(p *float64) string {
 	if p == nil {
 		return "-"
 	}
-	return fmt.Sprintf("%.0f%%", *p)
+	// Rounded down, like the "% full" of pvc-almost-full rounded up:
+	// 0.4% free is 0%, not almost-full-and-fine.
+	return fmt.Sprintf("%.0f%%", math.Floor(*p))
 }
 
 func printVolumeReport(w io.Writer, r volumeReport) error {
@@ -261,7 +279,7 @@ func printVolumeTable(w io.Writer, r volumeReport) error {
 			optPercent(v.FreePercent), optPercent(v.InodesFreePercent))
 	}
 	fmt.Fprintf(t, "Total\t%s\t\t%s\t%s\t%s\t%s\t\n", plural(r.Total.Volumes, "volume"),
-		binary(r.Total.CapacityBytes), binary(r.Total.UsedBytes), binary(r.Total.AvailableBytes), optPercent(r.Total.FreePercent))
+		binaryBytes(r.Total.CapacityBytes), binaryBytes(r.Total.UsedBytes), binaryBytes(r.Total.AvailableBytes), optPercent(r.Total.FreePercent))
 	if err := t.Flush(); err != nil {
 		return err
 	}
@@ -273,8 +291,8 @@ func printVolumeTable(w io.Writer, r volumeReport) error {
 
 func volumes(ctx context.Context, out, errOut io.Writer) error {
 	o := &volumesOpts
-	if o.output != "" && o.output != "json" {
-		return fmt.Errorf("--output %q: want json or nothing", o.output)
+	if o.output != "table" && o.output != "json" {
+		return fmt.Errorf("--output: want table or json, got %q", o.output)
 	}
 	if _, err := globMatcher(o.namespaces); err != nil {
 		return fmt.Errorf("--namespace: %w", err)
@@ -303,6 +321,10 @@ func volumes(ctx context.Context, out, errOut io.Writer) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if len(nodes) > 0 && len(failed) == len(nodes) {
+		n := slices.Min(slices.Collect(maps.Keys(failed)))
+		return fmt.Errorf("cannot read volume stats from the kubelets (needs get on nodes/proxy), %s failed: %v", plural(len(nodes), "node"), failed[n])
+	}
 	for _, n := range slices.Sorted(maps.Keys(failed)) {
 		// The error names the node.
 		warnings = append(warnings, fmt.Sprintf("cannot read volume stats (needs get on nodes/proxy), the volumes of node %s are missing: %v", n, failed[n]))
@@ -328,22 +350,18 @@ func volumes(ctx context.Context, out, errOut io.Writer) error {
 		}
 		pvcs = append(pvcs, list.Items...)
 	}
-	pvs := map[string]*corev1.PersistentVolume{}
+	var pvs []corev1.PersistentVolume
 	if list, err := core.PersistentVolumes().List(ctx, metav1.ListOptions{}); err != nil {
 		warnings = append(warnings, fmt.Sprintf("cannot list PersistentVolumes, volumes on a node's filesystem are not marked and count in the total: %v", err))
 	} else {
-		for i := range list.Items {
-			pvs[list.Items[i].Name] = &list.Items[i]
-		}
+		pvs = list.Items
 	}
 
 	r := buildVolumeReport(stats, pvcs, pvs, o.namespaces)
 	r.Warnings = warnings
 	r.Complete = len(failed) == 0
 	if o.output == "json" {
-		e := json.NewEncoder(out)
-		e.SetIndent("", "  ")
-		return e.Encode(r)
+		return writeJSON(out, r)
 	}
 	for _, w := range warnings {
 		fmt.Fprintln(errOut, "Warning:", w)

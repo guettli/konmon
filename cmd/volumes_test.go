@@ -41,12 +41,15 @@ func TestBuildVolumeReport(t *testing.T) {
 		pvc("loki", "storage-0", "pv-loki"), pvc("db", "data-0", "pv-db"), pvc("app", "cache", "pv-cache"),
 		pvc("app", "unknown", ""), pvc("db", "data-1", ""), pvc("app", "idle", ""),
 	}
-	pvs := map[string]*corev1.PersistentVolume{
-		"pv-cache": {
+	pvs := []corev1.PersistentVolume{
+		{
 			ObjectMeta: metav1.ObjectMeta{Name: "pv-cache", Annotations: map[string]string{"pv.kubernetes.io/provisioned-by": "rancher.io/local-path"}},
-			Spec:       corev1.PersistentVolumeSpec{PersistentVolumeSource: corev1.PersistentVolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/x"}}},
+			Spec: corev1.PersistentVolumeSpec{
+				PersistentVolumeSource: corev1.PersistentVolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/x"}},
+				ClaimRef:               &corev1.ObjectReference{Namespace: "app", Name: "cache"},
+			},
 		},
-		"pv-db": {ObjectMeta: metav1.ObjectMeta{Name: "pv-db"}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "pv-db"}, Spec: corev1.PersistentVolumeSpec{ClaimRef: &corev1.ObjectReference{Namespace: "db", Name: "data-0"}}},
 	}
 	r := buildVolumeReport(stats, pvcs, pvs, nil)
 
@@ -116,5 +119,65 @@ func TestPrintVolumeReportIncomplete(t *testing.T) {
 	want := "No volumes with numbers.\nNo numbers (not mounted, or on a node which could not be asked): 1 PVC: a/x\n"
 	if out.String() != want {
 		t.Errorf("output = %q, want %q", out.String(), want)
+	}
+}
+
+func TestBuildVolumeReportNodeFilesystemWithoutPVCs(t *testing.T) {
+	// The PVCs could not be listed: the PV is still found by its claimRef.
+	stats := map[checks.VolumeKey]checks.VolumeStats{{Namespace: "a", PVC: "x"}: {UsedBytes: u(1), AvailableBytes: u(1)}}
+	pvs := []corev1.PersistentVolume{{
+		ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{"pv.kubernetes.io/provisioned-by": "openebs.io/local"}},
+		Spec: corev1.PersistentVolumeSpec{
+			PersistentVolumeSource: corev1.PersistentVolumeSource{Local: &corev1.LocalVolumeSource{Path: "/x"}},
+			ClaimRef:               &corev1.ObjectReference{Namespace: "a", Name: "x"},
+		},
+	}}
+	r := buildVolumeReport(stats, nil, pvs, nil)
+	if !r.Volumes[0].NodeFilesystem || r.Total.Volumes != 0 {
+		t.Errorf("report = %+v", r)
+	}
+}
+
+func TestNodeFilesystem(t *testing.T) {
+	annotated := func(src corev1.PersistentVolumeSource) *corev1.PersistentVolume {
+		return &corev1.PersistentVolume{
+			ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{"pv.kubernetes.io/provisioned-by": "rancher.io/local-path"}},
+			Spec:       corev1.PersistentVolumeSpec{PersistentVolumeSource: src},
+		}
+	}
+	if nodeFilesystem(annotated(corev1.PersistentVolumeSource{CSI: &corev1.CSIPersistentVolumeSource{}})) {
+		t.Error("an annotated CSI volume is not on the node's filesystem")
+	}
+	if !nodeFilesystem(annotated(corev1.PersistentVolumeSource{Local: &corev1.LocalVolumeSource{}})) {
+		t.Error("a local-path local volume is on the node's filesystem")
+	}
+	if nodeFilesystem(&corev1.PersistentVolume{Spec: corev1.PersistentVolumeSpec{PersistentVolumeSource: corev1.PersistentVolumeSource{Local: &corev1.LocalVolumeSource{}}}}) {
+		t.Error("a local PV on a disk of its own is checked")
+	}
+	if nodeFilesystem(nil) {
+		t.Error("no PV")
+	}
+}
+
+func TestBuildVolumeReportSortsByInodesAndSumsWithoutCapacity(t *testing.T) {
+	stats := map[checks.VolumeKey]checks.VolumeStats{
+		// 90% space free, but the inodes are almost gone: the fullest.
+		{Namespace: "a", PVC: "inodes"}: {UsedBytes: u(10), AvailableBytes: u(90), InodesUsed: u(99), InodesFree: u(1)},
+		// No capacity: used + available count as its size.
+		{Namespace: "a", PVC: "space"}: {UsedBytes: u(50), AvailableBytes: u(50)},
+	}
+	r := buildVolumeReport(stats, nil, nil, nil)
+	if r.Volumes[0].PVC != "inodes" {
+		t.Errorf("order = %+v", r.Volumes)
+	}
+	if r.Total.CapacityBytes != 200 {
+		t.Errorf("total capacity = %d, want 200", r.Total.CapacityBytes)
+	}
+}
+
+func TestOptPercentRoundsDown(t *testing.T) {
+	p := 0.4
+	if got := optPercent(&p); got != "0%" {
+		t.Errorf("optPercent(0.4) = %s", got)
 	}
 }

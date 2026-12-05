@@ -5,7 +5,8 @@ Show how full the volumes of PersistentVolumeClaims are, the fullest first
 ### Synopsis
 
 Show the size, used and free space and the free inodes of the volumes of
-PersistentVolumeClaims, sorted by free space in percent: the fullest first.
+PersistentVolumeClaims, the fullest first: sorted by free space or free
+inodes in percent, whichever is lower.
 The numbers come from the kubelets (needs get on nodes/proxy), like those of
 the check pvc-almost-full, so only mounted volumes have numbers; the others
 are counted below the table.
@@ -31,7 +32,7 @@ konmon volumes [flags]
   -h, --help                                help for volumes
       --kubeconfig string                   Path of the kubeconfig file. Default: $KUBECONFIG or ~/.kube/config, or the in-cluster config.
   -n, --namespace strings                   Only show volumes of PersistentVolumeClaims in these namespaces. Comma-separated, glob patterns allowed.
-  -o, --output string                       Output format: empty (a table) or json.
+  -o, --output string                       Output format: table or json. (default "table")
       --volume-stats-node-selector string   Label selector of the Nodes whose kubelets are asked. (default "liqo.io/type!=virtual-node,type!=virtual-kubelet")
 ```
 
