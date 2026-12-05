@@ -71,6 +71,26 @@ kustomizations.kustomize.toolkit.fluxcd.io flux-system/infra uid=10cb7e5c-… fi
 
 
 
+## Volume usage
+
+`konmon volumes` shows how full the volumes of PersistentVolumeClaims are, the fullest first (by free space in percent), and the total:
+
+```console
+$ konmon volumes
+NAMESPACE  PVC              NODE    SIZE    USED    FREE    FREE%  INODES FREE%
+db         data-pg-0        node-2  20.0Gi  18.9Gi  1.1Gi   6%     71%
+loki       storage-0        node-1  50.0Gi  31.2Gi  18.8Gi  38%    96%
+app        cache (node fs)  node-1  98.3Gi  60.1Gi  38.2Gi  39%    88%
+Total      2 volumes                70.0Gi  50.1Gi  19.9Gi  28%
+(node fs): a directory on the node's filesystem; the numbers are the node's disk, not in the total.
+No numbers (not mounted): 1 PVC: db/data-pg-1
+```
+
+- The numbers come from the kubelets, like those of [`pvc-almost-full`](checks.md) (`list` on `nodes`, `get` on `nodes/proxy`), so only mounted volumes have them. FREE% is like `df`: free / (used + free), space reserved for root does not count as free.
+- Volumes of local-path and OpenEBS LocalPV hostpath are marked `(node fs)`: they are directories on the node's disk, and their numbers are the node's. They are not added to the total, which would count the same disk several times.
+- If a kubelet cannot be asked, konmon warns and the PVCs without numbers may be mounted there.
+- `-n` selects namespaces (glob patterns allowed), `-o json` prints everything, with bytes.
+
 ## Suggesting resource requests
 
 `konmon run` samples the CPU and memory use of every container from the metrics API (`metrics.k8s.io`, served by metrics-server; k3s ships it) once a minute (`--usage-interval`, 0 disables it; then disable `container-memory-near-limit` too, which checks the latest sample). It keeps one row per workload, container and hour: the number of samples, the CPU sum and maximum, and the memory maximum. Rows are pruned with `--retention`. Pods count for their workload: a ReplicaSet's for its Deployment (or Argo Rollout), a CronJob's Jobs for the CronJob. Namespaces konmon does not look into (`-n`, `--exclude-namespace`) are not sampled.
