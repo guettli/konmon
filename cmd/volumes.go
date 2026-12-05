@@ -8,6 +8,7 @@ import (
 	"io"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -205,7 +206,7 @@ func binary(n uint64) string {
 		i++
 	}
 	if i == 0 {
-		return fmt.Sprintf("%d", n)
+		return strconv.FormatUint(n, 10)
 	}
 	return fmt.Sprintf("%.1f%s", f, units[i])
 }

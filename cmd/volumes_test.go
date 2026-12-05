@@ -50,7 +50,7 @@ func TestBuildVolumeReport(t *testing.T) {
 	}
 	r := buildVolumeReport(stats, pvcs, pvs, nil)
 
-	var order []string
+	order := make([]string, 0, len(r.Volumes))
 	for _, v := range r.Volumes {
 		order = append(order, v.Namespace+"/"+v.PVC)
 	}
