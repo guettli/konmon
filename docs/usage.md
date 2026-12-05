@@ -78,9 +78,9 @@ kustomizations.kustomize.toolkit.fluxcd.io flux-system/infra uid=10cb7e5c-… fi
 ```console
 $ konmon volumes
 NAMESPACE  PVC              NODE    SIZE    USED    FREE    FREE%  INODES FREE%
-db         data-pg-0        node-2  20.0Gi  18.9Gi  1.1Gi   6%     71%
-loki       storage-0        node-1  50.0Gi  31.2Gi  18.8Gi  38%    96%
-app        cache (node fs)  node-1  98.3Gi  60.1Gi  38.2Gi  39%    88%
+db         data-pg-0        node-2  20.0Gi  18.9Gi  1.1Gi   5%     71%
+loki       storage-0        node-1  50.0Gi  31.2Gi  18.8Gi  37%    96%
+app        cache (node fs)  node-1  98.3Gi  60.1Gi  38.2Gi  38%    88%
 Total      2 volumes                70.0Gi  50.1Gi  19.9Gi  28%
 (node fs): a directory on the node's filesystem; the numbers are the node's disk, not in the total.
 No numbers (not mounted): 1 PVC: db/data-pg-1
