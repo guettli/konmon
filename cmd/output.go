@@ -57,11 +57,17 @@ func (o *findingFilter) line(f *checks.Finding, now time.Time) string {
 // pattern: a namespace user may list objects in them, but not in all
 // namespaces.
 func (o *findingFilter) plainNamespaces() []string {
-	if slices.ContainsFunc(o.namespaces, func(p string) bool { return strings.ContainsAny(p, `*?[\`) }) {
+	return plainNamespaces(o.namespaces)
+}
+
+// plainNamespaces returns patterns without duplicates if none is a glob
+// pattern; nil otherwise.
+func plainNamespaces(patterns []string) []string {
+	if slices.ContainsFunc(patterns, func(p string) bool { return strings.ContainsAny(p, `*?[\`) }) {
 		return nil
 	}
 	var namespaces []string
-	for _, ns := range o.namespaces {
+	for _, ns := range patterns {
 		if !slices.Contains(namespaces, ns) {
 			namespaces = append(namespaces, ns)
 		}

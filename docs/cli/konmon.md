@@ -34,4 +34,5 @@ False positives: 'konmon triage' fixes them in your config file, and
 * [konmon suggest-requests](konmon_suggest-requests.md)	 - Suggest CPU and memory requests from the observed usage
 * [konmon triage](konmon_triage.md)	 - Walk through the findings and write ignore rules and condition polarity to a config file
 * [konmon version](konmon_version.md)	 - Print the version
+* [konmon volumes](konmon_volumes.md)	 - Show how full the volumes of PersistentVolumeClaims are, the fullest first
 
