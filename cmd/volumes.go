@@ -176,6 +176,9 @@ type nodeDiskRow struct {
 func nodeDiskRows(disks map[string]checks.NodeDisk) []nodeDiskRow {
 	var rows []nodeDiskRow
 	for _, d := range disks {
+		if d.Root == nil {
+			continue
+		}
 		for _, fs := range []struct {
 			name  string
 			stats *checks.FsStats

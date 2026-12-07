@@ -33,3 +33,14 @@ cases:
     nodeDisk: {}
     nodeDiskIncomplete: true
     expectError: could not be asked
+  - name: out of date
+    resource: nodes
+    object: {metadata: {name: n1}}
+    nodeDisk:
+      root: {usedBytes: 90, availableBytes: 10, capacityBytes: 100}
+    nodeDiskStale: true
+    expectError: out of date
+  - name: not collected yet
+    resource: nodes
+    object: {metadata: {name: n1}}
+    expectError: not collected yet

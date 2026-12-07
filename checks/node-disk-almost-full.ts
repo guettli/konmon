@@ -1,10 +1,13 @@
 // Reports Nodes whose disk stays almost full: the kubelet's filesystem
-// (nodefs) or the one of the container images (imagefs) has used 85% of
-// its space or inodes for 15 minutes. The kubelet deletes unused images
-// from 85% on (image GC, down to 80%), and evicts Pods when less than 10%
-// is free (the conditions check reports that as DiskPressure): a disk which
-// stays above 85% is one which image GC cannot clean up, before Pods are
-// evicted. Volumes of local-path and similar provisioners live on nodefs.
+// (nodefs) or the one of the container images (imagefs, if separate) has
+// used 85% of its space or inodes for 15 minutes, counted like the kubelet
+// does (capacity minus available). The kubelet deletes unused images from
+// 85% on (image GC, every 5 minutes, down to 80%) and evicts Pods when
+// nodefs has less than 10% or imagefs less than 15% free (the conditions
+// check reports that as DiskPressure). A root disk which stays above 85% is
+// one which image GC cannot clean up, before Pods are evicted; for a
+// separate image disk 85% is where eviction starts. Volumes of local-path
+// and similar provisioners live on nodefs.
 import { defineCheck, type Finding, type FsStats } from "konmon";
 
 // percent used like df: used / (used + available).

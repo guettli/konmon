@@ -292,7 +292,7 @@ func (e *Engine) runCase(def *Definition, tc *TestCase) error {
 	}
 	if tc.NodeDisk != nil {
 		disks := map[string]NodeDisk{}
-		if tc.NodeDisk.Root != nil {
+		if tc.NodeDisk.Root != nil || tc.NodeDisk.Image != nil {
 			disks[item.Obj.GetName()] = NodeDisk{
 				Node: item.Obj.GetName(), Time: now, Root: tc.NodeDisk.Root.stats(), Image: tc.NodeDisk.Image.stats(), Stale: tc.NodeDiskStale,
 			}

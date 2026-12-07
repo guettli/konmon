@@ -16,7 +16,8 @@ type FsStats struct {
 // NodeDisk is the usage of the disks of a Node: Root is the filesystem of
 // the kubelet (nodefs), Image the one of the container images (imagefs);
 // Image is nil if the kubelet does not report it, or if it is the same
-// filesystem as Root.
+// filesystem as Root; Root is nil if the kubelet reports no numbers. Used
+// is capacity minus available, as the kubelet counts for eviction.
 type NodeDisk struct {
 	Node string
 	Time time.Time

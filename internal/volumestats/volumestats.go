@@ -57,21 +57,45 @@ type fsStats struct {
 	InodesUsed     *uint64   `json:"inodesUsed"`
 }
 
+// convert takes a node filesystem the way the kubelet's eviction and image
+// GC count it: used is capacity minus available. The usedBytes of imagefs
+// is only what the images take (CRI), not what else fills that disk. A
+// filesystem without inode numbers (btrfs: 0) has none.
 func (f *fsStats) convert() *checks.FsStats {
 	if f == nil || f.CapacityBytes == nil {
 		return nil
 	}
-	return &checks.FsStats{
-		UsedBytes: f.UsedBytes, CapacityBytes: f.CapacityBytes, AvailableBytes: f.AvailableBytes,
-		Inodes: f.Inodes, InodesUsed: f.InodesUsed, InodesFree: f.InodesFree,
+	fs := &checks.FsStats{UsedBytes: f.UsedBytes, CapacityBytes: f.CapacityBytes, AvailableBytes: f.AvailableBytes}
+	if f.AvailableBytes != nil && *f.AvailableBytes <= *f.CapacityBytes {
+		used := *f.CapacityBytes - *f.AvailableBytes
+		fs.UsedBytes = &used
 	}
+	if f.Inodes != nil && *f.Inodes > 0 && f.InodesFree != nil && *f.InodesFree <= *f.Inodes {
+		used := *f.Inodes - *f.InodesFree
+		fs.Inodes, fs.InodesFree, fs.InodesUsed = f.Inodes, f.InodesFree, &used
+	}
+	return fs
 }
 
 // sameFs: the kubelet reports the root filesystem again as imagefs when
-// images are on it.
+// images are on it. The two come from separate statfs calls, so the
+// available bytes may differ a little on a busy node: same size, same
+// number of inodes, and available within 1% of the size.
 func sameFs(a, b *checks.FsStats) bool {
-	eq := func(x, y *uint64) bool { return x != nil && y != nil && *x == *y }
-	return eq(a.CapacityBytes, b.CapacityBytes) && eq(a.AvailableBytes, b.AvailableBytes)
+	if a.CapacityBytes == nil || b.CapacityBytes == nil || *a.CapacityBytes != *b.CapacityBytes {
+		return false
+	}
+	if (a.Inodes == nil) != (b.Inodes == nil) || a.Inodes != nil && *a.Inodes != *b.Inodes {
+		return false
+	}
+	if a.AvailableBytes == nil || b.AvailableBytes == nil {
+		return false
+	}
+	diff := int64(*a.AvailableBytes) - int64(*b.AvailableBytes) //nolint:gosec // bytes fit into int64
+	if diff < 0 {
+		diff = -diff
+	}
+	return uint64(diff) <= *a.CapacityBytes/100
 }
 
 // Summary is what konmon takes of the summary of one Node.
@@ -269,9 +293,7 @@ func (c *Collector) NodeDisks(now time.Time) (disks map[string]checks.NodeDisk, 
 	}
 	disks = map[string]checks.NodeDisk{}
 	for n, ns := range c.byNode {
-		if ns.disk.Root == nil {
-			continue
-		}
+		// Also without Root: the kubelet was asked, it has no numbers.
 		d := ns.disk
 		d.Stale = now.Sub(ns.at) > c.MaxAge
 		disks[n] = d

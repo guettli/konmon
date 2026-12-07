@@ -333,7 +333,7 @@ func (rt *jsRuntime) newContextBase(lc *loadedCheck) *goja.Object {
 			rt.throwUncovered(fmt.Errorf("disk stats of node %s are out of date: its kubelet could not be asked", name))
 		case !ok && !rt.snap.nodeDisksComplete:
 			rt.throwUncovered(errors.New("node disk stats are not known: the kubelet of some node could not be asked"))
-		case !ok:
+		case !ok, d.Root == nil:
 			return goja.Null()
 		}
 		fs := func(f *FsStats) goja.Value {
