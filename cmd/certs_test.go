@@ -64,7 +64,7 @@ func TestCertRows(t *testing.T) {
 	}
 	got := groupSameCert(rows)
 	if len(got) != 2 || got[0].What != "2 CA bundles" || got[0].Name != "op" ||
-		got[1].Name != "a.op.io (+1 more)" || len(got[1].Objects) != 2 || !got[1].NotAfter.Equal(at) || !got[1].IsCA {
+		got[1].Name != "a.op.io" || got[0].Whats[0] != "op: CA bundle of webhook a.op" || len(got[1].Objects) != 2 || !got[1].NotAfter.Equal(at) || !got[1].IsCA {
 		t.Fatalf("rows = %+v", got)
 	}
 
@@ -104,7 +104,7 @@ func TestCertRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	if text := strings.Join(strings.Fields(out.String()), " "); !strings.Contains(text,
-		"2027-01-02 03:04 10d - ValidatingWebhookConfiguration/op 2 CA bundles CN=op-ca (CA)") {
+		"2027-01-02 03:04 10d - ValidatingWebhookConfiguration/op 2 CA bundles CN=op-ca (CA) 2027-01-02 03:04 10d - CustomResourceDefinition/a.op.io (+1 more)") {
 		t.Errorf("output:\n%s", out.String())
 	}
 }
@@ -122,5 +122,18 @@ func TestParseWithin(t *testing.T) {
 	}
 	if got := left(time.Unix(0, 0), time.Unix(3*86400, 0)); got != "expired 3d ago" {
 		t.Errorf("left = %q", got)
+	}
+}
+
+// A CA and a serving certificate with the same subject, issuer and expiry
+// are two rows.
+func TestGroupSameCertKeepsCAApart(t *testing.T) {
+	at := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	rows := groupSameCert([]certRow{
+		{Kind: "APIService", Name: "a", Subject: "CN=x", Issuer: "CN=x", NotAfter: at, IsCA: true},
+		{Kind: "APIService", Name: "a", Subject: "CN=x", Issuer: "CN=x", NotAfter: at},
+	})
+	if len(rows) != 2 {
+		t.Errorf("rows = %+v", rows)
 	}
 }

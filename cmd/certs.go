@@ -42,10 +42,11 @@ soonest first:
     webhooks,
   - certificates and tokens in Secrets: TLS Secrets, CA bundles,
     kubeconfigs (client certificates, tokens, CAs), Argo CD clusters, JWTs
-    with an expiry time. Secrets of cert-manager Certificates are left out
-    (the Certificate is listed), as are Helm release and service account
-    token Secrets. Of Secrets only the expiry times, subjects and issuers
-    are kept; needs list on secrets.
+    with an expiry time. The certificate of a listed cert-manager
+    Certificate is not listed again from its Secret (ca.crt is). Helm
+    release and service account token Secrets are not read. Of Secrets
+    only the expiry times, subjects and issuers are kept; needs list on
+    secrets.
 
 With --within only those which expire within that time (or have expired)
 are listed, for scripts and CI. Exit code 1: there is one; 2: there is
@@ -89,7 +90,8 @@ type certRow struct {
 	// Note: why it may not be renewed (cert-manager Ready condition).
 	Note string `json:"note,omitempty"`
 	// Objects: all objects of Kind which hold the same certificate (CA
-	// bundles), Name is the first; Whats: all places in them.
+	// bundles), Name is the first; Whats: all places in them, as
+	// "object: what".
 	Objects []string `json:"objects,omitempty"`
 	Whats   []string `json:"whats,omitempty"`
 }
@@ -175,18 +177,21 @@ func listCerts(ctx context.Context, out, errOut io.Writer, gate bool) error {
 	case apierrors.IsNotFound(err):
 		// cert-manager is not installed.
 	case err != nil:
-		warn("cert-manager Certificates", err)
+		warn("cert-manager Certificates, their Secrets are listed instead", err)
 	}
 	for i := range certificates {
 		c := &certificates[i]
 		if !show(c.GetNamespace()) {
 			continue
 		}
+		row, ok := certificateRow(c)
+		if !ok {
+			// Not issued (or its status is lost): its Secret is listed.
+			continue
+		}
+		r.Certificates = append(r.Certificates, row)
 		if s, _, _ := unstructured.NestedString(c.Object, "spec", "secretName"); s != "" {
 			managed[c.GetNamespace()+"/"+s] = true
-		}
-		if row, ok := certificateRow(c); ok {
-			r.Certificates = append(r.Certificates, row)
 		}
 	}
 
@@ -197,7 +202,7 @@ func listCerts(ctx context.Context, out, errOut io.Writer, gate bool) error {
 			list, err := dyn.Resource(gvr).List(ctx, metav1.ListOptions{})
 			if err != nil {
 				if !apierrors.IsNotFound(err) {
-					warn(gvr.Resource, err)
+					warn(gvr.Resource+", the CA bundles in them are missing", err)
 				}
 				continue
 			}
@@ -214,14 +219,20 @@ func listCerts(ctx context.Context, out, errOut io.Writer, gate bool) error {
 		Skip: func(ns string) bool { return !show(ns) }, MaxAge: time.Hour,
 	}
 	if err := c.Update(ctx, now); err != nil {
-		warn("Secrets (needs list on secrets), certificates and tokens in Secrets are missing", err)
+		what := "Secrets, certificates and tokens in Secrets are missing"
+		if apierrors.IsForbidden(err) {
+			what = "Secrets (needs list on secrets), certificates and tokens in Secrets are missing"
+		}
+		warn(what, err)
 	} else {
 		creds, _ := c.Credentials(now)
 		for k, sc := range creds {
-			if managed[k.Namespace+"/"+k.Name] {
-				continue
-			}
 			for _, cred := range sc.Credentials {
+				// The certificate of a listed cert-manager Certificate;
+				// ca.crt and other keys are listed.
+				if managed[k.Namespace+"/"+k.Name] && (cred.Key == "tls.crt" || cred.Key == "tls-combined.pem") {
+					continue
+				}
 				r.Certificates = append(r.Certificates, credentialRows(k.Namespace, k.Name, cred)...)
 			}
 		}
@@ -312,7 +323,10 @@ func certificateRow(c *unstructured.Unstructured) (certRow, bool) {
 	conds, _, _ := unstructured.NestedSlice(c.Object, "status", "conditions")
 	for _, raw := range conds {
 		if m, ok := raw.(map[string]any); ok && m["type"] == "Ready" && m["status"] != "True" {
-			row.Note = fmt.Sprintf("Ready=%v %v", m["status"], m["reason"])
+			row.Note = fmt.Sprintf("Ready=%v", m["status"])
+			if reason, _ := m["reason"].(string); reason != "" {
+				row.Note += " " + reason
+			}
 		}
 	}
 	return row, true
@@ -361,15 +375,19 @@ func groupSameCert(rows []certRow) []certRow {
 	type key struct {
 		kind, subject, issuer string
 		notAfter              time.Time
+		isCA                  bool
 	}
 	var out []certRow
 	index := map[key]int{}
+	texts := map[int][]string{} // the distinct whats of a group
 	for _, row := range rows {
-		k := key{row.Kind, row.Subject, row.Issuer, row.NotAfter}
+		k := key{row.Kind, row.Subject, row.Issuer, row.NotAfter, row.IsCA}
+		where := row.Name + ": " + row.What
 		i, ok := index[k]
 		if !ok {
 			index[k] = len(out)
-			row.Objects, row.Whats = []string{row.Name}, []string{row.What}
+			texts[len(out)] = []string{row.What}
+			row.Objects, row.Whats = []string{row.Name}, []string{where}
 			out = append(out, row)
 			continue
 		}
@@ -377,8 +395,11 @@ func groupSameCert(rows []certRow) []certRow {
 		if !slices.Contains(g.Objects, row.Name) {
 			g.Objects = append(g.Objects, row.Name)
 		}
-		if !slices.Contains(g.Whats, row.What) {
-			g.Whats = append(g.Whats, row.What)
+		if !slices.Contains(g.Whats, where) {
+			g.Whats = append(g.Whats, where)
+		}
+		if !slices.Contains(texts[i], row.What) {
+			texts[i] = append(texts[i], row.What)
 		}
 	}
 	for i := range out {
@@ -386,10 +407,9 @@ func groupSameCert(rows []certRow) []certRow {
 		slices.Sort(g.Objects)
 		slices.Sort(g.Whats)
 		g.Name = g.Objects[0]
-		if n := len(g.Objects); n > 1 {
-			g.Name += fmt.Sprintf(" (+%d more)", n-1)
-		}
-		if n := len(g.Whats); n > 1 {
+		// The same place in every object (the conversion webhook of CRDs)
+		// keeps its text.
+		if n := len(g.Whats); n > 1 && len(texts[i]) > 1 {
 			g.What = fmt.Sprintf("%d CA bundles", n)
 		}
 	}
@@ -443,8 +463,12 @@ func printCerts(w io.Writer, r certReport, now time.Time) error {
 			if c.Note != "" {
 				subject += " [" + c.Note + "]"
 			}
+			name := c.Name
+			if n := len(c.Objects); n > 1 {
+				name += fmt.Sprintf(" (+%d more)", n-1)
+			}
 			fmt.Fprintf(t, "%s\t%s\t%s\t%s/%s\t%s\t%s\n", c.NotAfter.UTC().Format("2006-01-02 15:04"), left(c.NotAfter, now),
-				cmp.Or(c.Namespace, "-"), c.Kind, c.Name, cmp.Or(c.What, "-"), cmp.Or(subject, "-"))
+				cmp.Or(c.Namespace, "-"), c.Kind, name, cmp.Or(c.What, "-"), cmp.Or(subject, "-"))
 		}
 		if err := t.Flush(); err != nil {
 			return err

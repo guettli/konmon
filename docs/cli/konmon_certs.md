@@ -12,10 +12,11 @@ soonest first:
     webhooks,
   - certificates and tokens in Secrets: TLS Secrets, CA bundles,
     kubeconfigs (client certificates, tokens, CAs), Argo CD clusters, JWTs
-    with an expiry time. Secrets of cert-manager Certificates are left out
-    (the Certificate is listed), as are Helm release and service account
-    token Secrets. Of Secrets only the expiry times, subjects and issuers
-    are kept; needs list on secrets.
+    with an expiry time. The certificate of a listed cert-manager
+    Certificate is not listed again from its Secret (ca.crt is). Helm
+    release and service account token Secrets are not read. Of Secrets
+    only the expiry times, subjects and issuers are kept; needs list on
+    secrets.
 
 With --within only those which expire within that time (or have expired)
 are listed, for scripts and CI. Exit code 1: there is one; 2: there is
