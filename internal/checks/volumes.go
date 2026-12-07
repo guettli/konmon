@@ -24,6 +24,21 @@ type VolumeStats struct {
 	// Stale: the kubelet could not be asked for a while; these are the
 	// last known numbers.
 	Stale bool
+	// Trend is the growth of the used bytes; nil if not known (not enough
+	// history: konmon run keeps it).
+	Trend *VolumeTrend
+}
+
+// VolumeTrend is how fast a volume fills up: a straight line through the
+// hourly samples of the last days.
+type VolumeTrend struct {
+	// BytesPerDay: the growth of the used bytes; negative if it shrinks.
+	BytesPerDay float64
+	// FullAt: when no byte is available any more at this growth; zero if
+	// it does not grow.
+	FullAt time.Time
+	// Since: the time of the first sample of the line.
+	Since time.Time
 }
 
 // SetVolumeStats gives checks which use "volume-stats" the usage of

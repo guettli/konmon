@@ -3,6 +3,7 @@ package cmd
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -29,6 +30,7 @@ var volumesOpts struct {
 	nodeSelector string
 	output       string
 	minFree      string
+	sort         string
 }
 
 var volumesCmd = &cobra.Command{
@@ -46,6 +48,11 @@ A volume of a provisioner which makes a directory on the node's filesystem
 are those of the node's disk, which all such volumes of the node share. It
 is not added to the total.
 
+With --db the numbers come from the database of konmon run instead of the
+kubelets (no access to nodes/proxy needed), with the growth of every volume
+(a line through the hourly samples of the last 3 days) and the day it is
+full at that growth; --sort full puts the soonest full first.
+
 With --min-free only the volumes with less free space or inodes are shown,
 for scripts and CI. Exit code 1: there is one; 2: there is none, but some
 kubelet could not be asked; 3: konmon could not check (as for any error).
@@ -54,10 +61,11 @@ Examples:
   konmon volumes
   konmon volumes -n my-app
   konmon volumes --min-free 20%   # exit code 1 if a volume has less than 20% free
+  konmon volumes --db konmon.db --sort full   # the growth, from konmon run
   konmon volumes -o json`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		return volumes(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), cmd.Flags().Changed("min-free"))
+		return volumes(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), cmd.Flags().Changed("min-free"), cmd.Flags().Changed("db"))
 	},
 }
 
@@ -69,6 +77,7 @@ func init() {
 	f.StringVar(&volumesOpts.nodeSelector, "volume-stats-node-selector", defaultVolumeStatsNodeSelector,
 		"Label selector of the Nodes whose kubelets are asked.")
 	f.StringVarP(&volumesOpts.output, "output", "o", "table", "Output format: table or json.")
+	f.StringVar(&volumesOpts.sort, "sort", "free", "Order: free (the fullest first) or full (the soonest full first, by the growth; needs --db).")
 	f.StringVar(&volumesOpts.minFree, "min-free", "",
 		"Only show volumes and node disks with less free space or inodes than this percentage (e.g. 20%), and exit with 1 if there is one. The total still covers all volumes.")
 	rootCmd.AddCommand(volumesCmd)
@@ -89,6 +98,9 @@ type volumeRow struct {
 	// FreePercent and InodesFreePercent are nil if not known.
 	FreePercent       *float64 `json:"freePercent,omitempty"`
 	InodesFreePercent *float64 `json:"inodesFreePercent,omitempty"`
+	// GrowthBytesPerDay and FullAt: the trend (--db); nil if not known.
+	GrowthBytesPerDay *float64   `json:"growthBytesPerDay,omitempty"`
+	FullAt            *time.Time `json:"fullAt,omitempty"`
 	// sortKey is the lower of both percentages: full is full, of space or
 	// of inodes.
 	sortKey *float64
@@ -287,6 +299,14 @@ func buildVolumeReport(stats map[checks.VolumeKey]checks.VolumeStats, pvcs []cor
 			InodesFreePercent: freePercent(st.InodesUsed, st.InodesFree, st.Inodes),
 		}
 		row.sortKey = lowest(row.FreePercent, row.InodesFreePercent)
+		if t := st.Trend; t != nil {
+			g := t.BytesPerDay
+			row.GrowthBytesPerDay = &g
+			if !t.FullAt.IsZero() {
+				f := t.FullAt
+				row.FullAt = &f
+			}
+		}
 		r.Volumes = append(r.Volumes, row)
 		if row.NodeFilesystem || st.UsedBytes == nil || st.AvailableBytes == nil {
 			continue
@@ -399,9 +419,52 @@ func printVolumeReport(w io.Writer, r volumeReport) error {
 	return nil
 }
 
+// growth formats the growth per day: "+1.2Gi", "-300Mi", "0".
+func growth(g *float64) string {
+	switch {
+	case g == nil:
+		return "-"
+	case *g >= 1:
+		return "+" + binaryBytes(uint64(*g))
+	case *g <= -1:
+		return "-" + binaryBytes(uint64(-*g))
+	}
+	return "0"
+}
+
+// fullAt formats when a volume is full at its growth: the day; "-" if it
+// does not grow.
+func fullAt(t *time.Time) string {
+	if t == nil {
+		return "-"
+	}
+	return t.UTC().Format(time.DateOnly)
+}
+
+// sortBySoonestFull puts the volumes which are full soonest first; those
+// which do not grow keep their order (the fullest first) after them.
+func sortBySoonestFull(rows []volumeRow) {
+	slices.SortStableFunc(rows, func(a, b volumeRow) int {
+		switch {
+		case a.FullAt == nil && b.FullAt == nil:
+			return 0
+		case a.FullAt == nil:
+			return 1
+		case b.FullAt == nil:
+			return -1
+		}
+		return a.FullAt.Compare(*b.FullAt)
+	})
+}
+
 func printVolumeTable(w io.Writer, r volumeReport) error {
 	t := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(t, "NAMESPACE\tPVC\tNODE\tSIZE\tUSED\tFREE\tFREE%\tINODES FREE%")
+	trends := slices.ContainsFunc(r.Volumes, func(v volumeRow) bool { return v.GrowthBytesPerDay != nil })
+	header := "NAMESPACE\tPVC\tNODE\tSIZE\tUSED\tFREE\tFREE%\tINODES FREE%"
+	if trends {
+		header += "\tGROWTH/DAY\tFULL"
+	}
+	fmt.Fprintln(t, header)
 	nodeFS := false
 	for _, v := range r.Volumes {
 		name := v.PVC
@@ -409,9 +472,13 @@ func printVolumeTable(w io.Writer, r volumeReport) error {
 			name += " (node fs)"
 			nodeFS = true
 		}
-		fmt.Fprintf(t, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", v.Namespace, name, v.Node,
+		line := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s", v.Namespace, name, v.Node,
 			optBinary(v.CapacityBytes), optBinary(v.UsedBytes), optBinary(v.AvailableBytes),
 			optPercent(v.FreePercent), optPercent(v.InodesFreePercent))
+		if trends {
+			line += "\t" + growth(v.GrowthBytesPerDay) + "\t" + fullAt(v.FullAt)
+		}
+		fmt.Fprintln(t, line)
 	}
 	fmt.Fprintf(t, "Total\t%s\t\t%s\t%s\t%s\t%s\t\n", plural(r.Total.Volumes, "volume"),
 		binaryBytes(r.Total.CapacityBytes), binaryBytes(r.Total.UsedBytes), binaryBytes(r.Total.AvailableBytes), optPercent(r.Total.FreePercent))
@@ -426,7 +493,7 @@ func printVolumeTable(w io.Writer, r volumeReport) error {
 
 // volumes runs the command; gate: --min-free was given (also empty, which
 // is an error, not "no filter").
-func volumes(ctx context.Context, out, errOut io.Writer, gate bool) error {
+func volumes(ctx context.Context, out, errOut io.Writer, gate, fromDB bool) error {
 	o := &volumesOpts
 	if o.output != "table" && o.output != "json" {
 		return fmt.Errorf("--output: want table or json, got %q", o.output)
@@ -447,44 +514,57 @@ func volumes(ctx context.Context, out, errOut io.Writer, gate bool) error {
 		return err
 	}
 	klog.SetSlogLogger(log)
-	config, _, _, err := o.kube.clients()
-	if err != nil {
-		return err
+	if o.sort != "free" && o.sort != "full" {
+		return fmt.Errorf("--sort: want free or full, got %q", o.sort)
 	}
-	core, err := corev1client.NewForConfig(config)
-	if err != nil {
-		return err
+	if o.sort == "full" && !fromDB {
+		return errors.New("--sort full needs --db: the growth of volumes comes from the database of konmon run")
 	}
 	var warnings []string
-
-	c := &volumestats.Collector{Client: core.RESTClient(), MaxAge: time.Hour}
-	nodes, err := volumeStatsNodes(ctx, core, o.nodeSelector)
-	if err != nil {
-		return fmt.Errorf("listing Nodes (needs list on nodes): %w", err)
+	var (
+		stats    map[checks.VolumeKey]checks.VolumeStats
+		disks    map[string]checks.NodeDisk
+		complete bool
+		core     corev1client.CoreV1Interface
+	)
+	config, _, _, kubeErr := o.kube.clients()
+	if kubeErr == nil {
+		core, kubeErr = corev1client.NewForConfig(config)
 	}
-	failed := c.Update(ctx, nodes, time.Now())
-	if err := ctx.Err(); err != nil {
-		return err
+	if fromDB {
+		// The numbers come from the database: no kubelet is asked. The
+		// cluster is still asked for the PVCs and PVs, if it can be.
+		now := time.Now()
+		var newest time.Time
+		stats, newest, err = volumeStatsFromDB(ctx, dbPath, now)
+		if err != nil {
+			return err
+		}
+		complete = now.Sub(newest) <= dbMaxAge
+		if !complete {
+			warnings = append(warnings, fmt.Sprintf("the newest volume usage in the database is from %s: is konmon run running?", newest.UTC().Format(time.RFC3339)))
+		}
+		if kubeErr != nil {
+			warnings = append(warnings, fmt.Sprintf("cannot ask the cluster, the PVCs which are not mounted and volumes on a node's filesystem are not known: %v", kubeErr))
+		}
+	} else {
+		if kubeErr != nil {
+			return kubeErr
+		}
+		stats, disks, complete, err = volumeStatsLive(ctx, core, o.nodeSelector, &warnings)
+		if err != nil {
+			return err
+		}
 	}
-	if len(nodes) == 0 {
-		warnings = append(warnings, fmt.Sprintf("no Node matches --volume-stats-node-selector %q", o.nodeSelector))
-	}
-	if len(nodes) > 0 && len(failed) == len(nodes) {
-		n := slices.Min(slices.Collect(maps.Keys(failed)))
-		return fmt.Errorf("cannot read volume stats from the kubelets, %s failed: %w", plural(len(nodes), "node"), failed[n])
-	}
-	for _, n := range slices.Sorted(maps.Keys(failed)) {
-		// The error names the node.
-		warnings = append(warnings, fmt.Sprintf("cannot read volume stats, the volumes of node %s are missing: %v", n, failed[n]))
-	}
-	stats, _ := c.Stats(time.Now())
-
 	// The PVCs: for the volume names and the ones which are not mounted.
 	// With plain namespaces only those: RBAC may allow no more.
 	var pvcs []corev1.PersistentVolumeClaim
 	listNS := plainNamespaces(o.namespaces)
 	if len(listNS) == 0 {
 		listNS = []string{""}
+	}
+	if core == nil {
+		listNS = nil
 	}
 	for _, ns := range listNS {
 		list, err := core.PersistentVolumeClaims(ns).List(ctx, metav1.ListOptions{})
@@ -499,18 +579,23 @@ func volumes(ctx context.Context, out, errOut io.Writer, gate bool) error {
 		pvcs = append(pvcs, list.Items...)
 	}
 	var pvs []corev1.PersistentVolume
-	if list, err := core.PersistentVolumes().List(ctx, metav1.ListOptions{}); err != nil {
-		warnings = append(warnings, fmt.Sprintf("cannot list PersistentVolumes, volumes on a node's filesystem are not marked and count in the total: %v", err))
-	} else {
-		pvs = list.Items
+	if core != nil {
+		if list, err := core.PersistentVolumes().List(ctx, metav1.ListOptions{}); err != nil {
+			warnings = append(warnings, fmt.Sprintf("cannot list PersistentVolumes, volumes on a node's filesystem are not marked and count in the total: %v", err))
+		} else {
+			pvs = list.Items
+		}
 	}
 
 	r := buildVolumeReport(stats, pvcs, pvs, o.namespaces)
-	if disks, _ := c.NodeDisks(time.Now()); len(o.namespaces) == 0 {
+	if len(o.namespaces) == 0 {
 		r.NodeDisks = nodeDiskRows(disks)
 	}
+	if o.sort == "full" {
+		sortBySoonestFull(r.Volumes)
+	}
 	r.Warnings = warnings
-	r.Complete = len(failed) == 0 && len(nodes) > 0
+	r.Complete = complete
 	if minFree >= 0 {
 		r.keepBelow(minFree)
 	}
@@ -536,4 +621,34 @@ func volumes(ctx context.Context, out, errOut io.Writer, gate bool) error {
 		return errIncomplete
 	}
 	return nil
+}
+
+// volumeStatsLive asks the kubelets of the Nodes which match selector.
+// complete: every kubelet answered. It fails if none could be asked.
+func volumeStatsLive(ctx context.Context, core corev1client.CoreV1Interface, selector string, warnings *[]string) (
+	stats map[checks.VolumeKey]checks.VolumeStats, disks map[string]checks.NodeDisk, complete bool, err error,
+) {
+	c := &volumestats.Collector{Client: core.RESTClient(), MaxAge: time.Hour}
+	nodes, err := volumeStatsNodes(ctx, core, selector)
+	if err != nil {
+		return nil, nil, false, fmt.Errorf("listing Nodes (needs list on nodes): %w", err)
+	}
+	failed := c.Update(ctx, nodes, time.Now())
+	if err := ctx.Err(); err != nil {
+		return nil, nil, false, err
+	}
+	if len(nodes) == 0 {
+		*warnings = append(*warnings, fmt.Sprintf("no Node matches --volume-stats-node-selector %q", selector))
+	}
+	if len(nodes) > 0 && len(failed) == len(nodes) {
+		n := slices.Min(slices.Collect(maps.Keys(failed)))
+		return nil, nil, false, fmt.Errorf("cannot read volume stats from the kubelets, %s failed: %w", plural(len(nodes), "node"), failed[n])
+	}
+	for _, n := range slices.Sorted(maps.Keys(failed)) {
+		// The error names the node.
+		*warnings = append(*warnings, fmt.Sprintf("cannot read volume stats, the volumes of node %s are missing: %v", n, failed[n]))
+	}
+	stats, _ = c.Stats(time.Now())
+	disks, _ = c.NodeDisks(time.Now())
+	return stats, disks, len(failed) == 0 && len(nodes) > 0, nil
 }

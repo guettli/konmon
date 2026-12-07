@@ -75,6 +75,10 @@ type TestCase struct {
 		InodesUsed     *uint64   `json:"inodesUsed"`
 		InodesFree     *uint64   `json:"inodesFree"`
 		Stale          bool      `json:"stale"`
+		// GrowthBytesPerDay, GrowthSince and FullAt: the trend.
+		GrowthBytesPerDay *float64  `json:"growthBytesPerDay"`
+		GrowthSince       time.Time `json:"growthSince"`
+		FullAt            time.Time `json:"fullAt"`
 	} `json:"volumeStats"`
 	// SecretData is the data of the object (a Secret), as plain text:
 	// konmon finds the credentials in it like in the cluster, and
@@ -252,6 +256,11 @@ func (e *Engine) runCase(def *Definition, tc *TestCase) error {
 			Node: v.Node, Pod: v.Pod, Volume: v.Volume, Time: t,
 			UsedBytes: v.UsedBytes, CapacityBytes: v.CapacityBytes, AvailableBytes: v.AvailableBytes,
 			Inodes: v.Inodes, InodesUsed: v.InodesUsed, InodesFree: v.InodesFree, Stale: v.Stale,
+		}
+		if v.GrowthBytesPerDay != nil {
+			st := volumes[key]
+			st.Trend = &VolumeTrend{BytesPerDay: *v.GrowthBytesPerDay, Since: v.GrowthSince, FullAt: v.FullAt}
+			volumes[key] = st
 		}
 	}
 	if tc.VolumeStats != nil {

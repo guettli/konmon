@@ -1,0 +1,57 @@
+check: pvc-full-soon
+cases:
+  - name: full in 5 days
+    resource: persistentvolumeclaims
+    object:
+      metadata: {name: data, namespace: default}
+    volumeStats:
+      - {usedBytes: 50000000000, availableBytes: 10737418240, growthBytesPerDay: 2147483648, growthSince: "2025-12-29T00:00:00Z", fullAt: "2026-01-06T00:00:00Z"}
+    expect:
+      - message: "volume will be full around 2026-01-06 at the growth of the last days"
+        severity: warning
+        details: {fullAt: "2026-01-06T00:00:00.000Z", growthPerDay: "2.0 GiB", availableBytes: "10737418240"}
+  - name: full tomorrow
+    resource: persistentvolumeclaims
+    object:
+      metadata: {name: data, namespace: default}
+    volumeStats:
+      - {usedBytes: 9, availableBytes: 1, growthBytesPerDay: 1, growthSince: "2025-12-29T00:00:00Z", fullAt: "2026-01-02T00:00:00Z"}
+    expect:
+      - message: "volume will be full around 2026-01-02 at the growth of the last days"
+        severity: critical
+        details: {fullAt: "2026-01-02T00:00:00.000Z", growthPerDay: "1 B", availableBytes: "1"}
+  - name: full in 30 days
+    resource: persistentvolumeclaims
+    object:
+      metadata: {name: data, namespace: default}
+    volumeStats:
+      - {usedBytes: 70, availableBytes: 30, growthBytesPerDay: 1, growthSince: "2025-12-29T00:00:00Z", fullAt: "2026-01-31T00:00:00Z"}
+    expect: []
+  - name: not growing
+    resource: persistentvolumeclaims
+    object:
+      metadata: {name: data, namespace: default}
+    volumeStats:
+      - {usedBytes: 70, availableBytes: 30, growthBytesPerDay: -5, growthSince: "2025-12-29T00:00:00Z"}
+    expect: []
+  - name: no trend yet (konmon check, or less than a day of samples)
+    resource: persistentvolumeclaims
+    object:
+      metadata: {name: data, namespace: default}
+    volumeStats:
+      - {usedBytes: 99, availableBytes: 1}
+    expect: []
+  - name: local-path, the numbers are the node's
+    resource: persistentvolumeclaims
+    available: [persistentvolumes]
+    object:
+      metadata: {name: data, namespace: default}
+      spec: {volumeName: pv-1}
+    related:
+      - resource: persistentvolumes
+        object:
+          metadata: {name: pv-1, annotations: {pv.kubernetes.io/provisioned-by: rancher.io/local-path}}
+          spec: {hostPath: {path: /var/lib/x}}
+    volumeStats:
+      - {usedBytes: 9, availableBytes: 1, growthBytesPerDay: 1, growthSince: "2025-12-29T00:00:00Z", fullAt: "2026-01-02T00:00:00Z"}
+    expect: []
