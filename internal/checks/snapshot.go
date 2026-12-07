@@ -37,6 +37,9 @@ type Snapshot struct {
 	// credentials: see SetCredentials; nil if not known.
 	credentials         map[SecretKey]SecretCredentials
 	credentialsComplete bool
+	// nodeDisks: see SetNodeDisks; nil if not known.
+	nodeDisks         map[string]NodeDisk
+	nodeDisksComplete bool
 }
 
 type nameKey struct {

@@ -16,7 +16,10 @@ import (
 	"github.com/guettli/konmon/internal/checks"
 )
 
-const summaryN1 = `{"node": {"nodeName": "n1"}, "pods": [
+const summaryN1 = `{"node": {"nodeName": "n1",
+  "fs": {"time": "2026-01-01T00:00:00Z", "availableBytes": 20, "capacityBytes": 100, "usedBytes": 75, "inodes": 50, "inodesFree": 40, "inodesUsed": 10},
+  "runtime": {"imageFs": {"time": "2026-01-01T00:00:00Z", "availableBytes": 21, "capacityBytes": 100, "usedBytes": 30, "inodes": 50, "inodesFree": 40}}},
+ "pods": [
   {"podRef": {"name": "db-0", "namespace": "default"}, "volume": [
     {"time": "2026-01-01T00:00:00Z", "name": "data", "usedBytes": 90, "capacityBytes": 100, "availableBytes": 10,
      "inodes": 1000, "inodesUsed": 10, "inodesFree": 990, "pvcRef": {"name": "data-db-0", "namespace": "default"}},
@@ -31,10 +34,16 @@ const summaryN1 = `{"node": {"nodeName": "n1"}, "pods": [
 ]}`
 
 func TestParse(t *testing.T) {
-	got, err := parse([]byte(summaryN1), "n1")
+	sum, err := parse([]byte(summaryN1), "n1")
 	if err != nil {
 		t.Fatal(err)
 	}
+	// imagefs on the root filesystem (read a moment later): reported once.
+	// Used is capacity minus available, like the kubelet counts.
+	if d := sum.Disk; d.Node != "n1" || d.Root == nil || *d.Root.UsedBytes != 80 || *d.Root.InodesFree != 40 || d.Image != nil {
+		t.Errorf("disk = %+v", d)
+	}
+	got := sum.Volumes
 	// Only volumes of PVCs; of several Pods the newest measurement.
 	if len(got) != 1 {
 		t.Fatalf("got %v", got)
@@ -89,6 +98,10 @@ func TestCollector(t *testing.T) {
 	if s, complete := c.Stats(t0); len(s) != 2 || !complete {
 		t.Fatalf("stats: %v %v", s, complete)
 	}
+	// n2 reports no node filesystem.
+	if d, complete := c.NodeDisks(t0); len(d) != 2 || d["n1"].Root == nil || d["n2"].Root != nil || !complete {
+		t.Fatalf("node disks: %v %v", d, complete)
+	}
 
 	// A failing Node: incomplete, its stats are kept and become stale
 	// after MaxAge, but they are not dropped.
@@ -130,5 +143,30 @@ func TestCollector(t *testing.T) {
 	c.Update(t.Context(), []string{"n1"}, t0.Add(10*time.Minute))
 	if s, complete := c.Stats(t0.Add(10 * time.Minute)); len(s) != 1 || !complete || len(c.Failed()) != 0 {
 		t.Fatalf("stats: %v %v", s, complete)
+	}
+}
+
+func TestParseImageFs(t *testing.T) {
+	// A separate image disk: CRI reports only what the images take as
+	// usedBytes (300), the disk is fuller (capacity - available = 495).
+	// btrfs has no inode numbers (0).
+	sum, err := parse([]byte(`{"node": {"fs": {"availableBytes": 20, "capacityBytes": 100, "usedBytes": 80, "inodes": 0, "inodesFree": 0},
+	  "runtime": {"imageFs": {"availableBytes": 5, "capacityBytes": 500, "usedBytes": 300, "inodes": 1000, "inodesFree": 900, "inodesUsed": 50}}}}`), "n1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := sum.Disk; d.Root == nil || d.Root.Inodes != nil || d.Image == nil || *d.Image.UsedBytes != 495 || *d.Image.InodesUsed != 100 {
+		t.Errorf("disk = %+v", d)
+	}
+	// Two disks of the same size with the same number of inodes, but used
+	// differently, are two disks.
+	sum, err = parse([]byte(`{"node": {"fs": {"availableBytes": 50, "capacityBytes": 1000, "inodes": 10},
+	  "runtime": {"imageFs": {"availableBytes": 500, "capacityBytes": 1000, "inodes": 10}}}}`), "n1")
+	if err != nil || sum.Disk.Image == nil {
+		t.Errorf("two disks: %+v %v", sum.Disk, err)
+	}
+	// A virtual kubelet may report no node filesystem.
+	if sum, err := parse([]byte(`{"node": {}}`), "v"); err != nil || sum.Disk.Root != nil || sum.Disk.Image != nil {
+		t.Errorf("empty: %+v %v", sum, err)
 	}
 }

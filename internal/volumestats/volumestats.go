@@ -19,6 +19,12 @@ import (
 // The part of the kubelet summary API (k8s.io/kubelet/pkg/apis/stats/v1alpha1)
 // which is needed here.
 type summary struct {
+	Node struct {
+		Fs      *fsStats `json:"fs"`
+		Runtime *struct {
+			ImageFs *fsStats `json:"imageFs"`
+		} `json:"runtime"`
+	} `json:"node"`
 	Pods []struct {
 		PodRef struct {
 			Name      string `json:"name"`
@@ -41,10 +47,69 @@ type summary struct {
 	} `json:"pods"`
 }
 
+type fsStats struct {
+	Time           time.Time `json:"time"`
+	AvailableBytes *uint64   `json:"availableBytes"`
+	CapacityBytes  *uint64   `json:"capacityBytes"`
+	UsedBytes      *uint64   `json:"usedBytes"`
+	InodesFree     *uint64   `json:"inodesFree"`
+	Inodes         *uint64   `json:"inodes"`
+	InodesUsed     *uint64   `json:"inodesUsed"`
+}
+
+// convert takes a node filesystem the way the kubelet's eviction and image
+// GC count it: used is capacity minus available. The usedBytes of imagefs
+// is only what the images take (CRI), not what else fills that disk. A
+// filesystem without inode numbers (btrfs: 0) has none.
+func (f *fsStats) convert() *checks.FsStats {
+	if f == nil || f.CapacityBytes == nil {
+		return nil
+	}
+	fs := &checks.FsStats{UsedBytes: f.UsedBytes, CapacityBytes: f.CapacityBytes, AvailableBytes: f.AvailableBytes}
+	if f.AvailableBytes != nil && *f.AvailableBytes <= *f.CapacityBytes {
+		used := *f.CapacityBytes - *f.AvailableBytes
+		fs.UsedBytes = &used
+	}
+	if f.Inodes != nil && *f.Inodes > 0 && f.InodesFree != nil && *f.InodesFree <= *f.Inodes {
+		used := *f.Inodes - *f.InodesFree
+		fs.Inodes, fs.InodesFree, fs.InodesUsed = f.Inodes, f.InodesFree, &used
+	}
+	return fs
+}
+
+// sameFs: the kubelet reports the root filesystem again as imagefs when
+// images are on it. The two come from separate statfs calls, so the
+// available bytes may differ a little on a busy node: same size, same
+// number of inodes, and available within 1% of the size.
+func sameFs(a, b *checks.FsStats) bool {
+	if a.CapacityBytes == nil || b.CapacityBytes == nil || *a.CapacityBytes != *b.CapacityBytes {
+		return false
+	}
+	if (a.Inodes == nil) != (b.Inodes == nil) || a.Inodes != nil && *a.Inodes != *b.Inodes {
+		return false
+	}
+	if a.AvailableBytes == nil || b.AvailableBytes == nil {
+		return false
+	}
+	x, y := *a.AvailableBytes, *b.AvailableBytes
+	if x < y {
+		x, y = y, x
+	}
+	return x-y <= *a.CapacityBytes/100
+}
+
+// Summary is what konmon takes of the summary of one Node.
+type Summary struct {
+	// Volumes of PersistentVolumeClaims.
+	Volumes map[checks.VolumeKey]checks.VolumeStats
+	// Disk of the Node; Root is nil if the kubelet does not report it.
+	Disk checks.NodeDisk
+}
+
 // Fetch reads the summary of one Node and returns the stats of the volumes
 // which belong to a PersistentVolumeClaim. client is a REST client of the
 // core API group (e.g. CoreV1().RESTClient()).
-func Fetch(ctx context.Context, client rest.Interface, node string) (map[checks.VolumeKey]checks.VolumeStats, error) {
+func Fetch(ctx context.Context, client rest.Interface, node string) (*Summary, error) {
 	data, err := client.Get().Resource("nodes").Name(node).SubResource("proxy").Suffix("stats", "summary").DoRaw(ctx)
 	if apierrors.IsForbidden(err) {
 		// The API server's reason is lost on the proxy: the error says
@@ -70,10 +135,20 @@ func (e forbiddenError) Error() string {
 
 func (e forbiddenError) Unwrap() error { return e.err }
 
-func parse(data []byte, node string) (map[checks.VolumeKey]checks.VolumeStats, error) {
+func parse(data []byte, node string) (*Summary, error) {
 	var s summary
 	if err := json.Unmarshal(data, &s); err != nil {
 		return nil, fmt.Errorf("node %s: stats summary: %w", node, err)
+	}
+	disk := checks.NodeDisk{Node: node, Root: s.Node.Fs.convert()}
+	if s.Node.Fs != nil {
+		disk.Time = s.Node.Fs.Time
+	}
+	if s.Node.Runtime != nil {
+		disk.Image = s.Node.Runtime.ImageFs.convert()
+	}
+	if disk.Root != nil && disk.Image != nil && sameFs(disk.Root, disk.Image) {
+		disk.Image = nil
 	}
 	result := map[checks.VolumeKey]checks.VolumeStats{}
 	for _, p := range s.Pods {
@@ -93,7 +168,7 @@ func parse(data []byte, node string) (map[checks.VolumeKey]checks.VolumeStats, e
 			}
 		}
 	}
-	return result, nil
+	return &Summary{Volumes: result, Disk: disk}, nil
 }
 
 // Collector keeps the latest stats of all Nodes. It is safe for concurrent
@@ -117,15 +192,16 @@ type Collector struct {
 type nodeStats struct {
 	at    time.Time
 	stats map[checks.VolumeKey]checks.VolumeStats
+	disk  checks.NodeDisk
 }
 
 // Update reads the summaries of the given Nodes. It returns the errors per
 // Node. The lock is not held while the kubelets are asked.
 func (c *Collector) Update(ctx context.Context, nodes []string, now time.Time) map[string]error {
 	type result struct {
-		node  string
-		stats map[checks.VolumeKey]checks.VolumeStats
-		err   error
+		node string
+		sum  *Summary
+		err  error
 	}
 	results := make(chan result, len(nodes))
 	sem := make(chan struct{}, 8)
@@ -139,7 +215,7 @@ func (c *Collector) Update(ctx context.Context, nodes []string, now time.Time) m
 			results <- result{n, s, err}
 		}()
 	}
-	fetched := map[string]map[checks.VolumeKey]checks.VolumeStats{}
+	fetched := map[string]*Summary{}
 	failed := map[string]error{}
 	for range nodes {
 		r := <-results
@@ -147,7 +223,7 @@ func (c *Collector) Update(ctx context.Context, nodes []string, now time.Time) m
 			failed[r.node] = r.err
 			continue
 		}
-		fetched[r.node] = r.stats
+		fetched[r.node] = r.sum
 	}
 
 	c.mu.Lock()
@@ -166,7 +242,7 @@ func (c *Collector) Update(ctx context.Context, nodes []string, now time.Time) m
 		}
 	}
 	for n, s := range fetched {
-		c.byNode[n] = nodeStats{at: now, stats: s}
+		c.byNode[n] = nodeStats{at: now, stats: s.Volumes, disk: s.Disk}
 	}
 	c.failed = failed
 	c.listErr = nil
@@ -204,6 +280,25 @@ func (c *Collector) Stats(now time.Time) (stats map[checks.VolumeKey]checks.Volu
 		}
 	}
 	return all, len(c.failed) == 0 && c.listErr == nil
+}
+
+// NodeDisks returns the disks of all Nodes, by name; nil before the first
+// Update. Like Stats, stale if not read for MaxAge, and complete is false if
+// a Node failed or the Nodes could not be listed in the last try.
+func (c *Collector) NodeDisks(now time.Time) (disks map[string]checks.NodeDisk, complete bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.fetched {
+		return nil, false
+	}
+	disks = map[string]checks.NodeDisk{}
+	for n, ns := range c.byNode {
+		// Also without Root: the kubelet was asked, it has no numbers.
+		d := ns.disk
+		d.Stale = now.Sub(ns.at) > c.MaxAge
+		disks[n] = d
+	}
+	return disks, len(c.failed) == 0 && c.listErr == nil
 }
 
 // Failed returns the Nodes whose summary could not be read in the last
