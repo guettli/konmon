@@ -1,0 +1,74 @@
+check: pvc-resize-pending
+cases:
+  - name: requested more, no resize condition
+    resource: persistentvolumeclaims
+    object:
+      metadata: {name: data, namespace: default}
+      spec: {resources: {requests: {storage: 20Gi}}}
+      status: {phase: Bound, capacity: {storage: 10Gi}}
+    expect:
+      - message: "resize to 20Gi does not finish: the volume has 10Gi, and no resize condition says why (does the CSI driver support expansion?)"
+  - name: the conditions check reports Resizing
+    resource: persistentvolumeclaims
+    object:
+      metadata: {name: data, namespace: default}
+      spec: {resources: {requests: {storage: 20Gi}}}
+      status:
+        phase: Bound
+        capacity: {storage: 10Gi}
+        conditions: [{type: Resizing, status: "True"}]
+    expect: []
+  - name: infeasible, the conditions check reports ControllerResizeError
+    resource: persistentvolumeclaims
+    object:
+      metadata: {name: data, namespace: default}
+      spec: {resources: {requests: {storage: 20Gi}}}
+      status:
+        phase: Bound
+        capacity: {storage: 10Gi}
+        allocatedResourceStatuses: {storage: ControllerResizeInfeasible}
+        conditions: [{type: ControllerResizeError, status: "True", message: "quota exceeded"}]
+    expect: []
+  - name: a resize state without a condition
+    resource: persistentvolumeclaims
+    object:
+      metadata: {name: data, namespace: default}
+      spec: {resources: {requests: {storage: 20Gi}}}
+      status:
+        phase: Bound
+        capacity: {storage: 10Gi}
+        allocatedResources: {storage: 20Gi}
+        allocatedResourceStatuses: {storage: ControllerResizeInProgress}
+    expect:
+      - message: "resize to 20Gi does not finish: the volume has 10Gi (ControllerResizeInProgress)"
+  - name: created from a snapshot, smaller than requested
+    resource: persistentvolumeclaims
+    object:
+      metadata: {name: data, namespace: default}
+      spec:
+        resources: {requests: {storage: 20Gi}}
+        dataSource: {apiGroup: snapshot.storage.k8s.io, kind: VolumeSnapshot, name: nightly}
+      status: {phase: Bound, capacity: {storage: 10Gi}}
+    expect:
+      - message: "volume has 10Gi, 20Gi requested: created from VolumeSnapshot nightly, smaller than requested"
+  - name: different units, same size
+    resource: persistentvolumeclaims
+    object:
+      metadata: {name: data, namespace: default}
+      spec: {resources: {requests: {storage: 1Gi}}}
+      status: {phase: Bound, capacity: {storage: 1073741824}}
+    expect: []
+  - name: the volume is bigger than requested (rounded up by the provider)
+    resource: persistentvolumeclaims
+    object:
+      metadata: {name: data, namespace: default}
+      spec: {resources: {requests: {storage: 10G}}}
+      status: {phase: Bound, capacity: {storage: 10Gi}}
+    expect: []
+  - name: not bound yet
+    resource: persistentvolumeclaims
+    object:
+      metadata: {name: data, namespace: default}
+      spec: {resources: {requests: {storage: 20Gi}}}
+      status: {phase: Pending}
+    expect: []
