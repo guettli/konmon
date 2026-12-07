@@ -57,7 +57,7 @@ Examples:
   konmon volumes -o json`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		return volumes(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr())
+		return volumes(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), cmd.Flags().Changed("min-free"))
 	},
 }
 
@@ -97,7 +97,7 @@ type volumeRow struct {
 // parsePercent parses "20" or "20%".
 func parsePercent(s string) (float64, error) {
 	p, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(s), "%")), 64)
-	if err != nil || p < 0 || p > 100 {
+	if err != nil || math.IsNaN(p) || p < 0 || p > 100 {
 		return 0, fmt.Errorf("want a percentage from 0 to 100, got %q", s)
 	}
 	return p, nil
@@ -109,11 +109,15 @@ func parsePercent(s string) (float64, error) {
 func (r *volumeReport) keepBelow(minFree float64) {
 	kept := r.Volumes[:0]
 	for _, v := range r.Volumes {
-		if v.sortKey != nil && *v.sortKey < minFree {
+		switch {
+		case v.sortKey == nil:
+			r.Unknown++
+		case *v.sortKey < minFree:
 			kept = append(kept, v)
+		default:
+			r.Hidden++
 		}
 	}
-	r.Hidden = len(r.Volumes) - len(kept)
 	r.Volumes = kept
 	r.MinFree = &minFree
 }
@@ -145,7 +149,9 @@ type volumeReport struct {
 	// still have failed: see Warnings).
 	Complete bool `json:"complete"`
 	// Hidden: volumes with at least MinFree percent free, not listed.
-	Hidden  int      `json:"hidden,omitempty"`
+	Hidden int `json:"hidden,omitempty"`
+	// Unknown: volumes without percentages, not listed with MinFree.
+	Unknown int      `json:"unknown,omitempty"`
 	MinFree *float64 `json:"minFree,omitempty"`
 	// Warnings: what could not be read, so numbers may be missing.
 	Warnings []string `json:"warnings,omitempty"`
@@ -269,6 +275,11 @@ func optBinary(n *uint64) string {
 	return binaryBytes(*n)
 }
 
+// exactPercent formats a threshold as given: 7.5%.
+func exactPercent(p float64) string {
+	return strconv.FormatFloat(p, 'f', -1, 64) + "%"
+}
+
 func optPercent(p *float64) string {
 	if p == nil {
 		return "-"
@@ -285,12 +296,15 @@ func printVolumeReport(w io.Writer, r volumeReport) error {
 			return err
 		}
 	case r.MinFree != nil:
-		fmt.Fprintf(w, "No volume has less than %s free.\n", optPercent(r.MinFree))
+		fmt.Fprintf(w, "No volume has less than %s free.\n", exactPercent(*r.MinFree))
 	default:
 		fmt.Fprintln(w, "No volumes with numbers.")
 	}
 	if r.Hidden > 0 {
-		fmt.Fprintf(w, "%s with at least %s free not shown (--min-free).\n", plural(r.Hidden, "volume"), optPercent(r.MinFree))
+		fmt.Fprintf(w, "%s with at least %s free not shown (--min-free).\n", plural(r.Hidden, "volume"), exactPercent(*r.MinFree))
+	}
+	if r.Unknown > 0 {
+		fmt.Fprintf(w, "%s without percentages (the kubelet reports no numbers) not shown.\n", plural(r.Unknown, "volume"))
 	}
 	if n := len(r.WithoutNumbers); n > 0 {
 		names := r.WithoutNumbers
@@ -332,13 +346,15 @@ func printVolumeTable(w io.Writer, r volumeReport) error {
 	return nil
 }
 
-func volumes(ctx context.Context, out, errOut io.Writer) error {
+// volumes runs the command; gate: --min-free was given (also empty, which
+// is an error, not "no filter").
+func volumes(ctx context.Context, out, errOut io.Writer, gate bool) error {
 	o := &volumesOpts
 	if o.output != "table" && o.output != "json" {
 		return fmt.Errorf("--output: want table or json, got %q", o.output)
 	}
 	minFree := -1.0
-	if o.minFree != "" {
+	if gate {
 		p, err := parsePercent(o.minFree)
 		if err != nil {
 			return fmt.Errorf("--min-free: %w", err)
@@ -371,6 +387,9 @@ func volumes(ctx context.Context, out, errOut io.Writer) error {
 	failed := c.Update(ctx, nodes, time.Now())
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if len(nodes) == 0 {
+		warnings = append(warnings, fmt.Sprintf("no Node matches --volume-stats-node-selector %q", o.nodeSelector))
 	}
 	if len(nodes) > 0 && len(failed) == len(nodes) {
 		n := slices.Min(slices.Collect(maps.Keys(failed)))
@@ -410,7 +429,7 @@ func volumes(ctx context.Context, out, errOut io.Writer) error {
 
 	r := buildVolumeReport(stats, pvcs, pvs, o.namespaces)
 	r.Warnings = warnings
-	r.Complete = len(failed) == 0
+	r.Complete = len(failed) == 0 && len(nodes) > 0
 	if minFree >= 0 {
 		r.keepBelow(minFree)
 	}
@@ -431,7 +450,8 @@ func volumes(ctx context.Context, out, errOut io.Writer) error {
 		return nil
 	case len(r.Volumes) > 0:
 		return errFindings
-	case !r.Complete:
+	case !r.Complete, r.Unknown > 0:
+		// Not everything could be checked.
 		return errIncomplete
 	}
 	return nil

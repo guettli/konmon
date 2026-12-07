@@ -191,24 +191,24 @@ func TestVolumeReportKeepBelow(t *testing.T) {
 	}
 	r := buildVolumeReport(stats, nil, nil, nil)
 	r.keepBelow(20)
-	if len(r.Volumes) != 2 || r.Volumes[0].PVC != "full" || r.Volumes[1].PVC != "inodes" || r.Hidden != 2 || r.Total.Volumes != 3 {
+	if len(r.Volumes) != 2 || r.Volumes[0].PVC != "full" || r.Volumes[1].PVC != "inodes" || r.Hidden != 1 || r.Unknown != 1 || r.Total.Volumes != 3 {
 		t.Fatalf("report = %+v", r)
 	}
 	var out bytes.Buffer
 	if err := printVolumeReport(&out, r); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "2 volumes with at least 20% free not shown (--min-free).") {
+	if !strings.Contains(out.String(), "1 volume with at least 20% free not shown (--min-free).\n1 volume without percentages") {
 		t.Errorf("output:\n%s", out.String())
 	}
 
 	r = buildVolumeReport(stats, nil, nil, nil)
-	r.keepBelow(1)
+	r.keepBelow(1.5)
 	out.Reset()
 	if err := printVolumeReport(&out, r); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(out.String(), "No volume has less than 1% free.\n") {
+	if !strings.HasPrefix(out.String(), "No volume has less than 1.5% free.\n") {
 		t.Errorf("output:\n%s", out.String())
 	}
 }
@@ -219,7 +219,7 @@ func TestParsePercent(t *testing.T) {
 			t.Errorf("parsePercent(%q) = %v, %v", in, got, err)
 		}
 	}
-	for _, in := range []string{"", "x", "-1", "101"} {
+	for _, in := range []string{"", "x", "-1", "101", "NaN"} {
 		if _, err := parsePercent(in); err == nil {
 			t.Errorf("parsePercent(%q): no error", in)
 		}
