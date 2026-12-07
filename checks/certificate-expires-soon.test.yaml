@@ -1,0 +1,62 @@
+check: certificate-expires-soon
+cases:
+  - name: not renewed, expires in 9 days
+    resource: certificates.cert-manager.io
+    object:
+      metadata: {name: web, namespace: default}
+      spec: {secretName: web-tls}
+      status:
+        notAfter: "2026-01-10T00:00:00Z"
+        renewalTime: "2025-12-11T00:00:00Z"
+        conditions:
+          - {type: Ready, status: "False", reason: DoesNotExist, message: "Issuing certificate as Secret does not exist"}
+    expect:
+      - key: expiry
+        message: 'certificate expires in 9 days (2026-01-10), renewal was due 2025-12-11: Ready=False DoesNotExist "Issuing certificate as Secret does not exist"'
+        severity: warning
+        details: {notAfter: "2026-01-10T00:00:00.000Z", secretName: web-tls}
+  - name: expires in 5 hours
+    resource: certificates.cert-manager.io
+    object:
+      metadata: {name: web, namespace: default}
+      status:
+        notAfter: "2026-01-01T05:00:00Z"
+        conditions: [{type: Ready, status: "True"}]
+    expect:
+      - key: expiry
+        message: "certificate expires in 5 hours (2026-01-01)"
+        severity: critical
+        details: {notAfter: "2026-01-01T05:00:00.000Z", secretName: ""}
+  - name: expired
+    resource: certificates.cert-manager.io
+    object:
+      metadata: {name: web, namespace: default}
+      status: {notAfter: "2025-12-20T00:00:00Z"}
+    expect:
+      - key: expiry
+        message: "certificate expired 12 days ago (2025-12-20)"
+        severity: critical
+        details: {notAfter: "2025-12-20T00:00:00.000Z", secretName: ""}
+  - name: fine
+    resource: certificates.cert-manager.io
+    object:
+      metadata: {name: web, namespace: default}
+      status: {notAfter: "2026-02-01T00:00:00Z"}
+    expect: []
+  - name: not issued yet
+    resource: certificates.cert-manager.io
+    object:
+      metadata: {name: web, namespace: default}
+      status: {}
+    expect: []
+  - name: thresholds are params
+    resource: certificates.cert-manager.io
+    params: {warningDays: 30}
+    object:
+      metadata: {name: web, namespace: default}
+      status: {notAfter: "2026-01-25T00:00:00Z"}
+    expect:
+      - key: expiry
+        message: "certificate expires in 24 days (2026-01-25)"
+        severity: warning
+        details: {notAfter: "2026-01-25T00:00:00.000Z", secretName: ""}

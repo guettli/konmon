@@ -124,6 +124,17 @@ declare module "konmon" {
     >;
   }
 
+  /** A certificate, as ctx.certificates reads it: no keys. */
+  export interface Certificate {
+    /** Distinguished name, e.g. "CN=example.com,O=Example". */
+    readonly subject: string;
+    readonly issuer: string;
+    readonly notBefore: Date;
+    readonly notAfter: Date;
+    readonly isCA: boolean;
+    readonly dnsNames: readonly string[];
+  }
+
   export interface Context<P> {
     /** The time of this evaluation. Date and Math.random are deterministic. */
     readonly now: Date;
@@ -165,6 +176,11 @@ declare module "konmon" {
      * the object stay. Needs uses: ["container-usage"].
      */
     containerUsage(pod: KubeObject): PodUsage | null;
+    /**
+     * The certificates in data: PEM (CERTIFICATE blocks; other blocks are
+     * skipped), base64 of PEM (a caBundle) or DER. [] if there is none.
+     */
+    certificates(data: string | null | undefined): Certificate[];
     /** Debug logging (konmon --log-level debug). */
     log(...args: unknown[]): void;
   }
