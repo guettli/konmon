@@ -54,8 +54,10 @@ func TestCertRows(t *testing.T) {
 			"spec":     map[string]any{"conversion": map[string]any{"webhook": map[string]any{"clientConfig": clientConfig}}},
 		}}
 	}
-	insecure := &unstructured.Unstructured{Object: map[string]any{"kind": "APIService", "metadata": map[string]any{"name": "v1.x"},
-		"spec": map[string]any{"caBundle": ca, "insecureSkipTLSVerify": true}}}
+	insecure := &unstructured.Unstructured{Object: map[string]any{
+		"kind": "APIService", "metadata": map[string]any{"name": "v1.x"},
+		"spec": map[string]any{"caBundle": ca, "insecureSkipTLSVerify": true},
+	}}
 	rows := make([]certRow, 0, 8)
 	for _, o := range []*unstructured.Unstructured{webhooks("ValidatingWebhookConfiguration", "op", "a.op", "b.op"), crd("b.op.io"), crd("a.op.io"), insecure} {
 		rows = append(rows, caBundleRows(o)...)
@@ -69,8 +71,10 @@ func TestCertRows(t *testing.T) {
 	cert := &unstructured.Unstructured{Object: map[string]any{
 		"metadata": map[string]any{"name": "web", "namespace": "app"},
 		"spec":     map[string]any{"secretName": "web-tls", "dnsNames": []any{"a.example", "b.example"}, "issuerRef": map[string]any{"kind": "ClusterIssuer", "name": "le"}},
-		"status": map[string]any{"notAfter": "2027-01-02T03:04:00Z", "notBefore": "2026-10-04T03:04:00Z",
-			"conditions": []any{map[string]any{"type": "Ready", "status": "False", "reason": "Failed"}}},
+		"status": map[string]any{
+			"notAfter": "2027-01-02T03:04:00Z", "notBefore": "2026-10-04T03:04:00Z",
+			"conditions": []any{map[string]any{"type": "Ready", "status": "False", "reason": "Failed"}},
+		},
 	}}
 	row, ok := certificateRow(cert)
 	if !ok || row.Subject != "a.example,b.example" || row.Issuer != "ClusterIssuer le" || row.What != "Secret web-tls" || row.Note != "Ready=False Failed" {
@@ -81,8 +85,10 @@ func TestCertRows(t *testing.T) {
 		t.Error("a Certificate which is not issued yet has a row")
 	}
 
-	tok := credentialRows("ns", "s", certs.Credential{Key: "config", What: "bearer token of Argo CD cluster prod",
-		Token: &certs.Token{Subject: "argocd-manager", NotAfter: at}})
+	tok := credentialRows("ns", "s", certs.Credential{
+		Key: "config", What: "bearer token of Argo CD cluster prod",
+		Token: &certs.Token{Subject: "argocd-manager", NotAfter: at},
+	})
 	if len(tok) != 1 || tok[0].What != "config: bearer token of Argo CD cluster prod" || tok[0].NotBefore != nil {
 		t.Errorf("token rows = %+v", tok)
 	}
