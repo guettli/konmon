@@ -473,7 +473,7 @@ func TestWatchAndStore(t *testing.T) {
 		watch, stored bool
 	}{
 		{"pods", true, true},
-		{"secrets", true, false},                        // metadata, read by secret-missing only
+		{"secrets", true, true},                         // metadata, matched by secret-credential-expires-soon
 		{"configmaps", true, false},                     // read by configmap-key-missing only
 		{"endpointslices.discovery.k8s.io", true, true}, // conditions matches "*"
 		{"cronjobs.batch", true, true},

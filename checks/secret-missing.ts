@@ -1,7 +1,7 @@
 // Reports Pods which reference a Secret which does not exist (and is not
 // optional): a container which starts (again) cannot get it, or the volume
-// cannot be mounted. Only the name is checked: konmon never reads the data
-// of Secrets, so a missing key is not seen. A missing image pull Secret is
+// cannot be mounted. Only the name is checked: checks see only the
+// metadata of Secrets, so a missing key is not seen. A missing image pull Secret is
 // info only: the kubelet pulls without it, which works for public images.
 // References are env, envFrom, secret and projected volumes, the
 // nodePublishSecretRef of inline CSI volumes and imagePullSecrets; the

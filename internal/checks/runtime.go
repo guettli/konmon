@@ -355,26 +355,52 @@ func (rt *jsRuntime) newContextBase(lc *loadedCheck) *goja.Object {
 		return o
 	})
 	rt.set(ctx, "certificates", func(data goja.Value) goja.Value {
-		var vals []any
 		if data == nil || goja.IsUndefined(data) || goja.IsNull(data) {
-			a := vm.NewArray()
-			rt.freeze(a)
-			return a
+			return rt.certArray(nil)
 		}
-		for _, c := range certs.Parse([]byte(data.String())) {
+		return rt.certArray(certs.Parse([]byte(data.String())))
+	})
+	rt.set(ctx, "credentials", func(secret goja.Value) goja.Value {
+		if !lc.def.uses("credentials") {
+			panic(vm.NewTypeError(fmt.Sprintf("check %s uses ctx.credentials but does not declare uses: [\"credentials\"]", lc.def.Name)))
+		}
+		key, rv := secretKeyOf(vm, secret)
+		if rt.snap.credentials == nil {
+			// Not read yet: the previous findings of the Secret are kept.
+			rt.throwUncovered(errors.New("the data of Secrets is not read yet"))
+		}
+		sc, ok := rt.snap.credentials[key]
+		switch {
+		case ok && sc.Stale:
+			rt.throwUncovered(fmt.Errorf("the credentials of Secret %s/%s are out of date: the Secrets could not be read for a while", key.Namespace, key.Name))
+		case ok && rv != "" && sc.ResourceVersion != "" && rv != sc.ResourceVersion:
+			// Changed (e.g. renewed) since it was read: wait for the next
+			// read instead of reporting the old certificate.
+			rt.throwUncovered(fmt.Errorf("the Secret %s/%s changed since its data was read", key.Namespace, key.Name))
+		case !ok && !rt.snap.credentialsComplete:
+			rt.throwUncovered(errors.New("the data of Secrets is not known: the Secrets could not be read"))
+		}
+		vals := make([]any, 0, len(sc.Credentials))
+		for _, c := range sc.Credentials {
 			o := vm.NewObject()
-			must(o.Set("subject", c.Subject))
-			must(o.Set("issuer", c.Issuer))
-			must(o.Set("notBefore", rt.newDate(c.NotBefore)))
-			must(o.Set("notAfter", rt.newDate(c.NotAfter)))
-			must(o.Set("isCA", c.IsCA))
-			names := make([]any, 0, len(c.DNSNames))
-			for _, n := range c.DNSNames {
-				names = append(names, n)
+			must(o.Set("key", c.Key))
+			must(o.Set("what", c.What))
+			must(o.Set("certificates", rt.certArray(c.Certificates)))
+			if c.Token == nil {
+				must(o.Set("token", goja.Null()))
+			} else {
+				t := vm.NewObject()
+				must(t.Set("subject", c.Token.Subject))
+				must(t.Set("issuer", c.Token.Issuer))
+				if c.Token.IssuedAt.IsZero() {
+					must(t.Set("issuedAt", goja.Null()))
+				} else {
+					must(t.Set("issuedAt", rt.newDate(c.Token.IssuedAt)))
+				}
+				must(t.Set("notAfter", rt.newDate(c.Token.NotAfter)))
+				rt.freeze(t)
+				must(o.Set("token", t))
 			}
-			dns := vm.NewArray(names...)
-			rt.freeze(dns)
-			must(o.Set("dnsNames", dns))
 			rt.freeze(o)
 			vals = append(vals, o)
 		}
@@ -499,6 +525,56 @@ func volumeKeyOf(vm *goja.Runtime, v goja.Value) VolumeKey {
 		panic(vm.NewTypeError("volumeStats: expected a PersistentVolumeClaim with metadata.namespace and metadata.name"))
 	}
 	return key
+}
+
+// certArray converts certificates for a check: a frozen array of frozen
+// objects.
+func (rt *jsRuntime) certArray(list []certs.Cert) goja.Value {
+	vm := rt.vm
+	vals := make([]any, 0, len(list))
+	for _, c := range list {
+		o := vm.NewObject()
+		must(o.Set("subject", c.Subject))
+		must(o.Set("issuer", c.Issuer))
+		must(o.Set("notBefore", rt.newDate(c.NotBefore)))
+		must(o.Set("notAfter", rt.newDate(c.NotAfter)))
+		must(o.Set("isCA", c.IsCA))
+		names := make([]any, 0, len(c.DNSNames))
+		for _, n := range c.DNSNames {
+			names = append(names, n)
+		}
+		dns := vm.NewArray(names...)
+		rt.freeze(dns)
+		must(o.Set("dnsNames", dns))
+		rt.freeze(o)
+		vals = append(vals, o)
+	}
+	a := vm.NewArray(vals...)
+	rt.freeze(a)
+	return a
+}
+
+// secretKeyOf accepts a Secret object; rv is its resourceVersion.
+func secretKeyOf(vm *goja.Runtime, v goja.Value) (key SecretKey, rv string) {
+	if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
+		panic(vm.NewTypeError("credentials: expected a Secret"))
+	}
+	md := v.ToObject(vm).Get("metadata")
+	if md == nil || goja.IsUndefined(md) || goja.IsNull(md) {
+		panic(vm.NewTypeError("credentials: expected a Secret"))
+	}
+	m := md.ToObject(vm)
+	str := func(name string) string {
+		if x := m.Get(name); x != nil && !goja.IsUndefined(x) && !goja.IsNull(x) {
+			return x.String()
+		}
+		return ""
+	}
+	key = SecretKey{Namespace: str("namespace"), Name: str("name")}
+	if key.Namespace == "" || key.Name == "" {
+		panic(vm.NewTypeError("credentials: expected a Secret with metadata.namespace and metadata.name"))
+	}
+	return key, str("resourceVersion")
 }
 
 // podKeyOf accepts a Pod object; created is its creationTimestamp (zero if

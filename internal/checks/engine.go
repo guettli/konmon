@@ -216,6 +216,17 @@ func (e *Engine) UsesVolumeStats() bool {
 	return false
 }
 
+// UsesCredentials reports whether a check needs the certificates and
+// tokens in the data of Secrets (Snapshot.SetCredentials).
+func (e *Engine) UsesCredentials() bool {
+	for _, d := range e.defs {
+		if d.uses("credentials") {
+			return true
+		}
+	}
+	return false
+}
+
 // UsesContainerUsage reports whether a check needs the use of containers
 // (Snapshot.SetContainerUsage).
 func (e *Engine) UsesContainerUsage() bool {
