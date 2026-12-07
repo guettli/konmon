@@ -10,6 +10,8 @@ import (
 
 	"github.com/dop251/goja"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+
+	"github.com/guettli/konmon/internal/certs"
 )
 
 // maxFindingsPerCall protects against a check that returns one finding per
@@ -351,6 +353,34 @@ func (rt *jsRuntime) newContextBase(lc *loadedCheck) *goja.Object {
 		must(o.Set("containers", containers))
 		rt.freeze(o)
 		return o
+	})
+	rt.set(ctx, "certificates", func(data goja.Value) goja.Value {
+		var vals []any
+		if data == nil || goja.IsUndefined(data) || goja.IsNull(data) {
+			a := vm.NewArray()
+			rt.freeze(a)
+			return a
+		}
+		for _, c := range certs.Parse([]byte(data.String())) {
+			o := vm.NewObject()
+			must(o.Set("subject", c.Subject))
+			must(o.Set("issuer", c.Issuer))
+			must(o.Set("notBefore", rt.newDate(c.NotBefore)))
+			must(o.Set("notAfter", rt.newDate(c.NotAfter)))
+			must(o.Set("isCA", c.IsCA))
+			names := make([]any, 0, len(c.DNSNames))
+			for _, n := range c.DNSNames {
+				names = append(names, n)
+			}
+			dns := vm.NewArray(names...)
+			rt.freeze(dns)
+			must(o.Set("dnsNames", dns))
+			rt.freeze(o)
+			vals = append(vals, o)
+		}
+		a := vm.NewArray(vals...)
+		rt.freeze(a)
+		return a
 	})
 	rt.set(ctx, "log", rt.log)
 	rt.freeze(ctx)
