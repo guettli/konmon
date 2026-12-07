@@ -342,7 +342,13 @@ func run(ctx context.Context) error {
 			return err
 		}
 		volumes = &volumestats.Collector{Client: core.RESTClient(), MaxAge: 3*runOpts.volumeStatsInterval + time.Minute}
-		volHistory = &volumeHistory{st: st}
+		pvcs := schema.GroupResource{Resource: "persistentvolumeclaims"}
+		volHistory = &volumeHistory{st: st, uidOf: func(k checks.VolumeKey) string {
+			if obj, _ := watcher.Get(pvcs, k.Namespace, k.PVC); obj != nil {
+				return string(obj.GetUID())
+			}
+			return ""
+		}}
 	}
 
 	var secrets *credentials.Collector

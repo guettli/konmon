@@ -79,24 +79,35 @@ func updateVolumeStats(ctx context.Context, c *volumestats.Collector, core corev
 // this long.
 const trendWindow = 72 * time.Hour
 
-// volumeHistory stores the volume stats (the last sample of every hour) and
-// keeps the trends computed from them. It is safe for concurrent use.
+// volumeHistory stores the volume stats (the last sample of every hour,
+// written every 10 minutes) and keeps the trends computed from them.
+// record is called from one goroutine; withTrends from any.
 type volumeHistory struct {
 	st *store.Store
+	// uidOf returns the UID of a PVC ("" if not known): a PVC recreated
+	// under the same name starts a new line.
+	uidOf func(checks.VolumeKey) string
+
+	failing bool // only used by record
 
 	mu       sync.Mutex
 	trends   map[checks.VolumeKey]checks.VolumeTrend
 	computed time.Time
-	failing  bool
 }
 
-// record stores the current stats of c and recomputes the trends every 10
-// minutes. Errors are logged once.
+// historyEvery: how often the stats are stored and the trends computed.
+const historyEvery = 10 * time.Minute
+
+// record stores the current stats of c and recomputes the trends, every
+// historyEvery. Errors are logged once.
 func (h *volumeHistory) record(ctx context.Context, c *volumestats.Collector, now time.Time, log *slog.Logger) {
+	if now.Sub(h.lastComputed()) < historyEvery {
+		return
+	}
 	stats, _ := c.Stats(now)
-	err := h.st.Update(ctx, func(tx *store.Tx) error { return tx.AddVolumeUsage(now, stats) })
-	var samples []store.VolumeSample
-	if err == nil && now.Sub(h.lastComputed()) >= 10*time.Minute {
+	err := h.st.Update(ctx, func(tx *store.Tx) error { return tx.AddVolumeUsage(now, stats, h.uidOf) })
+	if err == nil {
+		var samples []store.VolumeSample
 		if samples, err = h.st.VolumeUsage(ctx, now.Add(-trendWindow)); err == nil {
 			trends := volumestats.Trends(samples, now, trendWindow)
 			h.mu.Lock()
@@ -125,7 +136,8 @@ func (h *volumeHistory) lastComputed() time.Time {
 func (h *volumeHistory) withTrends(stats map[checks.VolumeKey]checks.VolumeStats) map[checks.VolumeKey]checks.VolumeStats {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if len(h.trends) == 0 || stats == nil {
+	// Trends which could not be recomputed for an hour are not current.
+	if len(h.trends) == 0 || stats == nil || time.Since(h.computed) > time.Hour {
 		return stats
 	}
 	out := make(map[checks.VolumeKey]checks.VolumeStats, len(stats))

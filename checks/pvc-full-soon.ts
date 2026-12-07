@@ -3,8 +3,9 @@
 // pvc-almost-full says "it is at 90%"; this one says "it will be full on
 // Tuesday", for a large volume which fills fast and a small one which
 // fills slowly alike. The growth is a straight line through the hourly
-// samples konmon run stores (the last 3 days, at least one day of them):
-// konmon check has none. Volumes of provisioners which make a directory on
+// samples konmon run stores (the last 3 days, at least one day of them),
+// and only steady growth counts: not a one-off copy, not a volume which
+// stopped growing in the last day (konmon check has no samples). Volumes of provisioners which make a directory on
 // the node's filesystem (local-path, OpenEBS LocalPV hostpath) are skipped,
 // as by pvc-almost-full: their numbers are the node's.
 import { defineCheck, type KubeObject } from "konmon";
@@ -40,7 +41,8 @@ export default defineCheck({
     const st = ctx.volumeStats(pvc);
     if (!st?.fullAt || st.growthBytesPerDay === undefined) return [];
     const left = st.fullAt.getTime() - ctx.now.getTime();
-    if (left > ctx.params.warningDays * day) return [];
+    // Past: the samples are old, or it is full; pvc-almost-full says that.
+    if (left <= 0 || left > ctx.params.warningDays * day) return [];
     const volumeName = pvc.spec?.volumeName;
     if (volumeName && ctx.resources().includes("persistentvolumes")) {
       if (sharedFilesystem(ctx.get("persistentvolumes", null, volumeName))) return [];

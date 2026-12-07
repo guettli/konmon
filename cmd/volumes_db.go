@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/guettli/konmon/internal/checks"
@@ -29,6 +30,13 @@ func volumeStatsFromDB(ctx context.Context, path string, now time.Time) (stats m
 		return nil, time.Time{}, err
 	}
 	if len(samples) == 0 {
+		newest, err := st.NewestVolumeSample(ctx)
+		if err != nil {
+			return nil, time.Time{}, err
+		}
+		if !newest.IsZero() {
+			return nil, newest, fmt.Errorf("the newest volume usage in the database is from %s: is konmon run running?", newest.UTC().Format(time.RFC3339))
+		}
 		return nil, time.Time{}, errors.New("the database has no volume usage: konmon run stores it (since the release which added the growth of volumes) while a check uses volume-stats")
 	}
 	for _, s := range samples {

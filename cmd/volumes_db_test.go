@@ -31,7 +31,7 @@ func TestVolumeStatsFromDB(t *testing.T) {
 			// Gone five hours ago: not current.
 			stats[checks.VolumeKey{Namespace: "db", PVC: "old"}] = checks.VolumeStats{Node: "n1", Time: at, UsedBytes: u(1), AvailableBytes: u(1)}
 		}
-		if err := st.Update(ctx, func(tx *store.Tx) error { return tx.AddVolumeUsage(at, stats) }); err != nil {
+		if err := st.Update(ctx, func(tx *store.Tx) error { return tx.AddVolumeUsage(at, stats, nil) }); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -75,5 +75,38 @@ func TestSortBySoonestFull(t *testing.T) {
 	}
 	if strings.Join(got, " ") != "soon later fullest flat" {
 		t.Errorf("order = %v", got)
+	}
+}
+
+// konmon run stopped days ago: say so, not "no volume usage".
+func TestVolumeStatsFromDBStale(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "konmon.db")
+	st, err := store.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := st.Update(ctx, func(tx *store.Tx) error {
+		return tx.AddVolumeUsage(old, map[checks.VolumeKey]checks.VolumeStats{{Namespace: "a", PVC: "b"}: {Time: old, UsedBytes: u(1)}}, nil)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.Close()
+	if _, _, err := volumeStatsFromDB(ctx, path, old.Add(10*24*time.Hour)); err == nil || !strings.Contains(err.Error(), "is konmon run running?") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestWithTrends(t *testing.T) {
+	k := checks.VolumeKey{Namespace: "a", PVC: "b"}
+	stats := map[checks.VolumeKey]checks.VolumeStats{k: {UsedBytes: u(1)}}
+	h := &volumeHistory{trends: map[checks.VolumeKey]checks.VolumeTrend{k: {BytesPerDay: 5}}, computed: time.Now()}
+	if got := h.withTrends(stats); got[k].Trend == nil || got[k].Trend.BytesPerDay != 5 || stats[k].Trend != nil {
+		t.Errorf("with trends: %+v (the input must not change: %+v)", got, stats)
+	}
+	h.computed = time.Now().Add(-2 * time.Hour)
+	if got := h.withTrends(stats); got[k].Trend != nil {
+		t.Errorf("trends not recomputed for 2 hours are used: %+v", got)
 	}
 }

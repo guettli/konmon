@@ -42,3 +42,61 @@ func TestTrends(t *testing.T) {
 		t.Error("a trend from 12 hours")
 	}
 }
+
+func series(pvc, uid string, now time.Time, used func(h int) uint64) []store.VolumeSample {
+	var out []store.VolumeSample
+	for h := 72; h >= 0; h-- {
+		s := sample(pvc, now.Add(-time.Duration(h)*time.Hour), used(h), 1000000)
+		s.UID = uid
+		out = append(out, s)
+	}
+	return out
+}
+
+// Growth which is not steady, or stopped, gets no full date.
+func TestTrendsNotSteady(t *testing.T) {
+	now := time.Date(2026, 1, 4, 0, 0, 0, 0, time.UTC)
+	var samples []store.VolumeSample
+	// A one-off copy of 100 KB 36 hours ago.
+	samples = append(samples, series("copy", "", now, func(h int) uint64 {
+		if h < 36 {
+			return 200000
+		}
+		return 100000
+	})...)
+	// Grew steadily, stopped 20 hours ago (retention reached).
+	samples = append(samples, series("plateau", "", now, func(h int) uint64 {
+		return uint64(100000 + 1000*(72-max(h, 20)))
+	})...)
+	// Log rotation: grows 2 KB an hour, cut every 6 hours.
+	samples = append(samples, series("sawtooth", "", now, func(h int) uint64 {
+		return uint64(100000 + 2000*(h%6))
+	})...)
+	got := Trends(samples, now, 72*time.Hour)
+	for _, pvc := range []string{"copy", "plateau", "sawtooth"} {
+		tr, ok := got[checks.VolumeKey{Namespace: "ns", PVC: pvc}]
+		if !ok || !tr.FullAt.IsZero() {
+			t.Errorf("%s: %+v %v, want a trend without full date", pvc, tr, ok)
+		}
+	}
+}
+
+// A PVC recreated under the same name: only the samples of the new one.
+func TestTrendsRecreated(t *testing.T) {
+	now := time.Date(2026, 1, 4, 0, 0, 0, 0, time.UTC)
+	var samples []store.VolumeSample
+	for _, s := range series("data", "old", now, func(h int) uint64 { return 900000 }) {
+		if s.At.Before(now.Add(-30 * time.Hour)) {
+			samples = append(samples, s)
+		}
+	}
+	for _, s := range series("data", "new", now, func(h int) uint64 { return uint64(1000 * (72 - h)) }) {
+		if !s.At.Before(now.Add(-30 * time.Hour)) {
+			samples = append(samples, s)
+		}
+	}
+	tr := Trends(samples, now, 72*time.Hour)[checks.VolumeKey{Namespace: "ns", PVC: "data"}]
+	if tr.BytesPerDay < 23999 || tr.BytesPerDay > 24001 || tr.FullAt.IsZero() {
+		t.Errorf("trend = %+v, want 24000 a day of the new PVC", tr)
+	}
+}

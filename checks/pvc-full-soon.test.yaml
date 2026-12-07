@@ -55,3 +55,10 @@ cases:
     volumeStats:
       - {usedBytes: 9, availableBytes: 1, growthBytesPerDay: 1, growthSince: "2025-12-29T00:00:00Z", fullAt: "2026-01-02T00:00:00Z"}
     expect: []
+  - name: the full date is past (old samples, or full already)
+    resource: persistentvolumeclaims
+    object:
+      metadata: {name: data, namespace: default}
+    volumeStats:
+      - {usedBytes: 9, availableBytes: 1, growthBytesPerDay: 1, growthSince: "2025-12-20T00:00:00Z", fullAt: "2025-12-31T00:00:00Z"}
+    expect: []

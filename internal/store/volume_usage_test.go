@@ -25,7 +25,7 @@ func TestVolumeUsage(t *testing.T) {
 			return tx.AddVolumeUsage(now, map[checks.VolumeKey]checks.VolumeStats{
 				key:                             {Node: "n1", Time: now, UsedBytes: u(used), AvailableBytes: u(900)},
 				{Namespace: "db", PVC: "stale"}: {Node: "n1", UsedBytes: u(1), Stale: true},
-			})
+			}, func(checks.VolumeKey) string { return "uid-1" })
 		})
 	}
 	got, err := s.VolumeUsage(ctx, at.Add(-time.Hour))
@@ -34,7 +34,10 @@ func TestVolumeUsage(t *testing.T) {
 	}
 	// One row per hour: the last sample wins; stale stats are not stored.
 	if len(got) != 1 || *got[0].Stats.UsedBytes != 110 || got[0].Stats.InodesFree != nil ||
-		!got[0].Bucket.Equal(at.Truncate(time.Hour)) || !got[0].At.Equal(at.Add(20*time.Minute)) || got[0].Node != "n1" {
+		!got[0].Bucket.Equal(at.Truncate(time.Hour)) || !got[0].At.Equal(at.Add(20*time.Minute)) || got[0].Node != "n1" || got[0].UID != "uid-1" {
+		t.Fatalf("samples = %+v", got)
+	}
+	if newest, err := s.NewestVolumeSample(ctx); err != nil || !newest.Equal(at.Add(20*time.Minute)) {
 		t.Fatalf("samples = %+v", got)
 	}
 	update(t, s, func(tx *Tx) error {
@@ -50,5 +53,8 @@ func TestVolumeUsage(t *testing.T) {
 	}
 	if got, err := s.VolumeUsage(ctx, time.Time{}); err != nil || got != nil {
 		t.Errorf("without the table: %v, %v", got, err)
+	}
+	if newest, err := s.NewestVolumeSample(ctx); err != nil || !newest.IsZero() {
+		t.Errorf("newest without the table: %v, %v", newest, err)
 	}
 }

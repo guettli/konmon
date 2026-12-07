@@ -121,13 +121,15 @@ CREATE TABLE IF NOT EXISTS usage (
 
 // volumeUsageSQL is the volume_usage table: the usage of the volumes of
 // PVCs from the kubelets, the last sample of every hour (bucket: its start;
-// at: the time of the sample), for the growth of volumes and 'konmon
-// volumes --db'. Added without a schema version bump, like usage.
+// at: the time of the sample; uid: of the PVC, "" if not known, so a PVC
+// recreated under the same name starts a new line), for the growth of
+// volumes and 'konmon volumes --db'. Added without a schema version bump, like usage.
 const volumeUsageSQL = `
 CREATE TABLE IF NOT EXISTS volume_usage (
 	bucket          INTEGER NOT NULL,
 	namespace       TEXT NOT NULL,
 	pvc             TEXT NOT NULL,
+	uid             TEXT NOT NULL,
 	at              INTEGER NOT NULL,
 	node            TEXT NOT NULL,
 	used_bytes      INTEGER,
@@ -138,6 +140,7 @@ CREATE TABLE IF NOT EXISTS volume_usage (
 	inodes_free     INTEGER,
 	PRIMARY KEY (namespace, pvc, bucket)
 );
+CREATE INDEX IF NOT EXISTS volume_usage_by_bucket ON volume_usage(bucket);
 `
 
 // Store is the SQLite database. It is safe for concurrent use, but konmon
@@ -876,14 +879,15 @@ func (s *Store) Usage(ctx context.Context, since time.Time, namespace string) ([
 
 // VolumeSample is one row of volume_usage.
 type VolumeSample struct {
-	Namespace, PVC, Node string
-	Bucket, At           time.Time
-	Stats                checks.VolumeStats
+	Namespace, PVC, UID, Node string
+	Bucket, At                time.Time
+	Stats                     checks.VolumeStats
 }
 
 // AddVolumeUsage stores the stats of the volumes as the sample of the hour
-// of now: the last one of the hour wins. Stale stats are skipped.
-func (tx *Tx) AddVolumeUsage(now time.Time, stats map[checks.VolumeKey]checks.VolumeStats) error {
+// of now: the last one of the hour wins. Stale stats are skipped. uidOf
+// returns the UID of a PVC ("" if not known); nil for none.
+func (tx *Tx) AddVolumeUsage(now time.Time, stats map[checks.VolumeKey]checks.VolumeStats, uidOf func(checks.VolumeKey) string) error {
 	bucket := now.UTC().Truncate(time.Hour)
 	for k, v := range stats {
 		if v.Stale {
@@ -893,14 +897,18 @@ func (tx *Tx) AddVolumeUsage(now time.Time, stats map[checks.VolumeKey]checks.Vo
 		if at.IsZero() {
 			at = now
 		}
+		uid := ""
+		if uidOf != nil {
+			uid = uidOf(k)
+		}
 		if _, err := tx.tx.ExecContext(tx.ctx, `
-			INSERT INTO volume_usage (bucket, namespace, pvc, at, node, used_bytes, available_bytes, capacity_bytes, inodes, inodes_used, inodes_free)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			INSERT INTO volume_usage (bucket, namespace, pvc, uid, at, node, used_bytes, available_bytes, capacity_bytes, inodes, inodes_used, inodes_free)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (namespace, pvc, bucket) DO UPDATE SET
-				at = excluded.at, node = excluded.node, used_bytes = excluded.used_bytes,
+				uid = excluded.uid, at = excluded.at, node = excluded.node, used_bytes = excluded.used_bytes,
 				available_bytes = excluded.available_bytes, capacity_bytes = excluded.capacity_bytes,
 				inodes = excluded.inodes, inodes_used = excluded.inodes_used, inodes_free = excluded.inodes_free`,
-			ms(bucket), k.Namespace, k.PVC, ms(at), v.Node, nullUint(v.UsedBytes), nullUint(v.AvailableBytes), nullUint(v.CapacityBytes),
+			ms(bucket), k.Namespace, k.PVC, uid, ms(at), v.Node, nullUint(v.UsedBytes), nullUint(v.AvailableBytes), nullUint(v.CapacityBytes),
 			nullUint(v.Inodes), nullUint(v.InodesUsed), nullUint(v.InodesFree)); err != nil {
 			return fmt.Errorf("add volume usage: %w", err)
 		}
@@ -918,7 +926,7 @@ func nullUint(v *uint64) any {
 // VolumeUsage returns the samples of the volumes since then, oldest first.
 // A database without the table (written by an older konmon) has none.
 func (s *Store) VolumeUsage(ctx context.Context, since time.Time) ([]VolumeSample, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT bucket, namespace, pvc, at, node, used_bytes, available_bytes, capacity_bytes,
+	rows, err := s.db.QueryContext(ctx, `SELECT bucket, namespace, pvc, uid, at, node, used_bytes, available_bytes, capacity_bytes,
 		inodes, inodes_used, inodes_free FROM volume_usage WHERE bucket >= ? ORDER BY bucket`, ms(since))
 	if err != nil {
 		if strings.Contains(err.Error(), "no such table") {
@@ -932,7 +940,7 @@ func (s *Store) VolumeUsage(ctx context.Context, since time.Time) ([]VolumeSampl
 		var smp VolumeSample
 		var bucket, at int64
 		var vals [6]sql.NullInt64
-		if err := rows.Scan(&bucket, &smp.Namespace, &smp.PVC, &at, &smp.Node,
+		if err := rows.Scan(&bucket, &smp.Namespace, &smp.PVC, &smp.UID, &at, &smp.Node,
 			&vals[0], &vals[1], &vals[2], &vals[3], &vals[4], &vals[5]); err != nil {
 			return nil, err
 		}
@@ -951,6 +959,23 @@ func (s *Store) VolumeUsage(ctx context.Context, since time.Time) ([]VolumeSampl
 		result = append(result, smp)
 	}
 	return result, rows.Err()
+}
+
+// NewestVolumeSample returns the time of the newest volume sample; zero if
+// there is none (or no table).
+func (s *Store) NewestVolumeSample(ctx context.Context) (time.Time, error) {
+	var at sql.NullInt64
+	err := s.db.QueryRowContext(ctx, "SELECT max(at) FROM volume_usage").Scan(&at)
+	if err != nil {
+		if strings.Contains(err.Error(), "no such table") {
+			return time.Time{}, nil
+		}
+		return time.Time{}, fmt.Errorf("read volume usage: %w", err)
+	}
+	if !at.Valid {
+		return time.Time{}, nil
+	}
+	return fromMS(at.Int64), nil
 }
 
 // ObjectJSON returns the stored JSON of the live object, or nil.

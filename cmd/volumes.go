@@ -98,8 +98,10 @@ type volumeRow struct {
 	// FreePercent and InodesFreePercent are nil if not known.
 	FreePercent       *float64 `json:"freePercent,omitempty"`
 	InodesFreePercent *float64 `json:"inodesFreePercent,omitempty"`
-	// GrowthBytesPerDay and FullAt: the trend (--db); nil if not known.
+	// GrowthBytesPerDay, GrowthSince and FullAt: the trend (--db); nil if
+	// not known; FullAt also if the growth is not steady.
 	GrowthBytesPerDay *float64   `json:"growthBytesPerDay,omitempty"`
+	GrowthSince       *time.Time `json:"growthSince,omitempty"`
 	FullAt            *time.Time `json:"fullAt,omitempty"`
 	// sortKey is the lower of both percentages: full is full, of space or
 	// of inodes.
@@ -166,7 +168,10 @@ type volumeReport struct {
 	// WithoutNumbers: PVCs without numbers (namespace/name); nil if the
 	// PVCs could not be listed. Not mounted, if Complete.
 	WithoutNumbers []string `json:"withoutNumbers"`
-	// Complete: every kubelet could be asked (listing PVCs or PVs may
+	// Source of the numbers: "kubelets" or "database" (--db).
+	Source string `json:"source"`
+	// Complete: every kubelet could be asked, or with --db: the samples
+	// are current and the cluster could be asked (listing PVCs or PVs may
 	// still have failed: see Warnings).
 	Complete bool `json:"complete"`
 	// Hidden: volumes with at least MinFree percent free, not listed.
@@ -300,8 +305,8 @@ func buildVolumeReport(stats map[checks.VolumeKey]checks.VolumeStats, pvcs []cor
 		}
 		row.sortKey = lowest(row.FreePercent, row.InodesFreePercent)
 		if t := st.Trend; t != nil {
-			g := t.BytesPerDay
-			row.GrowthBytesPerDay = &g
+			g, since := t.BytesPerDay, t.Since
+			row.GrowthBytesPerDay, row.GrowthSince = &g, &since
 			if !t.FullAt.IsZero() {
 				f := t.FullAt
 				row.FullAt = &f
@@ -540,8 +545,8 @@ func volumes(ctx context.Context, out, errOut io.Writer, gate, fromDB bool) erro
 		if err != nil {
 			return err
 		}
-		complete = now.Sub(newest) <= dbMaxAge
-		if !complete {
+		complete = now.Sub(newest) <= dbMaxAge && kubeErr == nil
+		if now.Sub(newest) > dbMaxAge {
 			warnings = append(warnings, fmt.Sprintf("the newest volume usage in the database is from %s: is konmon run running?", newest.UTC().Format(time.RFC3339)))
 		}
 		if kubeErr != nil {
@@ -596,6 +601,10 @@ func volumes(ctx context.Context, out, errOut io.Writer, gate, fromDB bool) erro
 	}
 	r.Warnings = warnings
 	r.Complete = complete
+	r.Source = "kubelets"
+	if fromDB {
+		r.Source = "database"
+	}
 	if minFree >= 0 {
 		r.keepBelow(minFree)
 	}
