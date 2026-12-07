@@ -25,8 +25,10 @@ func testCA(t *testing.T, cn string, notAfter time.Time) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: cn},
-		NotBefore: notAfter.Add(-24 * time.Hour), NotAfter: notAfter, IsCA: true, BasicConstraintsValid: true}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: cn},
+		NotBefore: notAfter.Add(-24 * time.Hour), NotAfter: notAfter, IsCA: true, BasicConstraintsValid: true,
+	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
 	if err != nil {
 		t.Fatal(err)
@@ -38,7 +40,7 @@ func TestCertRows(t *testing.T) {
 	at := time.Date(2027, 1, 2, 3, 4, 0, 0, time.UTC)
 	ca := testCA(t, "op-ca", at)
 	webhooks := func(kind, name string, hooks ...string) *unstructured.Unstructured {
-		var list []any
+		list := make([]any, 0, len(hooks))
 		for _, h := range hooks {
 			list = append(list, map[string]any{"name": h, "clientConfig": map[string]any{"caBundle": ca}})
 		}
@@ -50,7 +52,7 @@ func TestCertRows(t *testing.T) {
 	}
 	insecure := &unstructured.Unstructured{Object: map[string]any{"kind": "APIService", "metadata": map[string]any{"name": "v1.x"},
 		"spec": map[string]any{"caBundle": ca, "insecureSkipTLSVerify": true}}}
-	var rows []certRow
+	rows := make([]certRow, 0, 8)
 	for _, o := range []*unstructured.Unstructured{webhooks("ValidatingWebhookConfiguration", "op", "a.op", "b.op"), crd("b.op.io"), crd("a.op.io"), insecure} {
 		rows = append(rows, caBundleRows(o)...)
 	}

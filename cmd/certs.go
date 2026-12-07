@@ -401,8 +401,10 @@ func groupSameCert(rows []certRow) []certRow {
 func credentialRows(namespace, name string, cred certs.Credential) []certRow {
 	what := cred.Key + ": " + cred.What
 	if cred.Token != nil {
-		row := certRow{NotAfter: cred.Token.NotAfter, Kind: "Secret", Namespace: namespace, Name: name,
-			What: what, Subject: cred.Token.Subject, Issuer: cred.Token.Issuer}
+		row := certRow{
+			NotAfter: cred.Token.NotAfter, Kind: "Secret", Namespace: namespace, Name: name,
+			What: what, Subject: cred.Token.Subject, Issuer: cred.Token.Issuer,
+		}
 		if !cred.Token.IssuedAt.IsZero() {
 			ia := cred.Token.IssuedAt
 			row.NotBefore = &ia
