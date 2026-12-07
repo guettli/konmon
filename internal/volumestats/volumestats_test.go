@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
@@ -92,8 +93,13 @@ func TestCollector(t *testing.T) {
 	// A failing Node: incomplete, its stats are kept and become stale
 	// after MaxAge, but they are not dropped.
 	failN2 = true
-	if failed := c.Update(t.Context(), []string{"n1", "n2"}, t0.Add(time.Minute)); failed["n2"] == nil || len(failed) != 1 {
+	failed := c.Update(t.Context(), []string{"n1", "n2"}, t0.Add(time.Minute))
+	if failed["n2"] == nil || len(failed) != 1 {
 		t.Fatalf("failed: %v", failed)
+	}
+	// The API server's reason does not come through the proxy: say it.
+	if want := "node n2: stats summary: forbidden (needs get on nodes/proxy)"; failed["n2"].Error() != want || !apierrors.IsForbidden(failed["n2"]) {
+		t.Errorf("error = %q, want %q", failed["n2"], want)
 	}
 	if s, complete := c.Stats(t0.Add(time.Minute)); len(s) != 2 || complete || s[n2].Stale || len(c.Failed()) != 1 {
 		t.Fatalf("stats: %v %v", s, complete)

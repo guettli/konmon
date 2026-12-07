@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/rest"
 
 	"github.com/guettli/konmon/internal/checks"
@@ -45,11 +46,29 @@ type summary struct {
 // core API group (e.g. CoreV1().RESTClient()).
 func Fetch(ctx context.Context, client rest.Interface, node string) (map[checks.VolumeKey]checks.VolumeStats, error) {
 	data, err := client.Get().Resource("nodes").Name(node).SubResource("proxy").Suffix("stats", "summary").DoRaw(ctx)
+	if apierrors.IsForbidden(err) {
+		// The API server's reason is lost on the proxy: the error says
+		// only "unknown".
+		return nil, forbiddenError{node: node, err: err}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("node %s: stats summary: %w", node, err)
 	}
 	return parse(data, node)
 }
+
+// forbiddenError says what is missing; it wraps the API error, so
+// apierrors.IsForbidden still works.
+type forbiddenError struct {
+	node string
+	err  error
+}
+
+func (e forbiddenError) Error() string {
+	return "node " + e.node + ": stats summary: forbidden (needs get on nodes/proxy)"
+}
+
+func (e forbiddenError) Unwrap() error { return e.err }
 
 func parse(data []byte, node string) (map[checks.VolumeKey]checks.VolumeStats, error) {
 	var s summary

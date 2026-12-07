@@ -60,7 +60,7 @@ func updateVolumeStats(ctx context.Context, c *volumestats.Collector, core corev
 	}
 	for _, n := range slices.Sorted(maps.Keys(failed)) {
 		if !failing[n] {
-			log.Warn("cannot read volume stats from the kubelet (needs get on nodes/proxy); its volumes are not checked",
+			log.Warn("cannot read volume stats from the kubelet; its volumes are not checked",
 				"node", n, "err", failed[n])
 			failing[n] = true
 		}
