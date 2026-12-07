@@ -16,7 +16,7 @@ import (
 )
 
 // A JWT with exp 2027-01-01.
-const token = "eyJhbGciOiJSUzI1NiJ9.eyJleHAiOjE3OTg3NjE2MDB9.c2ln" // gitleaks:allow (a fake JWT, only its exp is read)
+const token = "eyJhbGciOiJSUzI1NiJ9.eyJleHAiOjE3OTg3NjE2MDB9.c2ln" //nolint:gosec // gitleaks:allow (a fake JWT, only its exp is read)
 
 func TestCollector(t *testing.T) {
 	client := fake.NewClientset(

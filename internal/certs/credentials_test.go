@@ -21,7 +21,7 @@ func jwt(t *testing.T, claims map[string]any) string {
 }
 
 func whats(creds []Credential) string {
-	var s []string
+	s := make([]string, 0, len(creds))
 	for _, c := range creds {
 		s = append(s, c.Key+": "+c.What)
 	}
