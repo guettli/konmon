@@ -229,10 +229,13 @@ func TestParsePercent(t *testing.T) {
 func TestNodeDiskRows(t *testing.T) {
 	rows := nodeDiskRows(map[string]checks.NodeDisk{
 		"n1": {Node: "n1", Root: &checks.FsStats{UsedBytes: u(50), AvailableBytes: u(50), CapacityBytes: u(100)}},
-		"n2": {Node: "n2", Root: &checks.FsStats{UsedBytes: u(10), AvailableBytes: u(90), CapacityBytes: u(100), InodesUsed: u(99), InodesFree: u(1)},
-			Image: &checks.FsStats{UsedBytes: u(80), AvailableBytes: u(20), CapacityBytes: u(100)}},
+		"n2": {
+			Node:  "n2",
+			Root:  &checks.FsStats{UsedBytes: u(10), AvailableBytes: u(90), CapacityBytes: u(100), InodesUsed: u(99), InodesFree: u(1)},
+			Image: &checks.FsStats{UsedBytes: u(80), AvailableBytes: u(20), CapacityBytes: u(100)},
+		},
 	})
-	var got []string
+	got := make([]string, 0, len(rows))
 	for _, r := range rows {
 		got = append(got, r.Node+"/"+r.Disk)
 	}
