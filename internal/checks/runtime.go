@@ -376,7 +376,7 @@ func (rt *jsRuntime) newContextBase(lc *loadedCheck) *goja.Object {
 		case ok && rv != "" && sc.ResourceVersion != "" && rv != sc.ResourceVersion:
 			// Changed (e.g. renewed) since it was read: wait for the next
 			// read instead of reporting the old certificate.
-			rt.throwUncovered(fmt.Errorf("Secret %s/%s changed since its data was read", key.Namespace, key.Name))
+			rt.throwUncovered(fmt.Errorf("the Secret %s/%s changed since its data was read", key.Namespace, key.Name))
 		case !ok && !rt.snap.credentialsComplete:
 			rt.throwUncovered(errors.New("the data of Secrets is not known: the Secrets could not be read"))
 		}
