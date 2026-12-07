@@ -39,6 +39,14 @@ func collectCredentials(ctx context.Context, c *credentials.Collector, interval 
 	}
 }
 
+// skipNamespace drops the Secrets of namespaces konmon does not look into:
+// not matched by -n (glob patterns; empty matches all), or excluded.
+func skipNamespace(namespaces, exclude []string) func(string) bool {
+	return func(ns string) bool {
+		return len(namespaces) > 0 && !matchGlob(ns, namespaces) || matchGlob(ns, exclude)
+	}
+}
+
 // credentialsFunc returns the credentials of c for the monitor; nil if c is
 // nil.
 func credentialsFunc(c *credentials.Collector) func(time.Time) (map[checks.SecretKey]checks.SecretCredentials, bool) {

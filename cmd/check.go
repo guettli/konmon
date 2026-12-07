@@ -299,7 +299,10 @@ func runChecks(ctx context.Context, o *checkOptions, only []string) (*checkRun, 
 			return nil, err
 		}
 		// With -n only those namespaces: RBAC may allow no more.
-		c := &credentials.Collector{Client: core, Namespaces: o.filter.plainNamespaces(), MaxAge: time.Hour}
+		c := &credentials.Collector{
+			Client: core, Namespaces: o.filter.plainNamespaces(),
+			Skip: skipNamespace(o.filter.namespaces, o.checks.excludeNamespaces), MaxAge: time.Hour,
+		}
 		if err := c.Update(ctx, now); err != nil {
 			log.Warn("cannot read Secrets (needs list on secrets); expiring certificates and tokens in Secrets are not checked", "err", err)
 		}

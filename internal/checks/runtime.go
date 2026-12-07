@@ -364,7 +364,7 @@ func (rt *jsRuntime) newContextBase(lc *loadedCheck) *goja.Object {
 		if !lc.def.uses("credentials") {
 			panic(vm.NewTypeError(fmt.Sprintf("check %s uses ctx.credentials but does not declare uses: [\"credentials\"]", lc.def.Name)))
 		}
-		key := secretKeyOf(vm, secret)
+		key, rv := secretKeyOf(vm, secret)
 		if rt.snap.credentials == nil {
 			// Not read yet: the previous findings of the Secret are kept.
 			rt.throwUncovered(errors.New("the data of Secrets is not read yet"))
@@ -373,6 +373,10 @@ func (rt *jsRuntime) newContextBase(lc *loadedCheck) *goja.Object {
 		switch {
 		case ok && sc.Stale:
 			rt.throwUncovered(fmt.Errorf("the credentials of Secret %s/%s are out of date: the Secrets could not be read for a while", key.Namespace, key.Name))
+		case ok && rv != "" && sc.ResourceVersion != "" && rv != sc.ResourceVersion:
+			// Changed (e.g. renewed) since it was read: wait for the next
+			// read instead of reporting the old certificate.
+			rt.throwUncovered(fmt.Errorf("Secret %s/%s changed since its data was read", key.Namespace, key.Name))
 		case !ok && !rt.snap.credentialsComplete:
 			rt.throwUncovered(errors.New("the data of Secrets is not known: the Secrets could not be read"))
 		}
@@ -550,8 +554,8 @@ func (rt *jsRuntime) certArray(list []certs.Cert) goja.Value {
 	return a
 }
 
-// secretKeyOf accepts a Secret object.
-func secretKeyOf(vm *goja.Runtime, v goja.Value) SecretKey {
+// secretKeyOf accepts a Secret object; rv is its resourceVersion.
+func secretKeyOf(vm *goja.Runtime, v goja.Value) (key SecretKey, rv string) {
 	if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
 		panic(vm.NewTypeError("credentials: expected a Secret"))
 	}
@@ -566,11 +570,11 @@ func secretKeyOf(vm *goja.Runtime, v goja.Value) SecretKey {
 		}
 		return ""
 	}
-	key := SecretKey{Namespace: str("namespace"), Name: str("name")}
+	key = SecretKey{Namespace: str("namespace"), Name: str("name")}
 	if key.Namespace == "" || key.Name == "" {
 		panic(vm.NewTypeError("credentials: expected a Secret with metadata.namespace and metadata.name"))
 	}
-	return key
+	return key, str("resourceVersion")
 }
 
 // podKeyOf accepts a Pod object; created is its creationTimestamp (zero if

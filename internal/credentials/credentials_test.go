@@ -40,7 +40,8 @@ func TestCollector(t *testing.T) {
 		t.Errorf("field selectors = %q", selectors)
 	}
 	got, complete := c.Credentials(now)
-	if !complete || len(got) != 1 || got[checks.SecretKey{Namespace: "a", Name: "tok"}].Credentials[0].Token == nil {
+	if !complete || len(got) != 2 || got[checks.SecretKey{Namespace: "a", Name: "tok"}].Credentials[0].Token == nil ||
+		len(got[checks.SecretKey{Namespace: "a", Name: "db"}].Credentials) != 0 {
 		t.Fatalf("credentials = %+v, complete %v", got, complete)
 	}
 
@@ -52,7 +53,33 @@ func TestCollector(t *testing.T) {
 		t.Fatal("no error")
 	}
 	got, complete = c.Credentials(now.Add(2 * time.Hour))
-	if complete || len(got) != 1 || !got[checks.SecretKey{Namespace: "a", Name: "tok"}].Stale || c.Err() == nil {
+	if complete || len(got) != 2 || !got[checks.SecretKey{Namespace: "a", Name: "tok"}].Stale || c.Err() == nil {
 		t.Errorf("after a failure: %+v, complete %v", got, complete)
+	}
+}
+
+// Pages are followed, and Skip drops namespaces before the data is parsed.
+func TestCollectorPagesAndSkip(t *testing.T) {
+	client := fake.NewClientset()
+	pages := map[string]*corev1.SecretList{
+		"": {ListMeta: metav1.ListMeta{Continue: "p2"}, Items: []corev1.Secret{
+			{ObjectMeta: metav1.ObjectMeta{Name: "one", Namespace: "a", ResourceVersion: "7"}, Data: map[string][]byte{"token": []byte(token)}},
+		}},
+		"p2": {Items: []corev1.Secret{
+			{ObjectMeta: metav1.ObjectMeta{Name: "two", Namespace: "a"}, Data: map[string][]byte{"token": []byte(token)}},
+			{ObjectMeta: metav1.ObjectMeta{Name: "three", Namespace: "kube-system"}, Data: map[string][]byte{"token": []byte(token)}},
+		}},
+	}
+	client.PrependReactor("list", "secrets", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		cont := a.(k8stesting.ListActionImpl).ListOptions.Continue
+		return true, pages[cont], nil
+	})
+	c := &Collector{Client: client.CoreV1(), MaxAge: time.Hour, Skip: func(ns string) bool { return ns == "kube-system" }}
+	if err := c.Update(context.Background(), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := c.Credentials(time.Now())
+	if len(got) != 2 || got[checks.SecretKey{Namespace: "a", Name: "one"}].ResourceVersion != "7" {
+		t.Errorf("credentials = %+v", got)
 	}
 }

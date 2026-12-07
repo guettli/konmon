@@ -28,15 +28,24 @@ type Collector struct {
 	Client corev1client.CoreV1Interface
 	// Namespaces to read; empty: all.
 	Namespaces []string
+	// Skip drops the Secrets of a namespace before their data is looked
+	// at (--exclude-namespace, -n with glob patterns); nil keeps all.
+	Skip func(namespace string) bool
 	// MaxAge: credentials which were not read for this long (listing the
 	// Secrets fails) are stale.
 	MaxAge time.Duration
 
 	mu      sync.Mutex
-	secrets map[checks.SecretKey][]certs.Credential
+	secrets map[checks.SecretKey]secret
 	at      time.Time
 	err     error
 	fetched bool
+}
+
+// secret is what is kept of one Secret.
+type secret struct {
+	resourceVersion string
+	creds           []certs.Credential
 }
 
 // Update reads all Secrets once. On an error the last credentials are
@@ -46,7 +55,7 @@ func (c *Collector) Update(ctx context.Context, now time.Time) error {
 	if len(namespaces) == 0 {
 		namespaces = []string{metav1.NamespaceAll}
 	}
-	found := map[checks.SecretKey][]certs.Credential{}
+	found := map[checks.SecretKey]secret{}
 	var err error
 	for _, ns := range namespaces {
 		if err = c.read(ctx, ns, found); err != nil {
@@ -65,7 +74,7 @@ func (c *Collector) Update(ctx context.Context, now time.Time) error {
 
 // read lists the Secrets of a namespace in pages, so that only one page of
 // data is in memory at a time.
-func (c *Collector) read(ctx context.Context, namespace string, found map[checks.SecretKey][]certs.Credential) error {
+func (c *Collector) read(ctx context.Context, namespace string, found map[checks.SecretKey]secret) error {
 	opts := metav1.ListOptions{FieldSelector: skipped, Limit: 100}
 	for {
 		list, err := c.Client.Secrets(namespace).List(ctx, opts)
@@ -74,8 +83,13 @@ func (c *Collector) read(ctx context.Context, namespace string, found map[checks
 		}
 		for i := range list.Items {
 			s := &list.Items[i]
-			if creds := certs.FromSecret(s.Labels, s.Data); len(creds) > 0 {
-				found[checks.SecretKey{Namespace: s.Namespace, Name: s.Name}] = creds
+			if c.Skip != nil && c.Skip(s.Namespace) {
+				continue
+			}
+			// Also without credentials: the check must know that the
+			// Secret was read in this version.
+			found[checks.SecretKey{Namespace: s.Namespace, Name: s.Name}] = secret{
+				resourceVersion: s.ResourceVersion, creds: certs.FromSecret(s.Labels, s.Data),
 			}
 		}
 		if list.Continue == "" {
@@ -93,7 +107,7 @@ func (c *Collector) Err() error {
 	return c.err
 }
 
-// Credentials returns the credentials of all Secrets which have some; nil
+// Credentials returns the credentials of all Secrets which were read; nil
 // before the first read (an empty map if it failed). They are stale if they
 // were not read for MaxAge. complete is false if the last read failed.
 func (c *Collector) Credentials(now time.Time) (map[checks.SecretKey]checks.SecretCredentials, bool) {
@@ -107,8 +121,8 @@ func (c *Collector) Credentials(now time.Time) (map[checks.SecretKey]checks.Secr
 	}
 	stale := now.Sub(c.at) > c.MaxAge
 	out := make(map[checks.SecretKey]checks.SecretCredentials, len(c.secrets))
-	for k, creds := range c.secrets {
-		out[k] = checks.SecretCredentials{Credentials: creds, Stale: stale}
+	for k, s := range c.secrets {
+		out[k] = checks.SecretCredentials{ResourceVersion: s.resourceVersion, Credentials: s.creds, Stale: stale}
 	}
 	return out, c.err == nil
 }

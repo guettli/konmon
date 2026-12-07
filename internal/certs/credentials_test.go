@@ -100,7 +100,7 @@ func TestFromSecretArgoCD(t *testing.T) {
 }
 
 func TestParseJWT(t *testing.T) {
-	for _, s := range []string{"", "a.b.c", "hunter2", "eyJhbGciOiJub25lIn0.e30.", jwt(t, map[string]any{"iat": 1})} {
+	for _, s := range []string{"", "a.b.c", "hunter2", "eyJhbGciOiJub25lIn0.e30.", jwt(t, map[string]any{"iat": 1}), jwt(t, map[string]any{"exp": 1e14}), jwt(t, map[string]any{"exp": -5})} {
 		if got := ParseJWT(s); got != nil {
 			t.Errorf("ParseJWT(%q) = %+v", s, got)
 		}

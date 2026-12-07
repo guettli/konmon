@@ -144,7 +144,7 @@ declare module "konmon" {
     /** The key of the Secret's data. */
     readonly key: string;
     /**
-     * What it is: "certificate", "certificates", "token", "client
+     * What it is: "certificate", "token", "client
      * certificate of user admin in the kubeconfig", "CA of cluster prod in
      * the kubeconfig", "bearer token of Argo CD cluster prod", ...
      */

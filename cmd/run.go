@@ -350,7 +350,11 @@ func run(ctx context.Context) error {
 				return err
 			}
 		}
-		secrets = &credentials.Collector{Client: core, Namespaces: plainNamespaces(runOpts.namespaces), MaxAge: 3*runOpts.credentialsInterval + time.Minute}
+		secrets = &credentials.Collector{
+			Client: core, Namespaces: plainNamespaces(runOpts.namespaces),
+			Skip:   skipNamespace(runOpts.namespaces, runOpts.checks.excludeNamespaces),
+			MaxAge: 3*runOpts.credentialsInterval + time.Minute,
+		}
 	}
 
 	var containers *usage.Latest

@@ -155,15 +155,18 @@ func ParseJWT(s string) *Token {
 		Iat *float64 `json:"iat"`
 		Nbf *float64 `json:"nbf"`
 	}
-	if json.Unmarshal(p, &claims) != nil || claims.Exp == nil {
+	// An exp beyond the year 9999 (or before 1970) is not a time a check
+	// can work with.
+	if json.Unmarshal(p, &claims) != nil || claims.Exp == nil || *claims.Exp < 0 || *claims.Exp > 253402300799 {
 		return nil
 	}
 	unix := func(f float64) time.Time { return time.Unix(int64(f), 0).UTC() }
 	t := &Token{Subject: claims.Sub, Issuer: claims.Iss, NotAfter: unix(*claims.Exp)}
+	valid := func(f *float64) bool { return f != nil && *f >= 0 && *f <= *claims.Exp }
 	switch {
-	case claims.Iat != nil:
+	case valid(claims.Iat):
 		t.IssuedAt = unix(*claims.Iat)
-	case claims.Nbf != nil:
+	case valid(claims.Nbf):
 		t.IssuedAt = unix(*claims.Nbf)
 	}
 	return t

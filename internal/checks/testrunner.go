@@ -82,9 +82,12 @@ type TestCase struct {
 	// yet (ctx.credentials throws); use {} for "no credentials".
 	// CredentialsIncomplete: the Secrets could not be read.
 	// CredentialsStale: the credentials are out of date.
-	SecretData            map[string]string `json:"secretData"`
-	CredentialsIncomplete bool              `json:"credentialsIncomplete"`
-	CredentialsStale      bool              `json:"credentialsStale"`
+	SecretData map[string]string `json:"secretData"`
+	// SecretDataResourceVersion: the resourceVersion of the Secret when
+	// its data was read (default: the same as the object's).
+	SecretDataResourceVersion string `json:"secretDataResourceVersion"`
+	CredentialsIncomplete     bool   `json:"credentialsIncomplete"`
+	CredentialsStale          bool   `json:"credentialsStale"`
 	// ContainerUsage is what ctx.containerUsage returns for the object
 	// (a Pod): the use of its containers by name. Without it, the usage is
 	// not collected yet (ctx.containerUsage throws); use {} for "not
@@ -268,9 +271,11 @@ func (e *Engine) runCase(def *Definition, tc *TestCase) error {
 		for k, v := range tc.SecretData {
 			data[k] = []byte(v)
 		}
-		if found := certs.FromSecret(item.Obj.GetLabels(), data); len(found) > 0 {
+		if len(tc.SecretData) > 0 {
 			creds[SecretKey{Namespace: item.Obj.GetNamespace(), Name: item.Obj.GetName()}] = SecretCredentials{
-				Credentials: found, Stale: tc.CredentialsStale,
+				ResourceVersion: tc.SecretDataResourceVersion,
+				Credentials:     certs.FromSecret(item.Obj.GetLabels(), data),
+				Stale:           tc.CredentialsStale,
 			}
 		}
 		snap.SetCredentials(creds, !tc.CredentialsIncomplete)
