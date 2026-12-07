@@ -91,7 +91,7 @@ No numbers (not mounted): 1 PVC: db/data-pg-1
 - If a kubelet cannot be asked, konmon warns, and the PVCs without numbers may be mounted there; if none can be asked, it fails. Nodes left out by `--volume-stats-node-selector` (virtual kubelets) are not asked: their PVCs show up as not mounted.
 - Below the volumes, the disks of the Nodes, from the same kubelet summaries: `root` is the kubelet's filesystem (where local-path volumes and container logs live), `image` the one of the container images if it is a separate filesystem. The check `node-disk-almost-full` warns when one stays above 85%. Not shown with `-n`.
 - `-n` selects namespaces (glob patterns allowed), `-o json` prints everything, with bytes.
-- `--min-free 20%` shows only volumes with less free space or inodes (also with `-o json`), for scripts and CI: exit code 1 if there is one, 2 if there is none but not everything could be checked (a kubelet could not be asked, a volume without numbers, no Node matched), 3 if konmon could not check (for any error of `konmon volumes`, also without `--min-free`).
+- `--min-free 20%` shows only volumes and node disks with less free space or inodes (also with `-o json`), for scripts and CI: exit code 1 if there is one, 2 if there is none but not everything could be checked (a kubelet could not be asked, a volume without numbers, no Node matched), 3 if konmon could not check (for any error of `konmon volumes`, also without `--min-free`).
 
 ## Suggesting resource requests
 

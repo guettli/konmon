@@ -70,7 +70,7 @@ func init() {
 		"Label selector of the Nodes whose kubelets are asked.")
 	f.StringVarP(&volumesOpts.output, "output", "o", "table", "Output format: table or json.")
 	f.StringVar(&volumesOpts.minFree, "min-free", "",
-		"Only show volumes with less free space or inodes than this percentage (e.g. 20%), and exit with 1 if there is one. The total still covers all volumes.")
+		"Only show volumes and node disks with less free space or inodes than this percentage (e.g. 20%), and exit with 1 if there is one. The total still covers all volumes.")
 	rootCmd.AddCommand(volumesCmd)
 }
 
@@ -103,9 +103,9 @@ func parsePercent(s string) (float64, error) {
 	return p, nil
 }
 
-// keepBelow keeps only the volumes with less than minFree percent free
-// space or inodes; the total stays that of all volumes. Volumes without
-// numbers are hidden too.
+// keepBelow keeps only the volumes and node disks with less than minFree
+// percent free space or inodes; the total stays that of all volumes.
+// Volumes without numbers are hidden too.
 func (r *volumeReport) keepBelow(minFree float64) {
 	kept := r.Volumes[:0]
 	for _, v := range r.Volumes {
@@ -120,6 +120,15 @@ func (r *volumeReport) keepBelow(minFree float64) {
 	}
 	r.Volumes = kept
 	r.MinFree = &minFree
+	disks := r.NodeDisks[:0]
+	for _, d := range r.NodeDisks {
+		if d.sortKey != nil && *d.sortKey < minFree {
+			disks = append(disks, d)
+		} else {
+			r.HiddenNodeDisks++
+		}
+	}
+	r.NodeDisks = disks
 }
 
 func lowest(a, b *float64) *float64 {
@@ -155,6 +164,8 @@ type volumeReport struct {
 	MinFree *float64 `json:"minFree,omitempty"`
 	// NodeDisks: the disks of the Nodes, the fullest first; not with -n.
 	NodeDisks []nodeDiskRow `json:"nodeDisks,omitempty"`
+	// HiddenNodeDisks: node disks with at least MinFree percent free.
+	HiddenNodeDisks int `json:"hiddenNodeDisks,omitempty"`
 	// Warnings: what could not be read, so numbers may be missing.
 	Warnings []string `json:"warnings,omitempty"`
 }
@@ -518,7 +529,7 @@ func volumes(ctx context.Context, out, errOut io.Writer, gate bool) error {
 	switch {
 	case minFree < 0:
 		return nil
-	case len(r.Volumes) > 0:
+	case len(r.Volumes) > 0, len(r.NodeDisks) > 0:
 		return errFindings
 	case !r.Complete, r.Unknown > 0:
 		// Not everything could be checked.

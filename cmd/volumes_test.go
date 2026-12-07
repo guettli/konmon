@@ -250,3 +250,14 @@ func TestNodeDiskRows(t *testing.T) {
 		t.Errorf("output:\n%s", out.String())
 	}
 }
+
+func TestKeepBelowNodeDisks(t *testing.T) {
+	r := volumeReport{Volumes: []volumeRow{}, NodeDisks: nodeDiskRows(map[string]checks.NodeDisk{
+		"full": {Node: "full", Root: &checks.FsStats{UsedBytes: u(95), AvailableBytes: u(5), CapacityBytes: u(100)}},
+		"fine": {Node: "fine", Root: &checks.FsStats{UsedBytes: u(5), AvailableBytes: u(95), CapacityBytes: u(100)}},
+	})}
+	r.keepBelow(20)
+	if len(r.NodeDisks) != 1 || r.NodeDisks[0].Node != "full" || r.HiddenNodeDisks != 1 {
+		t.Errorf("report = %+v", r)
+	}
+}

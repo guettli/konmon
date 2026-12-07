@@ -36,7 +36,7 @@ konmon volumes [flags]
       --context string                      Kubeconfig context to use. Default: current context.
   -h, --help                                help for volumes
       --kubeconfig string                   Path of the kubeconfig file. Default: $KUBECONFIG or ~/.kube/config, or the in-cluster config.
-      --min-free string                     Only show volumes with less free space or inodes than this percentage (e.g. 20%), and exit with 1 if there is one. The total still covers all volumes.
+      --min-free string                     Only show volumes and node disks with less free space or inodes than this percentage (e.g. 20%), and exit with 1 if there is one. The total still covers all volumes.
   -n, --namespace strings                   Only show volumes of PersistentVolumeClaims in these namespaces. Comma-separated, glob patterns allowed.
   -o, --output string                       Output format: table or json. (default "table")
       --volume-stats-node-selector string   Label selector of the Nodes whose kubelets are asked. (default "liqo.io/type!=virtual-node,type!=virtual-kubelet")
