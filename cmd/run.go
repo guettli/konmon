@@ -401,6 +401,7 @@ func run(ctx context.Context) error {
 		StoreType:         storeType(engine),
 		HistoryWindow:     runOpts.historyWindow,
 		VolumeStats:       volumeStatsFunc(volumes),
+		NodeDisks:         nodeDisksFunc(volumes),
 		ContainerUsage:    containerUsageFunc(containers),
 		Credentials:       credentialsFunc(secrets),
 		StoreRevisions: func(gr schema.GroupResource) bool {

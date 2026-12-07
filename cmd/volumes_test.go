@@ -225,3 +225,25 @@ func TestParsePercent(t *testing.T) {
 		}
 	}
 }
+
+func TestNodeDiskRows(t *testing.T) {
+	rows := nodeDiskRows(map[string]checks.NodeDisk{
+		"n1": {Node: "n1", Root: &checks.FsStats{UsedBytes: u(50), AvailableBytes: u(50), CapacityBytes: u(100)}},
+		"n2": {Node: "n2", Root: &checks.FsStats{UsedBytes: u(10), AvailableBytes: u(90), CapacityBytes: u(100), InodesUsed: u(99), InodesFree: u(1)},
+			Image: &checks.FsStats{UsedBytes: u(80), AvailableBytes: u(20), CapacityBytes: u(100)}},
+	})
+	var got []string
+	for _, r := range rows {
+		got = append(got, r.Node+"/"+r.Disk)
+	}
+	if strings.Join(got, " ") != "n2/root n2/image n1/root" {
+		t.Errorf("order = %v", got)
+	}
+	var out bytes.Buffer
+	if err := printVolumeReport(&out, volumeReport{Volumes: []volumeRow{}, NodeDisks: rows}); err != nil {
+		t.Fatal(err)
+	}
+	if text := strings.Join(strings.Fields(out.String()), " "); !strings.Contains(text, "Node disks: NODE DISK SIZE USED FREE FREE% INODES FREE% n2 root 100 10 90 90% 1%") {
+		t.Errorf("output:\n%s", out.String())
+	}
+}

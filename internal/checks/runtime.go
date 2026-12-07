@@ -319,6 +319,46 @@ func (rt *jsRuntime) newContextBase(lc *loadedCheck) *goja.Object {
 		rt.freeze(o)
 		return o
 	})
+	rt.set(ctx, "nodeDisk", func(node goja.Value) goja.Value {
+		if !lc.def.uses("volume-stats") {
+			panic(vm.NewTypeError(fmt.Sprintf("check %s uses ctx.nodeDisk but does not declare uses: [\"volume-stats\"]", lc.def.Name)))
+		}
+		name := nodeNameOf(vm, node)
+		if rt.snap.nodeDisks == nil {
+			rt.throwUncovered(errors.New("node disk stats are not collected yet"))
+		}
+		d, ok := rt.snap.nodeDisks[name]
+		switch {
+		case ok && d.Stale:
+			rt.throwUncovered(fmt.Errorf("disk stats of node %s are out of date: its kubelet could not be asked", name))
+		case !ok && !rt.snap.nodeDisksComplete:
+			rt.throwUncovered(errors.New("node disk stats are not known: the kubelet of some node could not be asked"))
+		case !ok:
+			return goja.Null()
+		}
+		fs := func(f *FsStats) goja.Value {
+			if f == nil {
+				return goja.Null()
+			}
+			o := vm.NewObject()
+			for name, v := range map[string]*uint64{
+				"usedBytes": f.UsedBytes, "capacityBytes": f.CapacityBytes, "availableBytes": f.AvailableBytes,
+				"inodes": f.Inodes, "inodesUsed": f.InodesUsed, "inodesFree": f.InodesFree,
+			} {
+				if v != nil {
+					must(o.Set(name, float64(*v)))
+				}
+			}
+			rt.freeze(o)
+			return o
+		}
+		o := vm.NewObject()
+		must(o.Set("time", rt.newDate(d.Time)))
+		must(o.Set("root", fs(d.Root)))
+		must(o.Set("image", fs(d.Image)))
+		rt.freeze(o)
+		return o
+	})
 	rt.set(ctx, "containerUsage", func(pod goja.Value) goja.Value {
 		if !lc.def.uses("container-usage") {
 			panic(vm.NewTypeError(fmt.Sprintf("check %s uses ctx.containerUsage but does not declare uses: [\"container-usage\"]", lc.def.Name)))
@@ -575,6 +615,18 @@ func secretKeyOf(vm *goja.Runtime, v goja.Value) (key SecretKey, rv string) {
 		panic(vm.NewTypeError("credentials: expected a Secret with metadata.namespace and metadata.name"))
 	}
 	return key, str("resourceVersion")
+}
+
+// nodeNameOf accepts a Node object.
+func nodeNameOf(vm *goja.Runtime, v goja.Value) string {
+	if v != nil && !goja.IsUndefined(v) && !goja.IsNull(v) {
+		if md := v.ToObject(vm).Get("metadata"); md != nil && !goja.IsUndefined(md) && !goja.IsNull(md) {
+			if n := md.ToObject(vm).Get("name"); n != nil && !goja.IsUndefined(n) && !goja.IsNull(n) && n.String() != "" {
+				return n.String()
+			}
+		}
+	}
+	panic(vm.NewTypeError("nodeDisk: expected a Node with metadata.name"))
 }
 
 // podKeyOf accepts a Pod object; created is its creationTimestamp (zero if

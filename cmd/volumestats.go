@@ -100,6 +100,15 @@ func volumeStatsFunc(c *volumestats.Collector) func(time.Time) (map[checks.Volum
 	return c.Stats
 }
 
+// nodeDisksFunc returns the node disks of c for the monitor; nil if c is
+// nil.
+func nodeDisksFunc(c *volumestats.Collector) func(time.Time) (map[string]checks.NodeDisk, bool) {
+	if c == nil {
+		return nil
+	}
+	return c.NodeDisks
+}
+
 // containerUsageFunc returns the usage of l for the monitor; nil if l is nil.
 func containerUsageFunc(l *usage.Latest) func(time.Time) (map[checks.PodKey]checks.PodUsage, bool) {
 	if l == nil {

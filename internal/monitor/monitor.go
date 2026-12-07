@@ -64,6 +64,10 @@ type Config struct {
 	// "volume-stats" (see checks.Snapshot.SetVolumeStats); nil (or a nil
 	// map) means not known yet.
 	VolumeStats func(now time.Time) (stats map[checks.VolumeKey]checks.VolumeStats, complete bool)
+	// NodeDisks returns the usage of the disks of the Nodes, from the same
+	// kubelet summaries (see checks.Snapshot.SetNodeDisks); nil (or a nil
+	// map) means not known yet.
+	NodeDisks func(now time.Time) (disks map[string]checks.NodeDisk, complete bool)
 	// ContainerUsage returns the use of the containers for checks which use
 	// "container-usage" (see checks.Snapshot.SetContainerUsage); nil (or a
 	// nil map) if it is not known yet.
@@ -430,6 +434,11 @@ func (m *Monitor) Evaluate(ctx context.Context, now time.Time) error {
 	if m.cfg.VolumeStats != nil {
 		if v, complete := m.cfg.VolumeStats(now); v != nil {
 			snap.SetVolumeStats(v, complete)
+		}
+	}
+	if m.cfg.NodeDisks != nil {
+		if d, complete := m.cfg.NodeDisks(now); d != nil {
+			snap.SetNodeDisks(d, complete)
 		}
 	}
 	if m.cfg.ContainerUsage != nil {

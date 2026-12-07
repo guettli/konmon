@@ -161,6 +161,16 @@ declare module "konmon" {
     } | null;
   }
 
+  /** The usage of a filesystem as the kubelet reports it. */
+  export interface FsStats {
+    readonly usedBytes?: number;
+    readonly capacityBytes?: number;
+    readonly availableBytes?: number;
+    readonly inodes?: number;
+    readonly inodesUsed?: number;
+    readonly inodesFree?: number;
+  }
+
   export interface Context<P> {
     /** The time of this evaluation. Date and Math.random are deterministic. */
     readonly now: Date;
@@ -195,6 +205,13 @@ declare module "konmon" {
      * Needs uses: ["volume-stats"].
      */
     volumeStats(pvc: KubeObject): VolumeStats | null;
+    /**
+     * The disks of a Node from its kubelet: root is the kubelet's
+     * filesystem (nodefs), image the one of the container images (null if
+     * it is root). null if the kubelet reports none. Throws if not known,
+     * like volumeStats. Needs uses: ["volume-stats"].
+     */
+    nodeDisk(node: KubeObject): { readonly time: Date; readonly root: FsStats; readonly image: FsStats | null } | null;
     /**
      * The use of the containers of a Pod; null if the metrics API has no
      * measurement of it (yet). Throws if it is not known (not read yet, the

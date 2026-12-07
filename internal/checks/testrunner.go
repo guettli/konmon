@@ -88,6 +88,16 @@ type TestCase struct {
 	SecretDataResourceVersion string `json:"secretDataResourceVersion"`
 	CredentialsIncomplete     bool   `json:"credentialsIncomplete"`
 	CredentialsStale          bool   `json:"credentialsStale"`
+	// NodeDisk is what ctx.nodeDisk returns for the object (a Node).
+	// Without it, the stats are not collected yet (ctx.nodeDisk throws);
+	// use {} for "no stats". NodeDiskIncomplete: some kubelet could not be
+	// asked; NodeDiskStale: out of date.
+	NodeDisk *struct {
+		Root  *FsStatsCase `json:"root"`
+		Image *FsStatsCase `json:"image"`
+	} `json:"nodeDisk"`
+	NodeDiskIncomplete bool `json:"nodeDiskIncomplete"`
+	NodeDiskStale      bool `json:"nodeDiskStale"`
 	// ContainerUsage is what ctx.containerUsage returns for the object
 	// (a Pod): the use of its containers by name. Without it, the usage is
 	// not collected yet (ctx.containerUsage throws); use {} for "not
@@ -280,6 +290,15 @@ func (e *Engine) runCase(def *Definition, tc *TestCase) error {
 		}
 		snap.SetCredentials(creds, !tc.CredentialsIncomplete)
 	}
+	if tc.NodeDisk != nil {
+		disks := map[string]NodeDisk{}
+		if tc.NodeDisk.Root != nil {
+			disks[item.Obj.GetName()] = NodeDisk{
+				Node: item.Obj.GetName(), Time: now, Root: tc.NodeDisk.Root.stats(), Image: tc.NodeDisk.Image.stats(), Stale: tc.NodeDiskStale,
+			}
+		}
+		snap.SetNodeDisks(disks, !tc.NodeDiskIncomplete)
+	}
 	rt.begin(snap, hist, now)
 	if !d.Matches(item.GVR.GroupResource()) {
 		return fmt.Errorf("check %s does not match resource %s", d.Name, tc.Resource)
@@ -419,4 +438,24 @@ func formatFindings(fs []Finding, now time.Time) string {
 		fmt.Fprintf(&b, "    %s\n      %s\n", fs[i].Line(now), data)
 	}
 	return b.String()
+}
+
+// FsStatsCase is a filesystem in a test case.
+type FsStatsCase struct {
+	UsedBytes      *uint64 `json:"usedBytes"`
+	CapacityBytes  *uint64 `json:"capacityBytes"`
+	AvailableBytes *uint64 `json:"availableBytes"`
+	Inodes         *uint64 `json:"inodes"`
+	InodesUsed     *uint64 `json:"inodesUsed"`
+	InodesFree     *uint64 `json:"inodesFree"`
+}
+
+func (f *FsStatsCase) stats() *FsStats {
+	if f == nil {
+		return nil
+	}
+	return &FsStats{
+		UsedBytes: f.UsedBytes, CapacityBytes: f.CapacityBytes, AvailableBytes: f.AvailableBytes,
+		Inodes: f.Inodes, InodesUsed: f.InodesUsed, InodesFree: f.InodesFree,
+	}
 }

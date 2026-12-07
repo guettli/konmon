@@ -1,0 +1,35 @@
+check: node-disk-almost-full
+cases:
+  - name: root disk 90% full
+    resource: nodes
+    object: {metadata: {name: n1}}
+    nodeDisk:
+      root: {usedBytes: 90, availableBytes: 10, capacityBytes: 100, inodes: 100, inodesUsed: 10, inodesFree: 90}
+    expect:
+      - {key: root, message: "disk is 90% full (90 B used of 100 B, 10 B free)"}
+  - name: below 85%
+    resource: nodes
+    object: {metadata: {name: n1}}
+    nodeDisk:
+      root: {usedBytes: 80, availableBytes: 20, capacityBytes: 100}
+    expect: []
+  - name: image disk and inodes
+    resource: nodes
+    object: {metadata: {name: n1}}
+    nodeDisk:
+      root: {usedBytes: 10, availableBytes: 90, capacityBytes: 100, inodes: 100, inodesUsed: 95, inodesFree: 5}
+      image: {usedBytes: 2147483648, availableBytes: 0, capacityBytes: 2147483648}
+    expect:
+      - {key: root-inodes, message: "disk has used 95% of its inodes (5 free)"}
+      - {key: image, message: "image disk is 100% full (2.0 GiB used of 2.0 GiB, 0 B free)"}
+  - name: no stats from this kubelet
+    resource: nodes
+    object: {metadata: {name: virtual}}
+    nodeDisk: {}
+    expect: []
+  - name: the kubelet could not be asked
+    resource: nodes
+    object: {metadata: {name: n1}}
+    nodeDisk: {}
+    nodeDiskIncomplete: true
+    expectError: could not be asked

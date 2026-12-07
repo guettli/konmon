@@ -153,8 +153,69 @@ type volumeReport struct {
 	// Unknown: volumes without percentages, not listed with MinFree.
 	Unknown int      `json:"unknown,omitempty"`
 	MinFree *float64 `json:"minFree,omitempty"`
+	// NodeDisks: the disks of the Nodes, the fullest first; not with -n.
+	NodeDisks []nodeDiskRow `json:"nodeDisks,omitempty"`
 	// Warnings: what could not be read, so numbers may be missing.
 	Warnings []string `json:"warnings,omitempty"`
+}
+
+// nodeDiskRow is one disk of a Node: root (the kubelet's filesystem, where
+// local-path volumes live) or image (container images, if separate).
+type nodeDiskRow struct {
+	Node              string   `json:"node"`
+	Disk              string   `json:"disk"`
+	CapacityBytes     *uint64  `json:"capacityBytes,omitempty"`
+	UsedBytes         *uint64  `json:"usedBytes,omitempty"`
+	AvailableBytes    *uint64  `json:"availableBytes,omitempty"`
+	FreePercent       *float64 `json:"freePercent,omitempty"`
+	InodesFreePercent *float64 `json:"inodesFreePercent,omitempty"`
+	sortKey           *float64
+}
+
+// nodeDiskRows lists the disks of the Nodes, the fullest first.
+func nodeDiskRows(disks map[string]checks.NodeDisk) []nodeDiskRow {
+	var rows []nodeDiskRow
+	for _, d := range disks {
+		for _, fs := range []struct {
+			name  string
+			stats *checks.FsStats
+		}{{"root", d.Root}, {"image", d.Image}} {
+			if fs.stats == nil {
+				continue
+			}
+			row := nodeDiskRow{
+				Node: d.Node, Disk: fs.name,
+				CapacityBytes: fs.stats.CapacityBytes, UsedBytes: fs.stats.UsedBytes, AvailableBytes: fs.stats.AvailableBytes,
+				FreePercent:       freePercent(fs.stats.UsedBytes, fs.stats.AvailableBytes, fs.stats.CapacityBytes),
+				InodesFreePercent: freePercent(fs.stats.InodesUsed, fs.stats.InodesFree, fs.stats.Inodes),
+			}
+			row.sortKey = lowest(row.FreePercent, row.InodesFreePercent)
+			rows = append(rows, row)
+		}
+	}
+	slices.SortFunc(rows, func(a, b nodeDiskRow) int {
+		switch {
+		case a.sortKey == nil && b.sortKey != nil:
+			return 1
+		case a.sortKey != nil && b.sortKey == nil:
+			return -1
+		case a.sortKey != nil && b.sortKey != nil && *a.sortKey != *b.sortKey:
+			return cmp.Compare(*a.sortKey, *b.sortKey)
+		}
+		return cmp.Or(cmp.Compare(a.Node, b.Node), cmp.Compare(a.Disk, b.Disk))
+	})
+	return rows
+}
+
+func printNodeDisks(w io.Writer, rows []nodeDiskRow) error {
+	fmt.Fprintln(w, "\nNode disks:")
+	t := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(t, "NODE\tDISK\tSIZE\tUSED\tFREE\tFREE%\tINODES FREE%")
+	for _, r := range rows {
+		fmt.Fprintf(t, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.Node, r.Disk, optBinary(r.CapacityBytes), optBinary(r.UsedBytes),
+			optBinary(r.AvailableBytes), optPercent(r.FreePercent), optPercent(r.InodesFreePercent))
+	}
+	return t.Flush()
 }
 
 // freePercent is the free part like df: available / (used + available),
@@ -318,6 +379,9 @@ func printVolumeReport(w io.Writer, r volumeReport) error {
 		}
 		fmt.Fprintf(w, "No numbers (%s): %s: %s%s\n", why, plural(n, "PVC"), strings.Join(names, ", "), more)
 	}
+	if len(r.NodeDisks) > 0 {
+		return printNodeDisks(w, r.NodeDisks)
+	}
 	return nil
 }
 
@@ -428,6 +492,9 @@ func volumes(ctx context.Context, out, errOut io.Writer, gate bool) error {
 	}
 
 	r := buildVolumeReport(stats, pvcs, pvs, o.namespaces)
+	if disks, _ := c.NodeDisks(time.Now()); len(o.namespaces) == 0 {
+		r.NodeDisks = nodeDiskRows(disks)
+	}
 	r.Warnings = warnings
 	r.Complete = len(failed) == 0 && len(nodes) > 0
 	if minFree >= 0 {

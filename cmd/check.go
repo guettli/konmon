@@ -278,10 +278,12 @@ func runChecks(ctx context.Context, o *checkOptions, only []string) (*checkRun, 
 	for gvr, namespaces := range listed.PerNamespace {
 		snap.SetPartial(gvr.GroupResource(), namespaces)
 	}
-	// The kubelets are asked only if there is a PVC to check: every summary
-	// holds the stats of all containers of the Node.
-	pvcs := schema.GroupResource{Resource: "persistentvolumeclaims"}
-	if engine.UsesVolumeStats() && slices.ContainsFunc(snapItems, func(it checks.Item) bool { return it.GVR.GroupResource() == pvcs }) {
+	// The kubelets are asked only if there is a PVC or Node to check: every
+	// summary holds the stats of all containers of the Node.
+	pvcs, nodes := schema.GroupResource{Resource: "persistentvolumeclaims"}, schema.GroupResource{Resource: "nodes"}
+	if engine.UsesVolumeStats() && slices.ContainsFunc(snapItems, func(it checks.Item) bool {
+		return it.GVR.GroupResource() == pvcs || it.GVR.GroupResource() == nodes
+	}) {
 		core, err := corev1client.NewForConfig(config)
 		if err != nil {
 			return nil, err
@@ -290,6 +292,9 @@ func runChecks(ctx context.Context, o *checkOptions, only []string) (*checkRun, 
 		updateVolumeStats(ctx, c, core, defaultVolumeStatsNodeSelector, map[string]bool{}, log)
 		if v, complete := c.Stats(now); v != nil {
 			snap.SetVolumeStats(v, complete)
+		}
+		if d, complete := c.NodeDisks(now); d != nil {
+			snap.SetNodeDisks(d, complete)
 		}
 	}
 	secretsGR := schema.GroupResource{Resource: "secrets"}
