@@ -323,11 +323,11 @@ func volumes(ctx context.Context, out, errOut io.Writer) error {
 	}
 	if len(nodes) > 0 && len(failed) == len(nodes) {
 		n := slices.Min(slices.Collect(maps.Keys(failed)))
-		return fmt.Errorf("cannot read volume stats from the kubelets (needs get on nodes/proxy), %s failed: %w", plural(len(nodes), "node"), failed[n])
+		return fmt.Errorf("cannot read volume stats from the kubelets, %s failed: %w", plural(len(nodes), "node"), failed[n])
 	}
 	for _, n := range slices.Sorted(maps.Keys(failed)) {
 		// The error names the node.
-		warnings = append(warnings, fmt.Sprintf("cannot read volume stats (needs get on nodes/proxy), the volumes of node %s are missing: %v", n, failed[n]))
+		warnings = append(warnings, fmt.Sprintf("cannot read volume stats, the volumes of node %s are missing: %v", n, failed[n]))
 	}
 	stats, _ := c.Stats(time.Now())
 
