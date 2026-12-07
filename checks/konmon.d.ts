@@ -135,6 +135,32 @@ declare module "konmon" {
     readonly dnsNames: readonly string[];
   }
 
+  /**
+   * A certificate or token konmon found in the data of a Secret: in a key,
+   * a kubeconfig, or the config of an Argo CD cluster. Never the secret
+   * values.
+   */
+  export interface Credential {
+    /** The key of the Secret's data. */
+    readonly key: string;
+    /**
+     * What it is: "certificate", "certificates", "token", "client
+     * certificate of user admin in the kubeconfig", "CA of cluster prod in
+     * the kubeconfig", "bearer token of Argo CD cluster prod", ...
+     */
+    readonly what: string;
+    /** In the order of the data; [] for a token. */
+    readonly certificates: readonly Certificate[];
+    /** A JWT with an expiry time; null for certificates. */
+    readonly token: {
+      readonly subject: string;
+      readonly issuer: string;
+      /** iat, or nbf; null if the token has neither. */
+      readonly issuedAt: Date | null;
+      readonly notAfter: Date;
+    } | null;
+  }
+
   export interface Context<P> {
     /** The time of this evaluation. Date and Math.random are deterministic. */
     readonly now: Date;
@@ -181,6 +207,13 @@ declare module "konmon" {
      * skipped) or base64 of PEM or DER (a caBundle). [] if there is none.
      */
     certificates(data: string | null | undefined): Certificate[];
+    /**
+     * The certificates and tokens in the data of a Secret; [] if it has
+     * none. Throws if they are not known (not read yet, the Secrets cannot
+     * be read, out of date): the previous findings of the object stay.
+     * Needs uses: ["credentials"].
+     */
+    credentials(secret: KubeObject): Credential[];
     /** Debug logging (konmon --log-level debug). */
     log(...args: unknown[]): void;
   }
@@ -211,7 +244,7 @@ declare module "konmon" {
      * are metadata only (apiVersion, kind, metadata; no data).
      */
     reads?: string[];
-    uses?: ("history" | "volume-stats" | "container-usage")[];
+    uses?: ("history" | "volume-stats" | "container-usage" | "credentials")[];
     /**
      * How long a finding must be open before it fires, for this check;
      * default: konmon's --for (2m). For states which are normal for a

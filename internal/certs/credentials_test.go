@@ -56,7 +56,7 @@ contexts: [{name: prod, context: {cluster: prod, user: admin}}]
 		"password":   []byte("hunter2"),
 		"no-exp.jwt": []byte(jwt(t, map[string]any{"sub": "x"})),
 	})
-	want := "ca.crt: certificates; tls.crt: certificate; token: token; " +
+	want := "ca.crt: certificate; tls.crt: certificate; token: token; " +
 		"value: client certificate of user admin in the kubeconfig; value: token of user robot in the kubeconfig; " +
 		"value: CA of cluster prod in the kubeconfig"
 	if got := whats(creds); got != want {

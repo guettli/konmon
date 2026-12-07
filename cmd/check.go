@@ -23,6 +23,7 @@ import (
 	"k8s.io/klog/v2"
 
 	"github.com/guettli/konmon/internal/checks"
+	"github.com/guettli/konmon/internal/credentials"
 	"github.com/guettli/konmon/internal/monitor"
 	"github.com/guettli/konmon/internal/store"
 	"github.com/guettli/konmon/internal/usage"
@@ -289,6 +290,21 @@ func runChecks(ctx context.Context, o *checkOptions, only []string) (*checkRun, 
 		updateVolumeStats(ctx, c, core, defaultVolumeStatsNodeSelector, map[string]bool{}, log)
 		if v, complete := c.Stats(now); v != nil {
 			snap.SetVolumeStats(v, complete)
+		}
+	}
+	secretsGR := schema.GroupResource{Resource: "secrets"}
+	if engine.UsesCredentials() && slices.ContainsFunc(snapItems, func(it checks.Item) bool { return it.GVR.GroupResource() == secretsGR }) {
+		core, err := corev1client.NewForConfig(config)
+		if err != nil {
+			return nil, err
+		}
+		// With -n only those namespaces: RBAC may allow no more.
+		c := &credentials.Collector{Client: core, Namespaces: o.filter.plainNamespaces(), MaxAge: time.Hour}
+		if err := c.Update(ctx, now); err != nil {
+			log.Warn("cannot read Secrets (needs list on secrets); expiring certificates and tokens in Secrets are not checked", "err", err)
+		}
+		if creds, complete := c.Credentials(now); creds != nil {
+			snap.SetCredentials(creds, complete)
 		}
 	}
 	podsGR := schema.GroupResource{Resource: "pods"}

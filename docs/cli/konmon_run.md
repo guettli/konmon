@@ -30,6 +30,7 @@ konmon run [flags]
       --cluster-name string                 Value of the 'cluster' label of alerts. Empty: no label.
       --config stringArray                  Config file with ignore rules and condition polarity (YAML, see docs/config.md). Can be given multiple times: the rules are merged.
       --context string                      Kubeconfig context to use. Default: current context.
+      --credentials-interval duration       Time between two reads of the data of Secrets (needs list on secrets), for checks which use credentials (secret-credential-expires-soon). Only the expiry times, subjects and issuers of the certificates and tokens in them are kept. 0 disables it; then disable those checks too. (default 10m0s)
       --disable-check strings               Checks to disable, by name. Comma-separated, glob patterns allowed. Wins over --enable-check.
       --discovery-interval duration         Time between two discoveries of resource types (new CRDs). (default 5m0s)
       --enable-check strings                Checks to enable which are off by default, by name. Comma-separated, glob patterns allowed. 'konmon checks list --all' shows them.

@@ -16,6 +16,8 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/guettli/konmon/internal/watch"
+
+	"github.com/guettli/konmon/internal/certs"
 )
 
 // TestFile is a *.test.yaml file: test cases for one check, run without a
@@ -74,6 +76,15 @@ type TestCase struct {
 		InodesFree     *uint64   `json:"inodesFree"`
 		Stale          bool      `json:"stale"`
 	} `json:"volumeStats"`
+	// SecretData is the data of the object (a Secret), as plain text:
+	// konmon finds the credentials in it like in the cluster, and
+	// ctx.credentials returns them. Without it, the Secrets are not read
+	// yet (ctx.credentials throws); use {} for "no credentials".
+	// CredentialsIncomplete: the Secrets could not be read.
+	// CredentialsStale: the credentials are out of date.
+	SecretData            map[string]string `json:"secretData"`
+	CredentialsIncomplete bool              `json:"credentialsIncomplete"`
+	CredentialsStale      bool              `json:"credentialsStale"`
 	// ContainerUsage is what ctx.containerUsage returns for the object
 	// (a Pod): the use of its containers by name. Without it, the usage is
 	// not collected yet (ctx.containerUsage throws); use {} for "not
@@ -250,6 +261,19 @@ func (e *Engine) runCase(def *Definition, tc *TestCase) error {
 			usage[PodKey{Namespace: pu.Namespace, Pod: pu.Pod}] = pu
 		}
 		snap.SetContainerUsage(usage, !tc.ContainerUsageIncomplete)
+	}
+	if tc.SecretData != nil {
+		creds := map[SecretKey]SecretCredentials{}
+		data := map[string][]byte{}
+		for k, v := range tc.SecretData {
+			data[k] = []byte(v)
+		}
+		if found := certs.FromSecret(item.Obj.GetLabels(), data); len(found) > 0 {
+			creds[SecretKey{Namespace: item.Obj.GetNamespace(), Name: item.Obj.GetName()}] = SecretCredentials{
+				Credentials: found, Stale: tc.CredentialsStale,
+			}
+		}
+		snap.SetCredentials(creds, !tc.CredentialsIncomplete)
 	}
 	rt.begin(snap, hist, now)
 	if !d.Matches(item.GVR.GroupResource()) {

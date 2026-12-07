@@ -34,6 +34,9 @@ type Snapshot struct {
 	// containers: see SetContainerUsage; nil if not known.
 	containers         map[PodKey]PodUsage
 	containersComplete bool
+	// credentials: see SetCredentials; nil if not known.
+	credentials         map[SecretKey]SecretCredentials
+	credentialsComplete bool
 }
 
 type nameKey struct {

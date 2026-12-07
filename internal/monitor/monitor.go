@@ -68,6 +68,10 @@ type Config struct {
 	// "container-usage" (see checks.Snapshot.SetContainerUsage); nil (or a
 	// nil map) if it is not known yet.
 	ContainerUsage func(now time.Time) (usage map[checks.PodKey]checks.PodUsage, complete bool)
+	// Credentials returns the certificates and tokens in Secrets for checks
+	// which use "credentials" (see checks.Snapshot.SetCredentials); nil
+	// (or a nil map) if they are not known yet.
+	Credentials func(now time.Time) (creds map[checks.SecretKey]checks.SecretCredentials, complete bool)
 	// For is how long a finding must be open before it fires.
 	For time.Duration
 	// EvalInterval is the time between two evaluations.
@@ -431,6 +435,11 @@ func (m *Monitor) Evaluate(ctx context.Context, now time.Time) error {
 	if m.cfg.ContainerUsage != nil {
 		if u, complete := m.cfg.ContainerUsage(now); u != nil {
 			snap.SetContainerUsage(u, complete)
+		}
+	}
+	if m.cfg.Credentials != nil {
+		if c, complete := m.cfg.Credentials(now); c != nil {
+			snap.SetCredentials(c, complete)
 		}
 	}
 	res, err := m.cfg.Checks.Evaluate(evalCtx, snap, hist, now)

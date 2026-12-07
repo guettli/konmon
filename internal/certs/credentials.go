@@ -55,11 +55,7 @@ func FromSecret(labels map[string]string, data map[string][]byte) []Credential {
 			continue
 		}
 		if c := Parse(v); c != nil {
-			what := "certificate"
-			if len(c) > 1 {
-				what = "certificates"
-			}
-			out = append(out, Credential{Key: key, What: what, Certificates: c})
+			out = append(out, Credential{Key: key, What: "certificate", Certificates: c})
 			continue
 		}
 		if t := ParseJWT(string(v)); t != nil {

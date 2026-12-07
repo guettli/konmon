@@ -154,8 +154,8 @@ func define(src Source, prg *goja.Program, core bool) (*Definition, error) {
 		return nil, fmt.Errorf("%s: forSeconds must not be negative", src.Path)
 	}
 	for _, u := range d.Uses {
-		if u != "history" && u != "volume-stats" && u != "container-usage" {
-			return nil, fmt.Errorf("%s: unknown entry %q in uses (known: history, volume-stats, container-usage)", src.Path, u)
+		if u != "history" && u != "volume-stats" && u != "container-usage" && u != "credentials" {
+			return nil, fmt.Errorf("%s: unknown entry %q in uses (known: history, volume-stats, container-usage, credentials)", src.Path, u)
 		}
 	}
 	return d, nil
