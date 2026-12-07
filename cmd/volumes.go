@@ -28,6 +28,7 @@ var volumesOpts struct {
 	namespaces   []string
 	nodeSelector string
 	output       string
+	minFree      string
 }
 
 var volumesCmd = &cobra.Command{
@@ -45,9 +46,14 @@ A volume of a provisioner which makes a directory on the node's filesystem
 are those of the node's disk, which all such volumes of the node share. It
 is not added to the total.
 
+With --min-free only the volumes with less free space or inodes are shown,
+for scripts and CI. Exit code 1: there is one; 2: there is none, but some
+kubelet could not be asked; 3: konmon could not check (as for any error).
+
 Examples:
   konmon volumes
   konmon volumes -n my-app
+  konmon volumes --min-free 20%   # exit code 1 if a volume has less than 20% free
   konmon volumes -o json`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
@@ -63,6 +69,8 @@ func init() {
 	f.StringVar(&volumesOpts.nodeSelector, "volume-stats-node-selector", defaultVolumeStatsNodeSelector,
 		"Label selector of the Nodes whose kubelets are asked.")
 	f.StringVarP(&volumesOpts.output, "output", "o", "table", "Output format: table or json.")
+	f.StringVar(&volumesOpts.minFree, "min-free", "",
+		"Only show volumes with less free space or inodes than this percentage (e.g. 20%), and exit with 1 if there is one. The total still covers all volumes.")
 	rootCmd.AddCommand(volumesCmd)
 }
 
@@ -84,6 +92,30 @@ type volumeRow struct {
 	// sortKey is the lower of both percentages: full is full, of space or
 	// of inodes.
 	sortKey *float64
+}
+
+// parsePercent parses "20" or "20%".
+func parsePercent(s string) (float64, error) {
+	p, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(s), "%")), 64)
+	if err != nil || p < 0 || p > 100 {
+		return 0, fmt.Errorf("want a percentage from 0 to 100, got %q", s)
+	}
+	return p, nil
+}
+
+// keepBelow keeps only the volumes with less than minFree percent free
+// space or inodes; the total stays that of all volumes. Volumes without
+// numbers are hidden too.
+func (r *volumeReport) keepBelow(minFree float64) {
+	kept := r.Volumes[:0]
+	for _, v := range r.Volumes {
+		if v.sortKey != nil && *v.sortKey < minFree {
+			kept = append(kept, v)
+		}
+	}
+	r.Hidden = len(r.Volumes) - len(kept)
+	r.Volumes = kept
+	r.MinFree = &minFree
 }
 
 func lowest(a, b *float64) *float64 {
@@ -112,6 +144,9 @@ type volumeReport struct {
 	// Complete: every kubelet could be asked (listing PVCs or PVs may
 	// still have failed: see Warnings).
 	Complete bool `json:"complete"`
+	// Hidden: volumes with at least MinFree percent free, not listed.
+	Hidden  int      `json:"hidden,omitempty"`
+	MinFree *float64 `json:"minFree,omitempty"`
 	// Warnings: what could not be read, so numbers may be missing.
 	Warnings []string `json:"warnings,omitempty"`
 }
@@ -244,10 +279,18 @@ func optPercent(p *float64) string {
 }
 
 func printVolumeReport(w io.Writer, r volumeReport) error {
-	if len(r.Volumes) == 0 {
+	switch {
+	case len(r.Volumes) > 0:
+		if err := printVolumeTable(w, r); err != nil {
+			return err
+		}
+	case r.MinFree != nil:
+		fmt.Fprintf(w, "No volume has less than %s free.\n", optPercent(r.MinFree))
+	default:
 		fmt.Fprintln(w, "No volumes with numbers.")
-	} else if err := printVolumeTable(w, r); err != nil {
-		return err
+	}
+	if r.Hidden > 0 {
+		fmt.Fprintf(w, "%s with at least %s free not shown (--min-free).\n", plural(r.Hidden, "volume"), optPercent(r.MinFree))
 	}
 	if n := len(r.WithoutNumbers); n > 0 {
 		names := r.WithoutNumbers
@@ -293,6 +336,14 @@ func volumes(ctx context.Context, out, errOut io.Writer) error {
 	o := &volumesOpts
 	if o.output != "table" && o.output != "json" {
 		return fmt.Errorf("--output: want table or json, got %q", o.output)
+	}
+	minFree := -1.0
+	if o.minFree != "" {
+		p, err := parsePercent(o.minFree)
+		if err != nil {
+			return fmt.Errorf("--min-free: %w", err)
+		}
+		minFree = p
 	}
 	if _, err := globMatcher(o.namespaces); err != nil {
 		return fmt.Errorf("--namespace: %w", err)
@@ -360,11 +411,28 @@ func volumes(ctx context.Context, out, errOut io.Writer) error {
 	r := buildVolumeReport(stats, pvcs, pvs, o.namespaces)
 	r.Warnings = warnings
 	r.Complete = len(failed) == 0
+	if minFree >= 0 {
+		r.keepBelow(minFree)
+	}
 	if o.output == "json" {
-		return writeJSON(out, r)
+		if err := writeJSON(out, r); err != nil {
+			return err
+		}
+	} else {
+		for _, w := range warnings {
+			fmt.Fprintln(errOut, "Warning:", w)
+		}
+		if err := printVolumeReport(out, r); err != nil {
+			return err
+		}
 	}
-	for _, w := range warnings {
-		fmt.Fprintln(errOut, "Warning:", w)
+	switch {
+	case minFree < 0:
+		return nil
+	case len(r.Volumes) > 0:
+		return errFindings
+	case !r.Complete:
+		return errIncomplete
 	}
-	return printVolumeReport(out, r)
+	return nil
 }

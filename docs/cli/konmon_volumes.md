@@ -16,9 +16,14 @@ A volume of a provisioner which makes a directory on the node's filesystem
 are those of the node's disk, which all such volumes of the node share. It
 is not added to the total.
 
+With --min-free only the volumes with less free space or inodes are shown,
+for scripts and CI. Exit code 1: there is one; 2: there is none, but some
+kubelet could not be asked; 3: konmon could not check (as for any error).
+
 Examples:
   konmon volumes
   konmon volumes -n my-app
+  konmon volumes --min-free 20%   # exit code 1 if a volume has less than 20% free
   konmon volumes -o json
 
 ```
@@ -31,6 +36,7 @@ konmon volumes [flags]
       --context string                      Kubeconfig context to use. Default: current context.
   -h, --help                                help for volumes
       --kubeconfig string                   Path of the kubeconfig file. Default: $KUBECONFIG or ~/.kube/config, or the in-cluster config.
+      --min-free string                     Only show volumes with less free space or inodes than this percentage (e.g. 20%), and exit with 1 if there is one. The total still covers all volumes.
   -n, --namespace strings                   Only show volumes of PersistentVolumeClaims in these namespaces. Comma-separated, glob patterns allowed.
   -o, --output string                       Output format: table or json. (default "table")
       --volume-stats-node-selector string   Label selector of the Nodes whose kubelets are asked. (default "liqo.io/type!=virtual-node,type!=virtual-kubelet")
