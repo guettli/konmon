@@ -47,8 +47,12 @@ func TestCertRows(t *testing.T) {
 		return &unstructured.Unstructured{Object: map[string]any{"kind": kind, "metadata": map[string]any{"name": name}, "webhooks": list}}
 	}
 	crd := func(name string) *unstructured.Unstructured {
-		return &unstructured.Unstructured{Object: map[string]any{"kind": "CustomResourceDefinition", "metadata": map[string]any{"name": name},
-			"spec": map[string]any{"conversion": map[string]any{"webhook": map[string]any{"clientConfig": map[string]any{"caBundle": ca}}}}}}
+		clientConfig := map[string]any{"caBundle": ca}
+		return &unstructured.Unstructured{Object: map[string]any{
+			"kind":     "CustomResourceDefinition",
+			"metadata": map[string]any{"name": name},
+			"spec":     map[string]any{"conversion": map[string]any{"webhook": map[string]any{"clientConfig": clientConfig}}},
+		}}
 	}
 	insecure := &unstructured.Unstructured{Object: map[string]any{"kind": "APIService", "metadata": map[string]any{"name": "v1.x"},
 		"spec": map[string]any{"caBundle": ca, "insecureSkipTLSVerify": true}}}
