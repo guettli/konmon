@@ -91,11 +91,11 @@ func sameFs(a, b *checks.FsStats) bool {
 	if a.AvailableBytes == nil || b.AvailableBytes == nil {
 		return false
 	}
-	diff := int64(*a.AvailableBytes) - int64(*b.AvailableBytes) //nolint:gosec // bytes fit into int64
-	if diff < 0 {
-		diff = -diff
+	x, y := *a.AvailableBytes, *b.AvailableBytes
+	if x < y {
+		x, y = y, x
 	}
-	return uint64(diff) <= *a.CapacityBytes/100
+	return x-y <= *a.CapacityBytes/100
 }
 
 // Summary is what konmon takes of the summary of one Node.
