@@ -25,6 +25,7 @@ False positives: 'konmon triage' fixes them in your config file, and
 
 ### SEE ALSO
 
+* [konmon certs](konmon_certs.md)	 - List the certificates and tokens of the cluster, the soonest expiring first
 * [konmon check](konmon_check.md)	 - Run all checks once and print the findings
 * [konmon checks](konmon_checks.md)	 - List, test and write checks
 * [konmon findings](konmon_findings.md)	 - Show the findings which are open now, or were open at a given time
