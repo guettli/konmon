@@ -94,6 +94,24 @@ No numbers (not mounted): 1 PVC: db/data-pg-1
 - `-n` selects namespaces (glob patterns allowed), `-o json` prints everything, with bytes.
 - `--min-free 20%` shows only volumes and node disks with less free space or inodes (also with `-o json`), for scripts and CI: exit code 1 if there is one, 2 if there is none but not everything could be checked (a kubelet could not be asked, a volume without numbers, no Node matched), 3 if konmon could not check (for any error of `konmon volumes`, also without `--min-free`).
 
+## Certificates
+
+`konmon certs` lists the certificates and tokens of the cluster, the soonest expiring first:
+
+```console
+$ konmon certs
+EXPIRES           LEFT  NAMESPACE    OBJECT                                                         WHAT                                 SUBJECT
+2027-01-20 03:55  43d   vaultwarden  Certificate/vaultwarden-tls                                    Secret vaultwarden-tls               vault.example.com
+2027-02-21 21:31  75d   -            ValidatingWebhookConfiguration/cnpg-validating-webhook-config  5 CA bundles                         CN=cnpg-webhook-service.cnpg-system.svc
+2027-11-24 06:07  351d  -            CustomResourceDefinition/clusters.cluster.x-k8s.io (+12 more)  CA bundle of the conversion webhook  CN=capi-webhook-service-cert (CA)
+```
+
+- cert-manager Certificates (`status.notAfter`; a Ready condition which is not True is shown; one which is not issued yet is not listed, its Secret is), the CA bundles of admission webhooks, APIServices and CRD conversion webhooks, and the certificates and tokens in Secrets: TLS Secrets, CA bundles, kubeconfigs (client certificates, tokens, CAs), Argo CD clusters and JWTs with an expiry time, as found by [`secret-credential-expires-soon`](checks.md). The certificate of a listed cert-manager Certificate is not listed again from its Secret (`tls.crt`, `tls-combined.pem`; `ca.crt` is), as are Helm release and service account token Secrets. Of Secrets only the expiry times, subjects and issuers are kept; without `list` on secrets konmon warns and lists the rest.
+- The same certificate in the CA bundles of several webhooks or CRDs of one kind is one row (`-o json`: `name` is the first object, all are in `objects`, and `whats` says where: "object: CA bundle of webhook x").
+- `-n` selects namespaces (glob patterns allowed); with it the CA bundles, which are cluster-scoped, are left out. `-o json` prints everything.
+- `--within 30d` (or `12h`) lists only those which expire within that time or have expired, for scripts and CI: exit code 1 if there is one, 2 if there is none but something could not be listed, 3 if konmon could not check.
+- The checks `certificate-expires-soon`, `ca-bundle-expires-soon` and `secret-credential-expires-soon` alert on them.
+
 ## Suggesting resource requests
 
 `konmon run` samples the CPU and memory use of every container from the metrics API (`metrics.k8s.io`, served by metrics-server; k3s ships it) once a minute (`--usage-interval`, 0 disables it; then disable `container-memory-near-limit` too, which checks the latest sample). It keeps one row per workload, container and hour: the number of samples, the CPU sum and maximum, and the memory maximum. Rows are pruned with `--retention`. Pods count for their workload: a ReplicaSet's for its Deployment (or Argo Rollout), a CronJob's Jobs for the CronJob. Namespaces konmon does not look into (`-n`, `--exclude-namespace`) are not sampled.

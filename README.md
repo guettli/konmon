@@ -77,6 +77,10 @@ konmon run --db konmon.db --config konmon.yaml --alertmanager-url http://alertma
 konmon findings --db konmon.db --at 2h
 konmon history --db konmon.db -n kube-system pods/coredns-6799fbcd5-abcde
 
+# Which certificates and tokens expire next?
+konmon certs --context prod
+konmon certs --within 30d   # exit code 1 if one expires within 30 days
+
 # How full are the volumes? The fullest first, with the total, and the
 # node disks. With the database of konmon run: when will they be full?
 konmon volumes --context prod
@@ -91,7 +95,7 @@ In a cluster: `kubectl apply -k 'github.com/guettli/konmon/deploy?ref=main'` to 
 
 ## Documentation
 
-- [Using konmon](docs/usage.md): `check`, `findings`, `history`, `volumes`, `suggest-requests`, the database
+- [Using konmon](docs/usage.md): `check`, `findings`, `history`, `volumes`, `certs`, `suggest-requests`, the database
 - [Checks](docs/checks.md): the core checks, and how to write your own in TypeScript
 - [Ignoring findings](docs/config.md): the config file, teaching condition polarity, escalating findings which stay, `konmon triage`
 - [Running in a cluster](docs/deploy.md): manifests, flags, alerts, memory

@@ -54,7 +54,7 @@ func Execute() {
 			os.Exit(int(exit))
 		}
 		fmt.Fprintln(os.Stderr, "Error:", err)
-		if cmd == checkCmd || cmd == volumesCmd {
+		if cmd == checkCmd || cmd == volumesCmd || cmd == certsCmd {
 			// 1 means findings (full volumes) there.
 			os.Exit(int(errCheckFailed))
 		}
