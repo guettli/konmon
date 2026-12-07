@@ -43,9 +43,10 @@ func TestTrends(t *testing.T) {
 	}
 }
 
-func series(pvc, uid string, now time.Time, used func(h int) uint64) []store.VolumeSample {
+// series is a sample every hour for 72 hours; used gets the hours ago.
+func series(pvc, uid string, now time.Time, used func(h uint64) uint64) []store.VolumeSample {
 	var out []store.VolumeSample
-	for h := 72; h >= 0; h-- {
+	for h := uint64(72); h <= 72; h-- {
 		s := sample(pvc, now.Add(-time.Duration(h)*time.Hour), used(h), 1000000)
 		s.UID = uid
 		out = append(out, s)
@@ -58,19 +59,19 @@ func TestTrendsNotSteady(t *testing.T) {
 	now := time.Date(2026, 1, 4, 0, 0, 0, 0, time.UTC)
 	var samples []store.VolumeSample
 	// A one-off copy of 100 KB 36 hours ago.
-	samples = append(samples, series("copy", "", now, func(h int) uint64 {
+	samples = append(samples, series("copy", "", now, func(h uint64) uint64 {
 		if h < 36 {
 			return 200000
 		}
 		return 100000
 	})...)
 	// Grew steadily, stopped 20 hours ago (retention reached).
-	samples = append(samples, series("plateau", "", now, func(h int) uint64 {
-		return uint64(100000 + 1000*(72-max(h, 20)))
+	samples = append(samples, series("plateau", "", now, func(h uint64) uint64 {
+		return 100000 + 1000*(72-max(h, 20))
 	})...)
 	// Log rotation: grows 2 KB an hour, cut every 6 hours.
-	samples = append(samples, series("sawtooth", "", now, func(h int) uint64 {
-		return uint64(100000 + 2000*(h%6))
+	samples = append(samples, series("sawtooth", "", now, func(h uint64) uint64 {
+		return 100000 + 2000*(h%6)
 	})...)
 	got := Trends(samples, now, 72*time.Hour)
 	for _, pvc := range []string{"copy", "plateau", "sawtooth"} {
@@ -85,12 +86,12 @@ func TestTrendsNotSteady(t *testing.T) {
 func TestTrendsRecreated(t *testing.T) {
 	now := time.Date(2026, 1, 4, 0, 0, 0, 0, time.UTC)
 	var samples []store.VolumeSample
-	for _, s := range series("data", "old", now, func(h int) uint64 { return 900000 }) {
+	for _, s := range series("data", "old", now, func(uint64) uint64 { return 900000 }) {
 		if s.At.Before(now.Add(-30 * time.Hour)) {
 			samples = append(samples, s)
 		}
 	}
-	for _, s := range series("data", "new", now, func(h int) uint64 { return uint64(1000 * (72 - h)) }) {
+	for _, s := range series("data", "new", now, func(h uint64) uint64 { return 1000 * (72 - h) }) {
 		if !s.At.Before(now.Add(-30 * time.Hour)) {
 			samples = append(samples, s)
 		}
