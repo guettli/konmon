@@ -334,6 +334,7 @@ func run(ctx context.Context) error {
 	}
 
 	var volumes *volumestats.Collector
+	var volHistory *volumeHistory
 	var core corev1client.CoreV1Interface
 	if engine.UsesVolumeStats() {
 		core, err = corev1client.NewForConfig(config)
@@ -341,6 +342,13 @@ func run(ctx context.Context) error {
 			return err
 		}
 		volumes = &volumestats.Collector{Client: core.RESTClient(), MaxAge: 3*runOpts.volumeStatsInterval + time.Minute}
+		pvcs := schema.GroupResource{Resource: "persistentvolumeclaims"}
+		volHistory = &volumeHistory{st: st, uidOf: func(k checks.VolumeKey) string {
+			if obj, _ := watcher.Get(pvcs, k.Namespace, k.PVC); obj != nil {
+				return string(obj.GetUID())
+			}
+			return ""
+		}}
 	}
 
 	var secrets *credentials.Collector
@@ -400,7 +408,7 @@ func run(ctx context.Context) error {
 		ExcludeNamespaces: runOpts.checks.excludeNamespaces,
 		StoreType:         storeType(engine),
 		HistoryWindow:     runOpts.historyWindow,
-		VolumeStats:       volumeStatsFunc(volumes),
+		VolumeStats:       volumeStatsFunc(volumes, volHistory),
 		NodeDisks:         nodeDisksFunc(volumes),
 		ContainerUsage:    containerUsageFunc(containers),
 		Credentials:       credentialsFunc(secrets),
@@ -440,7 +448,7 @@ func run(ctx context.Context) error {
 	}
 	if volumes != nil {
 		g.Go(func() error {
-			return collectVolumeStats(ctx, volumes, core, runOpts.volumeStatsNodes, runOpts.volumeStatsInterval, log)
+			return collectVolumeStats(ctx, volumes, volHistory, core, runOpts.volumeStatsNodes, runOpts.volumeStatsInterval, log)
 		})
 	}
 	if secrets != nil {

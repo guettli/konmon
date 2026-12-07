@@ -102,6 +102,16 @@ declare module "konmon" {
     readonly inodes?: number;
     readonly inodesUsed?: number;
     readonly inodesFree?: number;
+    /**
+     * The growth of the used bytes per day (negative: shrinks), a line
+     * through the hourly samples of the last 3 days; only with konmon run,
+     * after a day of samples.
+     */
+    readonly growthBytesPerDay?: number;
+    /** The first sample of the growth. */
+    readonly growthSince?: Date;
+    /** When the volume is full at this growth; not set if it does not grow. */
+    readonly fullAt?: Date;
   }
 
   /**

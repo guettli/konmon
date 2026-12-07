@@ -306,6 +306,13 @@ func (rt *jsRuntime) newContextBase(lc *loadedCheck) *goja.Object {
 		o := vm.NewObject()
 		must(o.Set("node", st.Node))
 		must(o.Set("pod", st.Pod))
+		if st.Trend != nil {
+			must(o.Set("growthBytesPerDay", st.Trend.BytesPerDay))
+			must(o.Set("growthSince", rt.newDate(st.Trend.Since)))
+			if !st.Trend.FullAt.IsZero() {
+				must(o.Set("fullAt", rt.newDate(st.Trend.FullAt)))
+			}
+		}
 		must(o.Set("volume", st.Volume))
 		must(o.Set("time", rt.newDate(st.Time)))
 		for name, v := range map[string]*uint64{
