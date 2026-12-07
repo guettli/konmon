@@ -23,8 +23,11 @@ type Cert struct {
 // Parse returns the certificates in data: PEM (one or more CERTIFICATE
 // blocks; other blocks, private keys included, are skipped), base64 of PEM
 // (as in a caBundle or a kubeconfig's certificate-authority-data), or one
-// DER certificate. Data which holds none returns nil.
+// DER certificate. Data which holds none, or more than 1 MiB, returns nil.
 func Parse(data []byte) []Cert {
+	if len(data) > 1<<20 {
+		return nil
+	}
 	if certs := parsePEM(data); certs != nil {
 		return certs
 	}

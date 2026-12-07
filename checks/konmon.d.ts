@@ -178,7 +178,7 @@ declare module "konmon" {
     containerUsage(pod: KubeObject): PodUsage | null;
     /**
      * The certificates in data: PEM (CERTIFICATE blocks; other blocks are
-     * skipped), base64 of PEM (a caBundle) or DER. [] if there is none.
+     * skipped) or base64 of PEM or DER (a caBundle). [] if there is none.
      */
     certificates(data: string | null | undefined): Certificate[];
     /** Debug logging (konmon --log-level debug). */

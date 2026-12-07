@@ -355,10 +355,12 @@ func (rt *jsRuntime) newContextBase(lc *loadedCheck) *goja.Object {
 		return o
 	})
 	rt.set(ctx, "certificates", func(data goja.Value) goja.Value {
-		if data == nil || goja.IsUndefined(data) || goja.IsNull(data) {
-			return vm.NewArray()
-		}
 		var vals []any
+		if data == nil || goja.IsUndefined(data) || goja.IsNull(data) {
+			a := vm.NewArray()
+			rt.freeze(a)
+			return a
+		}
 		for _, c := range certs.Parse([]byte(data.String())) {
 			o := vm.NewObject()
 			must(o.Set("subject", c.Subject))
