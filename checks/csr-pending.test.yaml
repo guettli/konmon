@@ -1,0 +1,199 @@
+check: csr-pending
+cases:
+  - name: kubelet serving certificate waits for approval
+    resource: certificatesigningrequests.certificates.k8s.io
+    now: 2026-01-01T00:10:00Z
+    object:
+      metadata: {name: csr-abc12, creationTimestamp: "2026-01-01T00:00:00Z"}
+      spec: {signerName: kubernetes.io/kubelet-serving, username: "system:node:worker-1"}
+    expect:
+      - message: "not approved (signer kubernetes.io/kubelet-serving)"
+        since: "2026-01-01T00:00:00Z"
+        details: {signer: kubernetes.io/kubelet-serving, requester: "system:node:worker-1"}
+
+  - name: new, within 5 minutes
+    resource: certificatesigningrequests.certificates.k8s.io
+    now: 2026-01-01T00:04:00Z
+    object:
+      metadata: {name: csr-abc12, creationTimestamp: "2026-01-01T00:00:00Z"}
+      spec: {signerName: kubernetes.io/kubelet-serving, username: "system:node:worker-1"}
+    expect: []
+
+  - name: approved and issued
+    resource: certificatesigningrequests.certificates.k8s.io
+    now: 2026-01-01T00:10:00Z
+    object:
+      metadata: {name: csr-abc12, creationTimestamp: "2026-01-01T00:00:00Z"}
+      spec: {signerName: kubernetes.io/kube-apiserver-client-kubelet, username: "system:node:worker-1"}
+      status:
+        conditions: [{type: Approved, status: "True", lastTransitionTime: "2026-01-01T00:00:01Z"}]
+        certificate: LS0tLS1CRUdJTg==
+    expect: []
+
+  - name: approved, not signed
+    resource: certificatesigningrequests.certificates.k8s.io
+    now: 2026-01-01T00:10:00Z
+    object:
+      metadata: {name: my-app, creationTimestamp: "2026-01-01T00:00:00Z"}
+      spec: {signerName: example.com/my-signer, username: alice}
+      status:
+        conditions: [{type: Approved, status: "True", lastTransitionTime: "2026-01-01T00:02:00Z"}]
+    expect:
+      - message: "approved, but no certificate (signer example.com/my-signer)"
+        since: "2026-01-01T00:02:00Z"
+        details: {signer: example.com/my-signer, requester: alice}
+
+  - name: approved recently, not signed yet
+    resource: certificatesigningrequests.certificates.k8s.io
+    now: 2026-01-01T00:10:00Z
+    object:
+      metadata: {name: my-app, creationTimestamp: "2026-01-01T00:00:00Z"}
+      spec: {signerName: example.com/my-signer, username: alice}
+      status:
+        conditions: [{type: Approved, status: "True", lastTransitionTime: "2026-01-01T00:08:00Z"}]
+    expect: []
+
+  - name: denied is reported by the conditions check
+    resource: certificatesigningrequests.certificates.k8s.io
+    now: 2026-01-01T00:10:00Z
+    object:
+      metadata: {name: my-app, creationTimestamp: "2026-01-01T00:00:00Z"}
+      spec: {signerName: example.com/my-signer, username: alice}
+      status:
+        conditions: [{type: Denied, status: "True"}]
+    expect: []
+
+  - name: failed is reported by the conditions check
+    resource: certificatesigningrequests.certificates.k8s.io
+    now: 2026-01-01T00:10:00Z
+    object:
+      metadata: {name: my-app, creationTimestamp: "2026-01-01T00:00:00Z"}
+      spec: {signerName: example.com/my-signer, username: alice}
+      status:
+        conditions:
+          - {type: Approved, status: "True", lastTransitionTime: "2026-01-01T00:00:01Z"}
+          - {type: Failed, status: "True", reason: SignerValidationFailure}
+    expect: []
+
+  - name: disabled
+    resource: certificatesigningrequests.certificates.k8s.io
+    now: 2026-01-01T00:10:00Z
+    params: {olderThanSeconds: 0}
+    object:
+      metadata: {name: csr-abc12, creationTimestamp: "2026-01-01T00:00:00Z"}
+      spec: {signerName: kubernetes.io/kubelet-serving, username: "system:node:worker-1"}
+    expect: []
+
+  - name: the oldest waiting request of a requester is reported, with the number of newer ones
+    resource: certificatesigningrequests.certificates.k8s.io
+    now: 2026-01-01T01:00:00Z
+    object:
+      metadata: {name: csr-a, uid: a, creationTimestamp: "2026-01-01T00:00:00Z"}
+      spec: {signerName: kubernetes.io/kubelet-serving, username: "system:node:worker-1"}
+    related:
+      - resource: certificatesigningrequests.certificates.k8s.io
+        object:
+          metadata: {name: csr-b, uid: b, creationTimestamp: "2026-01-01T00:15:00Z"}
+          spec: {signerName: kubernetes.io/kubelet-serving, username: "system:node:worker-1"}
+      - resource: certificatesigningrequests.certificates.k8s.io
+        object:
+          metadata: {name: csr-c, uid: c, creationTimestamp: "2026-01-01T00:30:00Z"}
+          spec: {signerName: kubernetes.io/kubelet-serving, username: "system:node:worker-1"}
+      - resource: certificatesigningrequests.certificates.k8s.io
+        object:
+          metadata: {name: csr-other-node, uid: d, creationTimestamp: "2025-12-31T23:00:00Z"}
+          spec: {signerName: kubernetes.io/kubelet-serving, username: "system:node:worker-2"}
+      - resource: certificatesigningrequests.certificates.k8s.io
+        object:
+          metadata: {name: csr-approved, uid: e, creationTimestamp: "2025-12-31T23:00:00Z"}
+          spec: {signerName: kubernetes.io/kubelet-serving, username: "system:node:worker-1"}
+          status: {conditions: [{type: Approved, status: "True"}], certificate: LS0tLS1CRUdJTg==}
+    expect:
+      - message: "not approved (signer kubernetes.io/kubelet-serving)"
+        since: "2026-01-01T00:00:00Z"
+        details: {signer: kubernetes.io/kubelet-serving, requester: "system:node:worker-1", newerRequests: "2"}
+
+  - name: a newer waiting request of a requester is not reported
+    resource: certificatesigningrequests.certificates.k8s.io
+    now: 2026-01-01T01:00:00Z
+    object:
+      metadata: {name: csr-b, uid: b, creationTimestamp: "2026-01-01T00:15:00Z"}
+      spec: {signerName: kubernetes.io/kubelet-serving, username: "system:node:worker-1"}
+    related:
+      - resource: certificatesigningrequests.certificates.k8s.io
+        object:
+          metadata: {name: csr-a, uid: a, creationTimestamp: "2026-01-01T00:00:00Z"}
+          spec: {signerName: kubernetes.io/kubelet-serving, username: "system:node:worker-1"}
+    expect: []
+
+  - name: approved with only lastUpdateTime
+    resource: certificatesigningrequests.certificates.k8s.io
+    now: 2026-01-01T00:10:00Z
+    object:
+      metadata: {name: my-app, creationTimestamp: "2026-01-01T00:00:00Z"}
+      spec: {signerName: example.com/my-signer}
+      status:
+        conditions: [{type: Approved, status: "True", lastUpdateTime: "2026-01-01T00:01:00Z"}]
+    expect:
+      - message: "approved, but no certificate (signer example.com/my-signer)"
+        since: "2026-01-01T00:01:00Z"
+        details: {signer: example.com/my-signer}
+
+  - name: approved without times, since creation
+    resource: certificatesigningrequests.certificates.k8s.io
+    now: 2026-01-01T00:10:00Z
+    object:
+      metadata: {name: my-app, creationTimestamp: "2026-01-01T00:00:00Z"}
+      spec: {signerName: example.com/my-signer, username: alice}
+      status:
+        conditions: [{type: Approved, status: "True"}]
+    expect:
+      - message: "approved, but no certificate (signer example.com/my-signer)"
+        since: "2026-01-01T00:00:00Z"
+        details: {signer: example.com/my-signer, requester: alice}
+
+  - name: exactly at the threshold
+    resource: certificatesigningrequests.certificates.k8s.io
+    now: 2026-01-01T00:05:00Z
+    object:
+      metadata: {name: csr-abc12, creationTimestamp: "2026-01-01T00:00:00Z"}
+      spec: {signerName: kubernetes.io/kubelet-serving, username: "system:node:worker-1"}
+    expect: []
+
+  - name: a shorter threshold
+    resource: certificatesigningrequests.certificates.k8s.io
+    now: 2026-01-01T00:02:00Z
+    params: {olderThanSeconds: 60}
+    object:
+      metadata: {name: csr-abc12, creationTimestamp: "2026-01-01T00:00:00Z"}
+      spec: {signerName: kubernetes.io/kubelet-serving, username: "system:node:worker-1"}
+    expect:
+      - message: "not approved (signer kubernetes.io/kubelet-serving)"
+        since: "2026-01-01T00:00:00Z"
+        details: {signer: kubernetes.io/kubelet-serving, requester: "system:node:worker-1"}
+
+  - name: in deletion
+    resource: certificatesigningrequests.certificates.k8s.io
+    now: 2026-01-01T00:10:00Z
+    object:
+      metadata: {name: csr-abc12, creationTimestamp: "2026-01-01T00:00:00Z", deletionTimestamp: "2026-01-01T00:09:00Z"}
+      spec: {signerName: kubernetes.io/kubelet-serving, username: "system:node:worker-1"}
+    expect: []
+
+  - name: failed without approval is reported by the conditions check
+    resource: certificatesigningrequests.certificates.k8s.io
+    now: 2026-01-01T00:10:00Z
+    object:
+      metadata: {name: my-app, creationTimestamp: "2026-01-01T00:00:00Z"}
+      spec: {signerName: example.com/my-signer, username: alice}
+      status:
+        conditions: [{type: Failed, status: "True", reason: SignerValidationFailure}]
+    expect: []
+
+  - name: without creationTimestamp
+    resource: certificatesigningrequests.certificates.k8s.io
+    now: 2026-01-01T00:10:00Z
+    object:
+      metadata: {name: csr-abc12}
+      spec: {signerName: kubernetes.io/kubelet-serving, username: "system:node:worker-1"}
+    expect: []

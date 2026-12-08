@@ -614,3 +614,13 @@ cases:
           - {type: Pending, status: "True"}
     expect:
       - {condition: Pending}
+
+  - name: denied CertificateSigningRequest is reported (csr-pending leaves it to this check)
+    resource: certificatesigningrequests.certificates.k8s.io
+    object:
+      metadata: {name: my-app}
+      spec: {signerName: example.com/my-signer, username: alice}
+      status:
+        conditions: [{type: Denied, status: "True", reason: AdminDenied}]
+    expect:
+      - {condition: Denied}
