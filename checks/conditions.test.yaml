@@ -464,6 +464,38 @@ cases:
           - {type: RollingUpdate, status: "False"}
     expect: []
 
+  - name: Keycloak reports the update strategy of the last update
+    resource: keycloaks.k8s.keycloak.org
+    object:
+      metadata: {name: kc, namespace: keycloak}
+      status:
+        conditions:
+          - {type: Ready, status: "True"}
+          - {type: HasErrors, status: "False"}
+          - {type: RollingUpdate, status: "False"}
+          - {type: RecreateUpdateUsed, status: "False", message: Image unchanged.}
+    expect: []
+
+  - name: Keycloak after a recreate update
+    resource: keycloaks.k8s.keycloak.org
+    object:
+      metadata: {name: kc, namespace: keycloak}
+      status:
+        conditions:
+          - {type: Ready, status: "True"}
+          - {type: RecreateUpdateUsed, status: "True", message: Image changed}
+    expect: []
+
+  - name: Keycloak before its first update
+    resource: keycloaks.k8s.keycloak.org
+    object:
+      metadata: {name: kc, namespace: keycloak}
+      status:
+        conditions:
+          - {type: Ready, status: "True"}
+          - {type: RecreateUpdateUsed, status: "Unknown"}
+    expect: []
+
   - name: Keycloak during a rolling update
     resource: keycloaks.k8s.keycloak.org
     object:
