@@ -15,6 +15,10 @@ const typesToSkip = [
   "LoadBalancerAttachedToNetwork",
   "NetworkAttached",
   "PodReadyToStartContainers", // completed pods have "False".
+  // k8s.keycloak.org: which update strategy the operator used in the last
+  // update (False: rolling, True: recreate, Unknown: no update yet).
+  // Information, not health.
+  "RecreateUpdateUsed",
   "RefVersionsUpToDate", // happens during api version transition.
   // PersistentVolumeClaims (newer Kubernetes): False while a Pod uses the
   // claim; True only says that none does. Found by the e2e test on kind.
