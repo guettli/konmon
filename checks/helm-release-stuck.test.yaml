@@ -1,0 +1,135 @@
+check: helm-release-stuck
+cases:
+  - name: upgrade interrupted
+    resource: secrets
+    now: 2026-01-01T01:00:00Z
+    object:
+      metadata:
+        name: sh.helm.release.v1.web.v3
+        namespace: shop
+        creationTimestamp: "2026-01-01T00:00:00Z"
+        labels: {owner: helm, name: web, version: "3", status: pending-upgrade, modifiedAt: "1767225600"}
+    related:
+      - resource: secrets
+        object:
+          metadata:
+            name: sh.helm.release.v1.web.v2
+            namespace: shop
+            labels: {owner: helm, name: web, version: "2", status: deployed}
+    expect:
+      - message: "Helm release web: revision 3 is pending-upgrade; helm was interrupted? Further upgrades fail until it is rolled back"
+        since: "2026-01-01T00:00:00Z"
+        details: {release: web, revision: "3"}
+
+  - name: pending, still within the time
+    resource: secrets
+    now: 2026-01-01T00:10:00Z
+    object:
+      metadata:
+        name: sh.helm.release.v1.web.v3
+        namespace: shop
+        creationTimestamp: "2026-01-01T00:00:00Z"
+        labels: {owner: helm, name: web, version: "3", status: pending-install}
+    expect: []
+
+  - name: pending, the time from createdAt
+    resource: secrets
+    now: 2026-01-01T01:00:00Z
+    object:
+      metadata:
+        name: sh.helm.release.v1.web.v1
+        namespace: shop
+        creationTimestamp: "2026-01-01T00:59:00Z"
+        labels: {owner: helm, name: web, version: "1", status: pending-install, createdAt: "1767225600"}
+    expect:
+      - message: "Helm release web: revision 1 is pending-install; helm was interrupted? Further upgrades fail until it is rolled back"
+        since: "2026-01-01T00:00:00Z"
+        details: {release: web, revision: "1"}
+
+  - name: newest revision failed
+    resource: secrets
+    now: 2026-01-01T01:00:00Z
+    object:
+      metadata:
+        name: sh.helm.release.v1.web.v10
+        namespace: shop
+        creationTimestamp: "2026-01-01T00:00:00Z"
+        labels: {owner: helm, name: web, version: "10", status: failed}
+    related:
+      - resource: secrets
+        object:
+          metadata: {name: sh.helm.release.v1.web.v9, namespace: shop, labels: {owner: helm, name: web, version: "9", status: deployed}}
+    expect:
+      - message: "Helm release web: revision 10 failed"
+        since: "2026-01-01T00:00:00Z"
+        details: {release: web, revision: "10"}
+
+  - name: a failed revision fixed by a later upgrade (10 > 9, not as text)
+    resource: secrets
+    now: 2026-01-01T01:00:00Z
+    object:
+      metadata:
+        name: sh.helm.release.v1.web.v9
+        namespace: shop
+        labels: {owner: helm, name: web, version: "9", status: failed}
+    related:
+      - resource: secrets
+        object:
+          metadata: {name: sh.helm.release.v1.web.v10, namespace: shop, labels: {owner: helm, name: web, version: "10", status: deployed}}
+    expect: []
+
+  - name: the same release name in another namespace does not count
+    resource: secrets
+    now: 2026-01-01T01:00:00Z
+    object:
+      metadata:
+        name: sh.helm.release.v1.web.v1
+        namespace: shop
+        creationTimestamp: "2026-01-01T00:00:00Z"
+        labels: {owner: helm, name: web, version: "1", status: failed}
+    related:
+      - resource: secrets
+        object:
+          metadata: {name: sh.helm.release.v1.web.v2, namespace: other, labels: {owner: helm, name: web, version: "2", status: deployed}}
+    expect:
+      - message: "Helm release web: revision 1 failed"
+        since: "2026-01-01T00:00:00Z"
+        details: {release: web, revision: "1"}
+
+  - name: configmap driver
+    resource: configmaps
+    now: 2026-01-01T01:00:00Z
+    object:
+      metadata:
+        name: sh.helm.release.v1.web.v2
+        namespace: shop
+        creationTimestamp: "2026-01-01T00:00:00Z"
+        labels: {owner: helm, name: web, version: "2", status: uninstalling}
+    expect:
+      - message: "Helm release web: revision 2 is uninstalling; helm was interrupted? Further upgrades fail until it is rolled back"
+        since: "2026-01-01T00:00:00Z"
+        details: {release: web, revision: "2"}
+
+  - name: deployed and superseded are fine
+    resource: secrets
+    object:
+      metadata: {name: sh.helm.release.v1.web.v2, namespace: shop, labels: {owner: helm, name: web, version: "2", status: deployed}}
+    expect: []
+
+  - name: not a Helm release
+    resource: secrets
+    object:
+      metadata: {name: x, namespace: shop, labels: {status: failed, name: web, version: "1"}}
+    expect: []
+
+  - name: pending disabled
+    resource: secrets
+    now: 2026-01-01T01:00:00Z
+    params: {pendingSeconds: 0}
+    object:
+      metadata:
+        name: sh.helm.release.v1.web.v3
+        namespace: shop
+        creationTimestamp: "2026-01-01T00:00:00Z"
+        labels: {owner: helm, name: web, version: "3", status: pending-upgrade}
+    expect: []
