@@ -81,6 +81,9 @@ type Watcher struct {
 	// skipped: types which may not be watched (probe failed), with the
 	// error of the last probe.
 	skipped map[schema.GroupResource]error
+	// serverVersion: the gitVersion of the API server, from the last
+	// discovery.
+	serverVersion string
 	// kinds: the kind of every discovered type, for the objects of the
 	// metadata API, which do not carry it.
 	kinds map[schema.GroupVersionResource]string
@@ -408,6 +411,14 @@ func (w *Watcher) Get(gr schema.GroupResource, namespace, name string) (obj *uns
 	return u, true
 }
 
+// ServerVersion returns the gitVersion of the API server (e.g.
+// "v1.36.1+k3s1") from the last discovery; "" if it is not known.
+func (w *Watcher) ServerVersion() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.serverVersion
+}
+
 // Available returns the types whose informers have synced.
 func (w *Watcher) Available() []schema.GroupVersionResource {
 	w.mu.Lock()
@@ -608,6 +619,14 @@ func (w *Watcher) refresh(ctx context.Context) error {
 	gvrs, _, partialErr, err := w.discover()
 	if err != nil {
 		return err
+	}
+	// An upgrade of the control plane changes it.
+	if v, err := w.Discovery.ServerVersion(); err != nil {
+		w.Log.Warn("cannot read the version of the API server", "err", err)
+	} else {
+		w.mu.Lock()
+		w.serverVersion = v.GitVersion
+		w.mu.Unlock()
 	}
 	partial := partialErr != nil
 	wanted := make(map[schema.GroupResource]schema.GroupVersionResource, len(gvrs))

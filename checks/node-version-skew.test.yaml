@@ -1,0 +1,70 @@
+check: node-version-skew
+cases:
+  - name: same version
+    resource: nodes
+    serverVersion: v1.36.1+k3s1
+    object:
+      metadata: {name: n1}
+      status: {nodeInfo: {kubeletVersion: v1.36.1+k3s1}}
+    expect: []
+
+  - name: three minor versions older is supported
+    resource: nodes
+    serverVersion: v1.36.1
+    object:
+      metadata: {name: n1}
+      status: {nodeInfo: {kubeletVersion: v1.33.5}}
+    expect: []
+
+  - name: four minor versions older
+    resource: nodes
+    serverVersion: v1.36.1
+    object:
+      metadata: {name: n1}
+      status: {nodeInfo: {kubeletVersion: v1.32.9-eks-1234}}
+    expect:
+      - message: "kubelet v1.32.9-eks-1234 is 4 minor versions older than the API server v1.36.1: at most 3 are supported"
+        details: {kubeletVersion: v1.32.9-eks-1234, serverVersion: v1.36.1}
+
+  - name: before 1.28 two minor versions
+    resource: nodes
+    serverVersion: v1.27.3
+    object:
+      metadata: {name: n1}
+      status: {nodeInfo: {kubeletVersion: v1.24.0}}
+    expect:
+      - message: "kubelet v1.24.0 is 3 minor versions older than the API server v1.27.3: at most 2 are supported"
+        details: {kubeletVersion: v1.24.0, serverVersion: v1.27.3}
+
+  - name: kubelet newer than the API server
+    resource: nodes
+    serverVersion: v1.35.2
+    object:
+      metadata: {name: n1}
+      status: {nodeInfo: {kubeletVersion: v1.36.0}}
+    expect:
+      - message: "kubelet v1.36.0 is newer than the API server v1.35.2: not supported"
+        details: {kubeletVersion: v1.36.0, serverVersion: v1.35.2}
+
+  - name: a newer patch version is fine
+    resource: nodes
+    serverVersion: v1.36.0
+    object:
+      metadata: {name: n1}
+      status: {nodeInfo: {kubeletVersion: v1.36.4}}
+    expect: []
+
+  - name: unknown kubelet version (virtual kubelet)
+    resource: nodes
+    serverVersion: v1.36.0
+    object:
+      metadata: {name: vk}
+      status: {nodeInfo: {kubeletVersion: "vk-1.2"}}
+    expect: []
+
+  - name: the API server version is not known yet
+    resource: nodes
+    object:
+      metadata: {name: n1}
+      status: {nodeInfo: {kubeletVersion: v1.36.4}}
+    expectError: not known yet

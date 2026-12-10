@@ -177,6 +177,12 @@ func (rt *jsRuntime) newContextBase(lc *loadedCheck) *goja.Object {
 	vm := rt.vm
 	ctx := vm.NewObject()
 	rt.set(ctx, "params", wrap(vm, lc.def.Params))
+	rt.set(ctx, "serverVersion", func() string {
+		if rt.snap.serverVersion == "" {
+			rt.throwUncovered(errors.New("the version of the API server is not known yet"))
+		}
+		return rt.snap.serverVersion
+	})
 	rt.set(ctx, "has", func(resource string) bool {
 		gr := rt.resource(lc, resource)
 		if err := rt.snap.pendingErr(gr); err != nil {

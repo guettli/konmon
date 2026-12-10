@@ -18,6 +18,7 @@ import (
 	"github.com/spf13/pflag"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/discovery"
 	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/metadata"
 	"k8s.io/klog/v2"
@@ -275,6 +276,13 @@ func runChecks(ctx context.Context, o *checkOptions, only []string) (*checkRun, 
 	}
 
 	snap := checks.NewSnapshot(snapItems, listed.Available)
+	if disc, err := discovery.NewDiscoveryClientForConfig(config); err == nil {
+		if v, err := disc.ServerVersion(); err == nil {
+			snap.SetServerVersion(v.GitVersion)
+		} else {
+			log.Warn("cannot read the version of the API server", "err", err)
+		}
+	}
 	for gvr, namespaces := range listed.PerNamespace {
 		snap.SetPartial(gvr.GroupResource(), namespaces)
 	}

@@ -194,6 +194,12 @@ declare module "konmon" {
      */
     get(resource: string, namespace: string | null, name: string): KubeObject | null;
     list(resource: string, options?: ListOptions): KubeObject[];
+    /**
+     * The version of the API server, its gitVersion (e.g. "v1.36.1+k3s1").
+     * Throws if it is not known yet: the previous findings of the object
+     * stay.
+     */
+    serverVersion(): string;
     /** Whether a resource type is available (e.g. an optional CRD). */
     has(resource: string): boolean;
     /**

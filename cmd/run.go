@@ -422,6 +422,7 @@ func run(ctx context.Context) error {
 		NodeDisks:         nodeDisksFunc(volumes),
 		ContainerUsage:    containerUsageFunc(containers),
 		Credentials:       credentialsFunc(secrets),
+		ServerVersion:     watcher.ServerVersion,
 		StoreRevisions: func(gr schema.GroupResource) bool {
 			return runOpts.revisions && !noRevisions(gr)
 		},
