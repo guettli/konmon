@@ -206,7 +206,10 @@ declare module "konmon" {
      * When konmon saw the Node (by name) come back with a new boot ID
      * (status.nodeInfo.bootID): its reboots, oldest first, as far back as
      * the database keeps them; [] if none was seen. null if not known
-     * (konmon check without --use-db). Needs uses: ["node-boots"].
+     * (konmon check without --use-db). Throws if they could not be read:
+     * the previous findings of the object stay. Reboots while konmon was
+     * not running count as one (or none, if the Node came back with the
+     * same boot); they are kept for --retention. Needs uses: ["node-boots"].
      */
     nodeReboots(node: string): Date[] | null;
     /** Whether a resource type is available (e.g. an optional CRD). */

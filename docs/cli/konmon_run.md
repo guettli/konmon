@@ -46,7 +46,7 @@ konmon run [flags]
   -n, --namespace strings                   Namespaces to look into. Objects of other namespaces are not stored and not checked, so a check cannot read them either; cluster-scoped objects are always looked into. konmon still watches all namespaces: the permissions it needs do not change. Comma-separated, glob patterns allowed. Default: all namespaces.
       --no-revisions-for strings            Resource types (resource.group, globs allowed) to store without revisions.
       --resend-resolved duration            How long resolved alerts are re-sent to Alertmanager. (default 15m0s)
-      --retention duration                  How long to keep history (revisions, condition changes, resolved findings, deleted objects). 0 keeps everything. (default 720h0m0s)
+      --retention duration                  How long to keep history (revisions, condition changes, resolved findings, deleted objects, Node reboots). 0 keeps everything. (default 720h0m0s)
       --revisions                           Store a compressed copy of every changed object, not only the latest version. (default true)
       --usage-interval duration             Time between two samples of container CPU and memory use from the metrics API (metrics-server), kept as hourly buckets for 'konmon suggest-requests', and the latest for checks which use container-usage (container-memory-near-limit). 0 disables it; then disable those checks too. (default 1m0s)
       --volume-stats-interval duration      Time between two reads of the volume usage from the kubelets (summary API via the API server, needs get on nodes/proxy), for checks which use volume-stats (pvc-almost-full). 0 disables it; then disable those checks too. (default 1m0s)

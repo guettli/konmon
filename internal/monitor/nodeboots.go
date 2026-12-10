@@ -2,6 +2,7 @@ package monitor
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"time"
 
@@ -22,9 +23,9 @@ func bootOf(it checks.Item) (b store.NodeBoot, ok bool) {
 	return b, b.BootID != "" && b.NodeUID != ""
 }
 
-// NodeReboots returns the reboots of the Nodes in items, by name: when a
-// boot ID after the first was seen. A Node replaced by one of the same
-// name (another uid) starts anew.
+// NodeReboots returns the reboots of the Nodes in items, by name: when
+// konmon saw a new boot ID. A Node replaced by one of the same name
+// (another uid) starts anew.
 func NodeReboots(boots map[string][]store.NodeBoot, items []checks.Item) map[string][]time.Time {
 	result := map[string][]time.Time{}
 	for _, it := range items {
@@ -32,10 +33,11 @@ func NodeReboots(boots map[string][]store.NodeBoot, items []checks.Item) map[str
 		if !ok {
 			continue
 		}
-		seen := boots[b.NodeUID]
 		times := []time.Time{}
-		for i := 1; i < len(seen); i++ {
-			times = append(times, seen[i].FirstSeen)
+		for _, x := range boots[b.NodeUID] {
+			if x.Reboot {
+				times = append(times, x.FirstSeen)
+			}
 		}
 		result[b.Node] = times
 	}
@@ -43,7 +45,9 @@ func NodeReboots(boots map[string][]store.NodeBoot, items []checks.Item) map[str
 }
 
 // nodeReboots records new boot IDs of the Nodes in items (seen at now) and
-// returns the reboots, see NodeReboots.
+// returns the reboots, see NodeReboots. If the store cannot be written,
+// the new boots count anyway (and are written next time): a reboot loop
+// must not look over because the disk is full.
 func (m *Monitor) nodeReboots(ctx context.Context, now time.Time, items []checks.Item) (map[string][]time.Time, error) {
 	if m.boots == nil {
 		boots, err := m.store.NodeBoots(ctx)
@@ -59,15 +63,20 @@ func (m *Monitor) nodeReboots(ctx context.Context, now time.Time, items []checks
 			continue
 		}
 		b.FirstSeen = now
+		b.Reboot = len(m.boots[b.NodeUID]) > 0
 		added = append(added, b)
 	}
-	if len(added) > 0 {
-		if err := m.store.Update(ctx, func(tx *store.Tx) error { return tx.AddNodeBoots(now, added) }); err != nil {
-			return nil, err
-		}
-		for _, b := range added {
-			m.boots[b.NodeUID] = append(m.boots[b.NodeUID], b)
-		}
+	if len(added) == 0 {
+		return NodeReboots(m.boots, items), nil
 	}
-	return NodeReboots(m.boots, items), nil
+	err := m.store.Update(ctx, func(tx *store.Tx) error { return tx.AddNodeBoots(now, added) })
+	boots := m.boots
+	if err != nil {
+		m.cfg.Log.Warn("cannot record the boots of Nodes; trying again", "err", err)
+		boots = maps.Clone(m.boots)
+	}
+	for _, b := range added {
+		boots[b.NodeUID] = append(slices.Clone(boots[b.NodeUID]), b)
+	}
+	return NodeReboots(boots, items), nil
 }

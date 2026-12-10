@@ -44,7 +44,8 @@ type Snapshot struct {
 	// serverVersions: see SetServerVersions; empty if not known.
 	serverVersions []string
 	// nodeReboots: see SetNodeReboots; nil if not known.
-	nodeReboots map[string][]time.Time
+	nodeReboots       map[string][]time.Time
+	nodeRebootsFailed bool
 }
 
 type nameKey struct {

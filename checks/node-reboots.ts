@@ -6,7 +6,8 @@
 // konmon run records the boot ID of every Node (status.nodeInfo.bootID);
 // a new one is a reboot, at the time konmon saw it. konmon check reads them
 // with --use-db; without it the check does not run. Virtual kubelets have
-// no boot ID.
+// no boot ID. Reboots while konmon was not running count as one; they are
+// kept for --retention.
 import { defineCheck } from "konmon";
 
 export default defineCheck({
@@ -29,7 +30,7 @@ export default defineCheck({
     if (recent.length < limit) return [];
     return [
       {
-        message: `the Node rebooted at least ${limit} times within ${hours} hours`,
+        message: `the Node rebooted at least ${limit} times within ${hours}h`,
         since: recent[0],
         details: { reboots: recent.length, lastReboot: recent[recent.length - 1].toISOString() },
       },

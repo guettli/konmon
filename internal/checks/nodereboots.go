@@ -11,3 +11,9 @@ func (s *Snapshot) SetNodeReboots(reboots map[string][]time.Time) {
 	}
 	s.nodeReboots = reboots
 }
+
+// SetNodeRebootsFailed: the reboots could not be read; ctx.nodeReboots
+// throws, so the previous findings are kept.
+func (s *Snapshot) SetNodeRebootsFailed() {
+	s.nodeRebootsFailed = true
+}

@@ -455,8 +455,9 @@ func (m *Monitor) Evaluate(ctx context.Context, now time.Time) error {
 	}
 	if m.cfg.Checks.UsesNodeBoots() {
 		if r, err := m.nodeReboots(ctx, now, items); err != nil {
-			// The checks see null (not known) and report nothing.
-			m.cfg.Log.Warn("cannot record the boots of Nodes", "err", err)
+			// ctx.nodeReboots throws: the previous findings stay.
+			m.cfg.Log.Warn("cannot read the boots of Nodes", "err", err)
+			snap.SetNodeRebootsFailed()
 		} else {
 			snap.SetNodeReboots(r)
 		}

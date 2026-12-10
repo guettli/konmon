@@ -18,7 +18,9 @@ function utc(t: Date): string {
 }
 
 // The reboot of the Node which ended the container last; undefined if
-// there is none (or it is not known).
+// there is none (or it is not known). containerd ends the containers of
+// the old boot with reason Unknown (exit code 255) when it starts again;
+// CRI-O reports ContainerStatusUnknown instead, which is not recognized.
 function rebootOf(s: any, reboots: Date[] | null): Date | undefined {
   const last = s.lastState?.terminated;
   if (!reboots || last?.reason !== "Unknown") return undefined;
@@ -26,12 +28,16 @@ function rebootOf(s: any, reboots: Date[] | null): Date | undefined {
   if (!finished) return undefined;
   // konmon sees the new boot ID when the kubelet is back, about when it
   // ends the containers of the old boot.
-  return reboots.find((r) => Math.abs(r.getTime() - finished.getTime()) <= 15 * 60 * 1000);
+  const near = reboots.filter((r) => Math.abs(r.getTime() - finished.getTime()) <= 15 * 60 * 1000);
+  const distance = (r: Date) => Math.abs(r.getTime() - finished.getTime());
+  return near.reduce<Date | undefined>((a, r) => (a && distance(a) <= distance(r) ? a : r), undefined);
 }
 
 export default defineCheck({
   name: "pod-container-restarts",
   match: { resources: ["pods"] },
+  // Nodes: so konmon watches them and records their boots.
+  reads: ["nodes"],
   uses: ["node-boots"],
   params: {
     // Report a container after this many restarts. 0 disables the check.

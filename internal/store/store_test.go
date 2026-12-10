@@ -363,14 +363,15 @@ func TestNodeBoots(t *testing.T) {
 	})
 	// The same boot again keeps the first time; a new boot is added.
 	update(t, s, func(tx *Tx) error {
-		return tx.AddNodeBoots(t0.Add(time.Hour), []NodeBoot{{NodeUID: "u1", Node: "n1", BootID: "a"}, {NodeUID: "u1", Node: "n1", BootID: "b"}})
+		return tx.AddNodeBoots(t0.Add(time.Hour), []NodeBoot{{NodeUID: "u1", Node: "n1", BootID: "a"}, {NodeUID: "u1", Node: "n1", BootID: "b", Reboot: true}})
 	})
 	boots, err := s.NodeBoots(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	u1 := boots["u1"]
-	if len(u1) != 2 || u1[0].BootID != "a" || !u1[0].FirstSeen.Equal(t0) || u1[1].BootID != "b" || !u1[1].FirstSeen.Equal(t0.Add(time.Hour)) {
+	if len(u1) != 2 || u1[0].BootID != "a" || !u1[0].FirstSeen.Equal(t0) || u1[0].Reboot ||
+		u1[1].BootID != "b" || !u1[1].FirstSeen.Equal(t0.Add(time.Hour)) || !u1[1].Reboot {
 		t.Fatalf("u1: %+v", u1)
 	}
 	if len(boots["u2"]) != 1 {
@@ -380,7 +381,8 @@ func TestNodeBoots(t *testing.T) {
 		_, err := tx.Prune(t0.Add(time.Minute))
 		return err
 	})
-	if boots, err = s.NodeBoots(ctx); err != nil || len(boots["u1"]) != 1 || len(boots["u2"]) != 0 {
+	// The reboot stays a reboot without the row before it.
+	if boots, err = s.NodeBoots(ctx); err != nil || len(boots["u1"]) != 1 || !boots["u1"][0].Reboot || len(boots["u2"]) != 0 {
 		t.Fatalf("after prune: %+v %v", boots, err)
 	}
 }

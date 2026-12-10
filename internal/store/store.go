@@ -144,14 +144,17 @@ CREATE INDEX IF NOT EXISTS volume_usage_by_bucket ON volume_usage(bucket);
 `
 
 // nodeBootsSQL is the node_boots table: every boot ID (status.nodeInfo.bootID)
-// konmon saw of a Node (by uid), and when it saw it first; a new one is a
-// reboot. Added without a schema version bump, like usage.
+// konmon saw of a Node (by uid), when it saw it first, and whether it was a
+// reboot (the Node had another boot ID before; not for the first boot
+// konmon saw). Pruning old rows does not change what the rest mean. Added
+// without a schema version bump, like usage.
 const nodeBootsSQL = `
 CREATE TABLE IF NOT EXISTS node_boots (
 	node_uid   TEXT NOT NULL,
 	node       TEXT NOT NULL,
 	boot_id    TEXT NOT NULL,
 	first_seen INTEGER NOT NULL,
+	reboot     INTEGER NOT NULL,
 	PRIMARY KEY (node_uid, boot_id)
 );
 `
@@ -1030,19 +1033,21 @@ func decodeFinding(data string, f *checks.Finding) error {
 	return nil
 }
 
-// NodeBoot is a boot of a Node: a boot ID and when konmon saw it first.
+// NodeBoot is a boot of a Node: a boot ID, when konmon saw it first, and
+// whether it was a reboot (not the first boot konmon saw of the Node).
 type NodeBoot struct {
 	NodeUID, Node, BootID string
 	FirstSeen             time.Time
+	Reboot                bool
 }
 
 // AddNodeBoots records boot IDs which are new (seen at now).
 func (tx *Tx) AddNodeBoots(now time.Time, boots []NodeBoot) error {
 	for _, b := range boots {
 		if _, err := tx.tx.ExecContext(tx.ctx, `
-			INSERT INTO node_boots (node_uid, node, boot_id, first_seen) VALUES (?, ?, ?, ?)
+			INSERT INTO node_boots (node_uid, node, boot_id, first_seen, reboot) VALUES (?, ?, ?, ?, ?)
 			ON CONFLICT (node_uid, boot_id) DO NOTHING`,
-			b.NodeUID, b.Node, b.BootID, ms(now)); err != nil {
+			b.NodeUID, b.Node, b.BootID, ms(now), b.Reboot); err != nil {
 			return fmt.Errorf("add node boot: %w", err)
 		}
 	}
@@ -1053,7 +1058,7 @@ func (tx *Tx) AddNodeBoots(now time.Time, boots []NodeBoot) error {
 // database without the table (an older konmon) has none.
 func (s *Store) NodeBoots(ctx context.Context) (map[string][]NodeBoot, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT node_uid, node, boot_id, first_seen FROM node_boots ORDER BY first_seen, boot_id`)
+		SELECT node_uid, node, boot_id, first_seen, reboot FROM node_boots ORDER BY first_seen, boot_id`)
 	if err != nil {
 		if strings.Contains(err.Error(), "no such table") {
 			return map[string][]NodeBoot{}, nil
@@ -1065,7 +1070,7 @@ func (s *Store) NodeBoots(ctx context.Context) (map[string][]NodeBoot, error) {
 	for rows.Next() {
 		var b NodeBoot
 		var first int64
-		if err := rows.Scan(&b.NodeUID, &b.Node, &b.BootID, &first); err != nil {
+		if err := rows.Scan(&b.NodeUID, &b.Node, &b.BootID, &first, &b.Reboot); err != nil {
 			return nil, err
 		}
 		b.FirstSeen = fromMS(first)

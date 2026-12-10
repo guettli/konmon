@@ -196,6 +196,9 @@ func (rt *jsRuntime) newContextBase(lc *loadedCheck) *goja.Object {
 		if !lc.def.uses("node-boots") {
 			panic(vm.NewTypeError(fmt.Sprintf("check %s uses ctx.nodeReboots but does not declare uses: [\"node-boots\"]", lc.def.Name)))
 		}
+		if rt.snap.nodeRebootsFailed {
+			rt.throwUncovered(errors.New("the reboots of Nodes could not be read"))
+		}
 		if rt.snap.nodeReboots == nil {
 			return goja.Null()
 		}

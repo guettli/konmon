@@ -124,3 +124,45 @@ cases:
       - key: app
         message: container app restarted 6 times, currently CrashLoopBackOff
         details: {restartCount: 6, state: CrashLoopBackOff}
+
+  - name: CRI-O after a reboot (ContainerStatusUnknown) is not recognized
+    resource: pods
+    nodeReboots:
+      tc: ["2026-12-09T02:32:40Z"]
+    object:
+      metadata: {name: app, namespace: default}
+      spec: {nodeName: tc}
+      status:
+        phase: Running
+        containerStatuses:
+          - name: app
+            restartCount: 6
+            ready: false
+            state: {running: {startedAt: "2026-12-09T02:33:00Z"}}
+            lastState:
+              terminated: {exitCode: 137, reason: ContainerStatusUnknown, finishedAt: "2026-12-09T02:32:30Z"}
+    expect:
+      - key: app
+        message: container app restarted 6 times, currently not ready
+        details: {restartCount: 6, state: not ready}
+
+  - name: the closest of several reboots
+    resource: pods
+    nodeReboots:
+      tc: ["2026-12-09T02:20:00Z", "2026-12-09T02:31:00Z"]
+    object:
+      metadata: {name: app, namespace: default}
+      spec: {nodeName: tc}
+      status:
+        phase: Running
+        containerStatuses:
+          - name: app
+            restartCount: 6
+            ready: false
+            state: {running: {startedAt: "2026-12-09T02:33:00Z"}}
+            lastState:
+              terminated: {exitCode: 255, reason: Unknown, finishedAt: "2026-12-09T02:30:00Z"}
+    expect:
+      - key: app
+        message: "container app restarted 6 times, currently not ready (the last restart: the Node rebooted at 2026-12-09 02:31 UTC)"
+        details: {restartCount: 6, state: not ready, nodeRebootedAt: "2026-12-09T02:31:00.000Z"}
