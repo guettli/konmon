@@ -19,7 +19,7 @@ Severities are like log levels: `critical` and `warning` findings alert; `info` 
 | [`csr-pending`](../checks/csr-pending.ts) | warning | on | CertificateSigningRequests which wait too long: not approved (nor denied) yet, or approved but without a certificate | `olderThanSeconds=300` |  |
 | [`deletion-timestamp`](../checks/deletion-timestamp.ts) | warning | on | objects which have been in deletion for too long: usually a finalizer whose controller is gone or failing | `olderThanSeconds=600` | check-conditions |
 | [`gateway-references-missing`](../checks/gateway-references-missing.ts) | warning | on | Gateway API objects which reference something that does not exist: a Gateway's GatewayClass, an HTTPRoute's parent Gateway, or an HTTPRoute backend Service (or its port) |  | k8sgpt, Popeye |
-| [`helm-release-stuck`](../checks/helm-release-stuck.ts) | warning | on | Helm releases whose newest revision is stuck or failed: | `pendingSeconds=900` |  |
+| [`helm-release-stuck`](../checks/helm-release-stuck.ts) | warning | on | Helm releases whose newest revision is pending or failed | `pendingSeconds=3600` |  |
 | [`hpa-target-missing`](../checks/hpa-target-missing.ts) | warning | on | HorizontalPodAutoscalers whose scale target does not exist |  | k8sgpt, Popeye |
 | [`ingress-backend-missing`](../checks/ingress-backend-missing.ts) | warning | on | Ingress backends which point to a Service (or a Service port) which does not exist, and load balancer errors in the Ingress status |  | k8sgpt, Popeye |
 | [`ingress-class-missing`](../checks/ingress-class-missing.ts) | warning | on | Ingresses whose ingressClassName names an IngressClass which does not exist, or which name no class at all while there is no default class: no controller serves them |  | k8sgpt |
@@ -112,7 +112,7 @@ export default defineCheck({
 - `Date` and `Math.random` are deterministic within an evaluation (`ctx.now`). There is no network or filesystem access, and the only import is `konmon`. A call which runs longer than `--check-timeout` fails.
 - A check which throws keeps its previous findings for that object open, so `--for` does not start again, and opens one `check-error` finding per check ("failed for N objects, e.g. …").
 
-A type in `reads` is kept in memory for the whole cluster: `configmap-key-missing` makes konmon watch all ConfigMaps (not stored in the database). Disable it on clusters with many large ConfigMaps. `secret-missing` likewise makes konmon watch the metadata of all Secrets; `secret-credential-expires-soon` matches them, so their metadata is also stored (never their data). Without `list` on secrets both are skipped.
+A type in `reads` is kept in memory for the whole cluster: `configmap-key-missing` makes konmon watch all ConfigMaps (not stored in the database). Disable it on clusters with many large ConfigMaps. `secret-missing` likewise makes konmon watch the metadata of all Secrets; `secret-credential-expires-soon` and `helm-release-stuck` match them, so their metadata is also stored (never their data). Without `list` on secrets these checks are skipped.
 
 Use your checks with `--checks DIR` (repeatable). `--disable-check NAME` (globs) turns checks off, `enabled: false` in the definition makes a check off by default so that only `--enable-check NAME` runs it, `--check-param check.param=value` changes parameters, and `konmon checks list` shows what is enabled (`--all` also the rest, with their state).
 
