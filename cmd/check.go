@@ -309,7 +309,7 @@ func runChecks(ctx context.Context, o *checkOptions, only []string) (*checkRun, 
 			Skip: skipNamespace(o.filter.namespaces, o.checks.excludeNamespaces), MaxAge: time.Hour,
 		}
 		if err := c.Update(ctx, now); err != nil {
-			log.Warn("cannot read Secrets (needs list on secrets); expiring certificates and tokens in Secrets are not checked", "err", err)
+			log.Warn("cannot read Secrets (needs list on secrets); the certificates and tokens in Secrets are not checked", "err", err)
 		}
 		if creds, complete := c.Credentials(now); creds != nil {
 			snap.SetCredentials(creds, complete)

@@ -42,6 +42,9 @@ type TestCase struct {
 		Resource string         `json:"resource"`
 		Version  string         `json:"version"`
 		Object   map[string]any `json:"object"`
+		// SecretData of a related Secret, like secretData of the object;
+		// read at the Secret's current resourceVersion.
+		SecretData map[string]string `json:"secretData"`
 	} `json:"related"`
 	// Available lists further resource types which exist but have no
 	// objects.
@@ -203,12 +206,17 @@ func (e *Engine) runCase(def *Definition, tc *TestCase) error {
 	}
 	items := []Item{item}
 	available := []schema.GroupVersionResource{item.GVR}
+	related := make([]Item, 0, len(tc.Related)) // NewSnapshot sorts items
 	for i, r := range tc.Related {
 		it, err := testItem(r.Resource, r.Version, r.Object)
 		if err != nil {
 			return fmt.Errorf("related %d: %w", i, err)
 		}
+		if r.SecretData != nil && (it.GVR.Group != "" || it.GVR.Resource != "secrets") {
+			return fmt.Errorf("related %d: secretData on a %s, not a Secret", i, it.GVR.Resource)
+		}
 		items = append(items, it)
+		related = append(related, it)
 		available = append(available, it.GVR)
 	}
 	for _, r := range tc.Available {
@@ -284,8 +292,26 @@ func (e *Engine) runCase(def *Definition, tc *TestCase) error {
 		}
 		snap.SetContainerUsage(usage, !tc.ContainerUsageIncomplete)
 	}
-	if tc.SecretData != nil {
+	relatedData := false
+	for _, r := range tc.Related {
+		relatedData = relatedData || r.SecretData != nil
+	}
+	if tc.SecretData != nil || relatedData {
 		creds := map[SecretKey]SecretCredentials{}
+		for i, r := range tc.Related {
+			if len(r.SecretData) == 0 {
+				continue
+			}
+			obj := related[i].Obj
+			data := map[string][]byte{}
+			for k, v := range r.SecretData {
+				data[k] = []byte(v)
+			}
+			creds[SecretKey{Namespace: obj.GetNamespace(), Name: obj.GetName()}] = SecretCredentials{
+				Credentials: certs.FromSecret(obj.GetLabels(), data),
+				Stale:       tc.CredentialsStale,
+			}
+		}
 		data := map[string][]byte{}
 		for k, v := range tc.SecretData {
 			data[k] = []byte(v)
