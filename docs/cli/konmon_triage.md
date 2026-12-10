@@ -64,7 +64,7 @@ konmon triage [CHECK...] [flags]
       --min-severity string                Only show findings of this severity or higher: critical, warning or info (best practice, never alerts). Findings of a check named as an argument and failing checks are always shown. (default "warning")
   -n, --namespace strings                  Only show findings of objects in these namespaces (cluster-scoped objects are left out; failing checks are always shown). Comma-separated, glob patterns allowed. A type which may not be listed in all namespaces (RBAC) is listed in each of them, if there is no glob pattern.
       --snooze-for string                  How long s snoozes: a number of days (7d) or YYYY-MM-DD. (default "7d")
-      --use-db                             Read condition history for checks from --db.
+      --use-db                             Read condition history and the reboots of Nodes for checks from --db.
 ```
 
 ### Options inherited from parent commands

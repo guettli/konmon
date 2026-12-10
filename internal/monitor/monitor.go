@@ -97,6 +97,10 @@ type Monitor struct {
 	source   Source
 	notifier Notifier
 
+	// boots: the boot IDs of the Nodes by uid, see nodeReboots; loaded
+	// from the store at the first evaluation.
+	boots map[string][]store.NodeBoot
+
 	lastEval    atomic.Int64  // unix ms of the last successful evaluation
 	evaluations atomic.Uint64 // successful evaluations
 	// notifyFailing: the last evaluation could not send its alerts (Run
@@ -447,6 +451,15 @@ func (m *Monitor) Evaluate(ctx context.Context, now time.Time) error {
 	if m.cfg.ContainerUsage != nil {
 		if u, complete := m.cfg.ContainerUsage(now); u != nil {
 			snap.SetContainerUsage(u, complete)
+		}
+	}
+	if m.cfg.Checks.UsesNodeBoots() {
+		if r, err := m.nodeReboots(ctx, now, items); err != nil {
+			// ctx.nodeReboots throws: the previous findings stay.
+			m.cfg.Log.Warn("cannot read the boots of Nodes", "err", err)
+			snap.SetNodeRebootsFailed()
+		} else {
+			snap.SetNodeReboots(r)
 		}
 	}
 	if m.cfg.ServerVersions != nil {

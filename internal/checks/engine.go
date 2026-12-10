@@ -195,6 +195,17 @@ func (e *Engine) Store(gr schema.GroupResource) bool {
 	return false
 }
 
+// UsesNodeBoots reports whether a check needs the reboots of Nodes
+// (Snapshot.SetNodeReboots).
+func (e *Engine) UsesNodeBoots() bool {
+	for _, d := range e.defs {
+		if d.uses("node-boots") {
+			return true
+		}
+	}
+	return false
+}
+
 // UsesServerVersion reports whether a check needs the versions of the API
 // servers (Snapshot.SetServerVersions).
 func (e *Engine) UsesServerVersion() bool {

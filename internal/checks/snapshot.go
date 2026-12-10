@@ -5,6 +5,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -42,6 +43,9 @@ type Snapshot struct {
 	nodeDisksComplete bool
 	// serverVersions: see SetServerVersions; empty if not known.
 	serverVersions []string
+	// nodeReboots: see SetNodeReboots; nil if not known.
+	nodeReboots       map[string][]time.Time
+	nodeRebootsFailed bool
 }
 
 type nameKey struct {
