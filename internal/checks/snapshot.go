@@ -40,6 +40,8 @@ type Snapshot struct {
 	// nodeDisks: see SetNodeDisks; nil if not known.
 	nodeDisks         map[string]NodeDisk
 	nodeDisksComplete bool
+	// serverVersions: see SetServerVersions; empty if not known.
+	serverVersions []string
 }
 
 type nameKey struct {

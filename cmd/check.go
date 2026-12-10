@@ -275,6 +275,13 @@ func runChecks(ctx context.Context, o *checkOptions, only []string) (*checkRun, 
 	}
 
 	snap := checks.NewSnapshot(snapItems, listed.Available)
+	if engine.UsesServerVersion() {
+		if v, err := disc.ServerVersion(); err == nil {
+			snap.SetServerVersions([]string{v.GitVersion})
+		} else {
+			log.Warn("cannot read the version of the API server", "err", err)
+		}
+	}
 	for gvr, namespaces := range listed.PerNamespace {
 		snap.SetPartial(gvr.GroupResource(), namespaces)
 	}

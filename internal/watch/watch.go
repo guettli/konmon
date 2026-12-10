@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -18,6 +20,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/version"
 	watchapi "k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/dynamic"
@@ -81,6 +84,9 @@ type Watcher struct {
 	// skipped: types which may not be watched (probe failed), with the
 	// error of the last probe.
 	skipped map[schema.GroupResource]error
+	// serverVersions: when each gitVersion of the API servers was last
+	// seen (see ServerVersions).
+	serverVersions map[string]time.Time
 	// kinds: the kind of every discovered type, for the objects of the
 	// metadata API, which do not carry it.
 	kinds map[schema.GroupVersionResource]string
@@ -408,6 +414,67 @@ func (w *Watcher) Get(gr schema.GroupResource, namespace, name string) (obj *uns
 	return u, true
 }
 
+// serverVersionWindow: how long a version of an API server counts after
+// it was seen. With several API servers behind a load balancer each read
+// may reach another one; during an upgrade of the control plane both
+// versions count, so findings which depend on them do not flap.
+const serverVersionWindow = 30 * time.Minute
+
+// readServerVersions asks the API server for its version a few times (to
+// reach several API servers behind a load balancer).
+func (w *Watcher) readServerVersions() {
+	now := time.Now()
+	var seen []string
+	for range 3 {
+		v, err := w.Discovery.ServerVersion()
+		if err != nil {
+			w.Log.Warn("cannot read the version of the API server", "err", err)
+			return
+		}
+		seen = append(seen, v.GitVersion)
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.serverVersions == nil {
+		w.serverVersions = map[string]time.Time{}
+	}
+	for _, v := range seen {
+		w.serverVersions[v] = now
+	}
+	for v, at := range w.serverVersions {
+		if now.Sub(at) > serverVersionWindow {
+			delete(w.serverVersions, v)
+		}
+	}
+}
+
+// ServerVersions returns the versions (gitVersion, e.g. "v1.36.1+k3s1")
+// of the API servers seen in the last 30 minutes of successful reads,
+// sorted by version; none if not known. If reading fails, the last known
+// versions stay.
+func (w *Watcher) ServerVersions() []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	versions := slices.Collect(maps.Keys(w.serverVersions))
+	slices.SortFunc(versions, compareVersions)
+	return versions
+}
+
+// compareVersions orders Kubernetes versions; unparsable ones as text.
+func compareVersions(a, b string) int {
+	va, erra := version.ParseGeneric(a)
+	vb, errb := version.ParseGeneric(b)
+	if erra == nil && errb == nil {
+		if va.LessThan(vb) {
+			return -1
+		}
+		if vb.LessThan(va) {
+			return 1
+		}
+	}
+	return strings.Compare(a, b)
+}
+
 // Available returns the types whose informers have synced.
 func (w *Watcher) Available() []schema.GroupVersionResource {
 	w.mu.Lock()
@@ -609,6 +676,7 @@ func (w *Watcher) refresh(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	w.readServerVersions()
 	partial := partialErr != nil
 	wanted := make(map[schema.GroupResource]schema.GroupVersionResource, len(gvrs))
 	for _, gvr := range gvrs {

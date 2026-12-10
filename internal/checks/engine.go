@@ -195,6 +195,17 @@ func (e *Engine) Store(gr schema.GroupResource) bool {
 	return false
 }
 
+// UsesServerVersion reports whether a check needs the versions of the API
+// servers (Snapshot.SetServerVersions).
+func (e *Engine) UsesServerVersion() bool {
+	for _, d := range e.defs {
+		if d.uses("server-version") {
+			return true
+		}
+	}
+	return false
+}
+
 // UsesHistory reports whether a check needs condition history.
 func (e *Engine) UsesHistory() bool {
 	for _, d := range e.defs {

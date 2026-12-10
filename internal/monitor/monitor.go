@@ -76,6 +76,9 @@ type Config struct {
 	// which use "credentials" (see checks.Snapshot.SetCredentials); nil
 	// (or a nil map) if they are not known yet.
 	Credentials func(now time.Time) (creds map[checks.SecretKey]checks.SecretCredentials, complete bool)
+	// ServerVersions returns the versions of the API servers seen recently
+	// (see checks.Snapshot.SetServerVersions); none if not known yet.
+	ServerVersions func() []string
 	// For is how long a finding must be open before it fires.
 	For time.Duration
 	// EvalInterval is the time between two evaluations.
@@ -445,6 +448,9 @@ func (m *Monitor) Evaluate(ctx context.Context, now time.Time) error {
 		if u, complete := m.cfg.ContainerUsage(now); u != nil {
 			snap.SetContainerUsage(u, complete)
 		}
+	}
+	if m.cfg.ServerVersions != nil {
+		snap.SetServerVersions(m.cfg.ServerVersions())
 	}
 	if m.cfg.Credentials != nil {
 		if c, complete := m.cfg.Credentials(now); c != nil {

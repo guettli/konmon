@@ -95,6 +95,9 @@ type TestCase struct {
 	SecretDataResourceVersion string `json:"secretDataResourceVersion"`
 	CredentialsIncomplete     bool   `json:"credentialsIncomplete"`
 	CredentialsStale          bool   `json:"credentialsStale"`
+	// ServerVersions: what ctx.serverVersions returns (e.g. ["v1.36.1"]);
+	// without it, it throws.
+	ServerVersions []string `json:"serverVersions"`
 	// NodeDisk is what ctx.nodeDisk returns for the object (a Node).
 	// Without it, the stats are not collected yet (ctx.nodeDisk throws);
 	// use {} for "no stats". NodeDiskIncomplete: some kubelet could not be
@@ -247,6 +250,7 @@ func (e *Engine) runCase(def *Definition, tc *TestCase) error {
 		return err
 	}
 	snap := NewSnapshot(items, available)
+	snap.SetServerVersions(tc.ServerVersions)
 	volumes := map[VolumeKey]VolumeStats{}
 	for _, v := range tc.VolumeStats {
 		key := VolumeKey{Namespace: v.Namespace, PVC: v.PVC}

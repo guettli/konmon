@@ -177,6 +177,21 @@ func (rt *jsRuntime) newContextBase(lc *loadedCheck) *goja.Object {
 	vm := rt.vm
 	ctx := vm.NewObject()
 	rt.set(ctx, "params", wrap(vm, lc.def.Params))
+	rt.set(ctx, "serverVersions", func() goja.Value {
+		if !lc.def.uses("server-version") {
+			panic(vm.NewTypeError(fmt.Sprintf("check %s uses ctx.serverVersions but does not declare uses: [\"server-version\"]", lc.def.Name)))
+		}
+		if len(rt.snap.serverVersions) == 0 {
+			rt.throwUncovered(errors.New("the version of the API server is not known yet"))
+		}
+		vals := make([]any, 0, len(rt.snap.serverVersions))
+		for _, v := range rt.snap.serverVersions {
+			vals = append(vals, v)
+		}
+		a := vm.NewArray(vals...)
+		rt.freeze(a)
+		return a
+	})
 	rt.set(ctx, "has", func(resource string) bool {
 		gr := rt.resource(lc, resource)
 		if err := rt.snap.pendingErr(gr); err != nil {
