@@ -42,8 +42,8 @@ type TestCase struct {
 		Resource string         `json:"resource"`
 		Version  string         `json:"version"`
 		Object   map[string]any `json:"object"`
-		// SecretData of a related Secret, like secretData of the object
-		// (its resourceVersion: the Secret's).
+		// SecretData of a related Secret, like secretData of the object;
+		// read at the Secret's current resourceVersion.
 		SecretData map[string]string `json:"secretData"`
 	} `json:"related"`
 	// Available lists further resource types which exist but have no
@@ -211,6 +211,9 @@ func (e *Engine) runCase(def *Definition, tc *TestCase) error {
 		it, err := testItem(r.Resource, r.Version, r.Object)
 		if err != nil {
 			return fmt.Errorf("related %d: %w", i, err)
+		}
+		if r.SecretData != nil && (it.GVR.Group != "" || it.GVR.Resource != "secrets") {
+			return fmt.Errorf("related %d: secretData on a %s, not a Secret", i, it.GVR.Resource)
 		}
 		items = append(items, it)
 		related = append(related, it)

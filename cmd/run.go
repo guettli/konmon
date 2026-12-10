@@ -113,7 +113,7 @@ func init() {
 		"Label selector of the Nodes whose kubelets are asked for volume usage. The default skips virtual kubelets.")
 	f.DurationVar(&runOpts.credentialsInterval, "credentials-interval", 10*time.Minute, "Time between two reads of the data of Secrets "+
 		"(needs list on secrets), for checks which use credentials (secret-credential-expires-soon, tls-host-mismatch). Only the expiry times, subjects and "+
-		"issuers of the certificates and tokens in them are kept. 0 disables it; then disable those checks too.")
+		"issuers (and DNS names) of the certificates and tokens in them are kept. 0 disables it and those checks.")
 	f.IntVar(&runOpts.alertLogBytes, "alert-log-bytes", podlogs.DefaultMaxBytes, "Maximum size of the 'logs' annotation; longer logs are cut at the front.")
 
 	rootCmd.AddCommand(runCmd)
@@ -258,9 +258,19 @@ func run(ctx context.Context) error {
 		}
 	}
 	if runOpts.credentialsInterval == 0 {
+		// Not reading Secret data is a choice (no list on secrets wanted):
+		// the checks which need it are off then, not an error.
+		var off []string
 		for _, d := range engine.Checks() {
 			if slices.Contains(d.Uses, "credentials") {
-				return fmt.Errorf("--credentials-interval=0, but check %s uses credentials: disable it with --disable-check %s", d.Name, d.Name)
+				off = append(off, d.Name)
+			}
+		}
+		if len(off) > 0 {
+			log.Info("--credentials-interval=0: checks which read the data of Secrets are disabled", "checks", strings.Join(off, ","))
+			runOpts.checks.disabled = append(runOpts.checks.disabled, off...)
+			if engine, _, err = runOpts.checks.engine(log, nil); err != nil {
+				return err
 			}
 		}
 	}

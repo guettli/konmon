@@ -19,7 +19,7 @@ func collectCredentials(ctx context.Context, c *credentials.Collector, interval 
 		switch {
 		case ctx.Err() != nil:
 		case err != nil && !failing:
-			log.Warn("cannot read Secrets (needs list on secrets); expiring certificates and tokens in Secrets are not checked", "err", err)
+			log.Warn("cannot read Secrets (needs list on secrets); the certificates and tokens in Secrets are not checked", "err", err)
 			failing = true
 		case err == nil && failing:
 			log.Info("reading Secrets again")
