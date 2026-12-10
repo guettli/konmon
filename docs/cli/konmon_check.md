@@ -72,7 +72,7 @@ konmon check [CHECK...] [flags]
       --repeat                             Repeat forever (until Ctrl-C).
       --retry-count int                    Network errors before the first successful run: retry this often, a second apart. Later runs of --repeat and --while retry forever. 0: retry forever. (default 5)
       --timeout duration                   Give up after this time, exit code 3. 0: no limit.
-      --use-db                             Read condition history for checks from --db.
+      --use-db                             Read condition history and the reboots of Nodes for checks from --db.
       --while string                       Repeat while a warning or critical finding matches this regular expression, then exit 0. It is matched against the line as shown (with -o wide: resource.group). Only matching findings are shown. '.' waits until there are no warning or critical findings.
 ```
 

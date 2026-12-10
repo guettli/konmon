@@ -63,3 +63,64 @@ cases:
           - {name: app, restartCount: 6, ready: false, state: {terminated: {exitCode: 1, reason: Error}}}
     expect: []
 
+
+  - name: the last restart came from a reboot of the Node
+    resource: pods
+    nodeReboots:
+      tc: ["2026-11-24T02:32:30Z", "2026-12-09T02:32:40Z"]
+    object:
+      metadata: {name: coredns, namespace: kube-system}
+      spec: {nodeName: tc}
+      status:
+        phase: Running
+        containerStatuses:
+          - name: coredns
+            restartCount: 21
+            ready: false
+            state: {running: {startedAt: "2026-12-09T02:32:17Z"}}
+            lastState:
+              terminated: {exitCode: 255, reason: Unknown, startedAt: "2026-11-24T02:32:19Z", finishedAt: "2026-12-09T02:32:07Z"}
+    expect:
+      - key: coredns
+        message: "container coredns restarted 21 times, currently not ready (the last restart: the Node rebooted at 2026-12-09 02:32 UTC)"
+        details: {restartCount: 21, state: not ready, nodeRebootedAt: "2026-12-09T02:32:40.000Z"}
+
+  - name: a crash is not a reboot, even near one
+    resource: pods
+    nodeReboots:
+      tc: ["2026-12-09T02:32:40Z"]
+    object:
+      metadata: {name: app, namespace: default}
+      spec: {nodeName: tc}
+      status:
+        phase: Running
+        containerStatuses:
+          - name: app
+            restartCount: 6
+            state: {waiting: {reason: CrashLoopBackOff}}
+            lastState:
+              terminated: {exitCode: 1, reason: Error, finishedAt: "2026-12-09T02:35:00Z"}
+    expect:
+      - key: app
+        message: container app restarted 6 times, currently CrashLoopBackOff
+        details: {restartCount: 6, state: CrashLoopBackOff}
+
+  - name: ended long before the reboot
+    resource: pods
+    nodeReboots:
+      tc: ["2026-12-09T02:32:40Z"]
+    object:
+      metadata: {name: app, namespace: default}
+      spec: {nodeName: tc}
+      status:
+        phase: Running
+        containerStatuses:
+          - name: app
+            restartCount: 6
+            state: {waiting: {reason: CrashLoopBackOff}}
+            lastState:
+              terminated: {exitCode: 255, reason: Unknown, finishedAt: "2026-12-08T10:00:00Z"}
+    expect:
+      - key: app
+        message: container app restarted 6 times, currently CrashLoopBackOff
+        details: {restartCount: 6, state: CrashLoopBackOff}

@@ -98,6 +98,9 @@ type TestCase struct {
 	// ServerVersions: what ctx.serverVersions returns (e.g. ["v1.36.1"]);
 	// without it, it throws.
 	ServerVersions []string `json:"serverVersions"`
+	// NodeReboots: what ctx.nodeReboots returns, by Node name; without it,
+	// null.
+	NodeReboots map[string][]time.Time `json:"nodeReboots"`
 	// NodeDisk is what ctx.nodeDisk returns for the object (a Node).
 	// Without it, the stats are not collected yet (ctx.nodeDisk throws);
 	// use {} for "no stats". NodeDiskIncomplete: some kubelet could not be
@@ -251,6 +254,9 @@ func (e *Engine) runCase(def *Definition, tc *TestCase) error {
 	}
 	snap := NewSnapshot(items, available)
 	snap.SetServerVersions(tc.ServerVersions)
+	if tc.NodeReboots != nil {
+		snap.SetNodeReboots(tc.NodeReboots)
+	}
 	volumes := map[VolumeKey]VolumeStats{}
 	for _, v := range tc.VolumeStats {
 		key := VolumeKey{Namespace: v.Namespace, PVC: v.PVC}

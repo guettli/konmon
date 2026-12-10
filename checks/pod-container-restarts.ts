@@ -3,14 +3,36 @@
 // status.conditions. Once it is ready again the finding resolves:
 // restartCount only grows, so without that gate a recovered Pod would be
 // reported forever. A finished Pod (a Job Pod which succeeded after
-// retries) is not reported: it is not ready because it is done.
+// retries) is not reported: it is not ready because it is done. If the
+// last restart came from a reboot of the Node (the container was ended
+// with reason Unknown when konmon saw the Node boot again), the message
+// says so: the restarts are not (all) the container's fault.
 //
 // Ported from check-conditions (github.com/guettli/check-conditions).
-import { defineCheck } from "konmon";
+import { defineCheck, parseTime } from "konmon";
+
+// utc formats a time stably: the message must not change from one
+// evaluation to the next.
+function utc(t: Date): string {
+  return t.toISOString().slice(0, 16).replace("T", " ") + " UTC";
+}
+
+// The reboot of the Node which ended the container last; undefined if
+// there is none (or it is not known).
+function rebootOf(s: any, reboots: Date[] | null): Date | undefined {
+  const last = s.lastState?.terminated;
+  if (!reboots || last?.reason !== "Unknown") return undefined;
+  const finished = parseTime(last.finishedAt);
+  if (!finished) return undefined;
+  // konmon sees the new boot ID when the kubelet is back, about when it
+  // ends the containers of the old boot.
+  return reboots.find((r) => Math.abs(r.getTime() - finished.getTime()) <= 15 * 60 * 1000);
+}
 
 export default defineCheck({
   name: "pod-container-restarts",
   match: { resources: ["pods"] },
+  uses: ["node-boots"],
   params: {
     // Report a container after this many restarts. 0 disables the check.
     restarts: 5,
@@ -21,6 +43,8 @@ export default defineCheck({
     const phase = pod.status?.phase;
     if (phase === "Succeeded" || phase === "Failed") return [];
     const findings = [];
+    const node = pod.spec?.nodeName;
+    const reboots = node ? ctx.nodeReboots(node) : null;
     for (const key of ["containerStatuses", "initContainerStatuses", "ephemeralContainerStatuses"]) {
       for (const s of pod.status?.[key] ?? []) {
         const restarts = s.restartCount ?? 0;
@@ -31,12 +55,14 @@ export default defineCheck({
         if (!waiting && s.ready !== false) continue;
         const state = waiting?.reason || "not ready";
         const name = s.name || "<unknown>";
-        findings.push({
-          key: name,
-          container: name,
-          message: `container ${name} restarted ${restarts} times, currently ${state}`,
-          details: { restartCount: restarts, state },
-        });
+        const reboot = rebootOf(s, reboots);
+        const details: Record<string, string | number> = { restartCount: restarts, state };
+        let message = `container ${name} restarted ${restarts} times, currently ${state}`;
+        if (reboot) {
+          message += ` (the last restart: the Node rebooted at ${utc(reboot)})`;
+          details.nodeRebootedAt = reboot.toISOString();
+        }
+        findings.push({ key: name, container: name, message, details });
       }
     }
     return findings;

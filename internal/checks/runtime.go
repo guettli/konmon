@@ -192,6 +192,22 @@ func (rt *jsRuntime) newContextBase(lc *loadedCheck) *goja.Object {
 		rt.freeze(a)
 		return a
 	})
+	rt.set(ctx, "nodeReboots", func(node string) goja.Value {
+		if !lc.def.uses("node-boots") {
+			panic(vm.NewTypeError(fmt.Sprintf("check %s uses ctx.nodeReboots but does not declare uses: [\"node-boots\"]", lc.def.Name)))
+		}
+		if rt.snap.nodeReboots == nil {
+			return goja.Null()
+		}
+		times := rt.snap.nodeReboots[node]
+		vals := make([]any, 0, len(times))
+		for _, t := range times {
+			vals = append(vals, rt.newDate(t))
+		}
+		a := vm.NewArray(vals...)
+		rt.freeze(a)
+		return a
+	})
 	rt.set(ctx, "has", func(resource string) bool {
 		gr := rt.resource(lc, resource)
 		if err := rt.snap.pendingErr(gr); err != nil {
