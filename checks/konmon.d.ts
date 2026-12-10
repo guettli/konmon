@@ -195,11 +195,13 @@ declare module "konmon" {
     get(resource: string, namespace: string | null, name: string): KubeObject | null;
     list(resource: string, options?: ListOptions): KubeObject[];
     /**
-     * The version of the API server, its gitVersion (e.g. "v1.36.1+k3s1").
-     * Throws if it is not known yet: the previous findings of the object
-     * stay.
+     * The versions (gitVersion, e.g. "v1.36.1+k3s1") of the API servers
+     * konmon talked to in the last 30 minutes, distinct, sorted by version:
+     * two during an upgrade of a control plane with several API servers.
+     * Throws if none is known yet: the previous findings of the object
+     * stay. Needs uses: ["server-version"].
      */
-    serverVersion(): string;
+    serverVersions(): string[];
     /** Whether a resource type is available (e.g. an optional CRD). */
     has(resource: string): boolean;
     /**
@@ -277,7 +279,7 @@ declare module "konmon" {
      * are metadata only (apiVersion, kind, metadata; no data).
      */
     reads?: string[];
-    uses?: ("history" | "volume-stats" | "container-usage" | "credentials")[];
+    uses?: ("history" | "volume-stats" | "container-usage" | "credentials" | "server-version")[];
     /**
      * How long a finding must be open before it fires, for this check;
      * default: konmon's --for (2m). For states which are normal for a

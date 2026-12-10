@@ -15,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/version"
 	watchapi "k8s.io/apimachinery/pkg/watch"
 	fakediscovery "k8s.io/client-go/discovery/fake"
 	fakedynamic "k8s.io/client-go/dynamic/fake"
@@ -561,5 +562,39 @@ func TestStripToMetadata(t *testing.T) {
 	}
 	if u.Object["data"] == nil || u.GetAnnotations()[lastApplied] != "{}" {
 		t.Error("the original must not change")
+	}
+}
+
+func TestServerVersions(t *testing.T) {
+	disc := &fakediscovery.FakeDiscovery{Fake: &k8stesting.Fake{}}
+	w := &Watcher{Discovery: disc, Log: slog.New(slog.DiscardHandler)}
+	if got := w.ServerVersions(); len(got) != 0 {
+		t.Fatalf("before a read: %v", got)
+	}
+	disc.FakedServerVersion = &version.Info{GitVersion: "v1.37.0+k3s1"}
+	w.readServerVersions()
+	disc.FakedServerVersion = &version.Info{GitVersion: "v1.9.0"}
+	w.readServerVersions()
+	disc.FakedServerVersion = &version.Info{GitVersion: "v1.36.1+k3s1"}
+	w.readServerVersions()
+	if got, want := w.ServerVersions(), []string{"v1.9.0", "v1.36.1+k3s1", "v1.37.0+k3s1"}; !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v (sorted by version)", got, want)
+	}
+	// Seen more than 30 minutes before the last read: gone.
+	w.mu.Lock()
+	w.serverVersions["v1.9.0"] = time.Now().Add(-31 * time.Minute)
+	w.mu.Unlock()
+	w.readServerVersions()
+	if got, want := w.ServerVersions(), []string{"v1.36.1+k3s1", "v1.37.0+k3s1"}; !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	// A failing read keeps what is known.
+	disc.PrependReactor("*", "*", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("boom")
+	})
+	disc.FakedServerVersion = nil
+	w.readServerVersions()
+	if got := w.ServerVersions(); len(got) != 2 {
+		t.Fatalf("after a failed read: %v", got)
 	}
 }
