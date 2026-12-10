@@ -112,7 +112,7 @@ func init() {
 	f.StringVar(&runOpts.volumeStatsNodes, "volume-stats-node-selector", defaultVolumeStatsNodeSelector,
 		"Label selector of the Nodes whose kubelets are asked for volume usage. The default skips virtual kubelets.")
 	f.DurationVar(&runOpts.credentialsInterval, "credentials-interval", 10*time.Minute, "Time between two reads of the data of Secrets "+
-		"(needs list on secrets), for checks which use credentials (secret-credential-expires-soon). Only the expiry times, subjects and "+
+		"(needs list on secrets), for checks which use credentials (secret-credential-expires-soon, tls-host-mismatch). Only the expiry times, subjects and "+
 		"issuers of the certificates and tokens in them are kept. 0 disables it; then disable those checks too.")
 	f.IntVar(&runOpts.alertLogBytes, "alert-log-bytes", podlogs.DefaultMaxBytes, "Maximum size of the 'logs' annotation; longer logs are cut at the front.")
 
