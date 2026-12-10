@@ -9,10 +9,11 @@
 //   - failed: the last install, upgrade or rollback failed; the cluster may
 //     run a mix of the old and the new revision.
 //
-// Helm stores a revision as a Secret (the default) or a ConfigMap
-// (HELM_DRIVER=configmap) named sh.helm.release.v1.<release>.v<revision>
-// with the labels owner=helm, name, version and status, so the metadata is
-// enough. Only the newest revision of a release is checked: an old failed
+// Helm stores a revision as a Secret named
+// sh.helm.release.v1.<release>.v<revision> with the labels owner=helm,
+// name, version and status, so the metadata is enough. Releases stored in
+// ConfigMaps (HELM_DRIVER=configmap) are not checked: konmon would have to
+// store all ConfigMaps. Only the newest revision of a release is checked: an old failed
 // revision which a later upgrade fixed is history. A HelmRelease of Flux or
 // a HelmChart of k3s which fails is also reported by the conditions check.
 import { defineCheck, parseTime, KubeObject } from "konmon";
@@ -37,7 +38,7 @@ function written(obj: KubeObject): Date | undefined {
 
 export default defineCheck({
   name: "helm-release-stuck",
-  match: { resources: ["secrets", "configmaps"] },
+  match: { resources: ["secrets"] },
   params: {
     // Report a pending revision after this long. Helm's default --timeout
     // is 5 minutes. 0 disables pending revisions.
@@ -51,7 +52,7 @@ export default defineCheck({
     const mine = revision(obj);
     if (mine < 0) return [];
     const newer = ctx
-      .list(ctx.resource.resource, { namespace: obj.metadata.namespace, labels: { owner: "helm", name: labels.name } })
+      .list("secrets", { namespace: obj.metadata.namespace, labels: { owner: "helm", name: labels.name } })
       .some((o) => !o.metadata.deletionTimestamp && revision(o) > mine);
     if (newer) return [];
     const since = written(obj);
