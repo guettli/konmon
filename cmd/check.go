@@ -23,6 +23,7 @@ import (
 	"k8s.io/klog/v2"
 
 	"github.com/guettli/konmon/internal/checks"
+	"github.com/guettli/konmon/internal/credentials"
 	"github.com/guettli/konmon/internal/monitor"
 	"github.com/guettli/konmon/internal/store"
 	"github.com/guettli/konmon/internal/usage"
@@ -47,7 +48,7 @@ func (o *checkOptions) register(f *pflag.FlagSet) {
 	o.checks.register(f)
 	o.filter.register(f)
 	f.Lookup("namespace").Usage += " A type which may not be listed in all namespaces (RBAC) is listed in each of them, if there is no glob pattern."
-	f.BoolVar(&o.useDB, "use-db", false, "Read condition history for checks from --db.")
+	f.BoolVar(&o.useDB, "use-db", false, "Read condition history and the reboots of Nodes for checks from --db.")
 	f.DurationVar(&o.historyWindow, "history-window", 24*time.Hour, "How much condition history checks can see.")
 	f.StringVar(&o.ignoreYounger, "ignore-younger-than", "",
 		"Hide findings whose problem started more recently than this: a duration (5m: started in the last 5 minutes) or an RFC3339 timestamp. Findings without a start time (e.g. a missing resource request) are always shown.")
@@ -107,7 +108,7 @@ type checkLoop struct {
 
 func (l *checkLoop) register(f *pflag.FlagSet) {
 	f.StringVar(&l.while, "while", "",
-		"Repeat while a health finding matches this regular expression, then exit 0. Only matching findings are shown. '.' waits until there are no health findings.")
+		"Repeat while a warning or critical finding matches this regular expression, then exit 0. It is matched against the line as shown (with -o wide: resource.group). Only matching findings are shown. '.' waits until there are no warning or critical findings.")
 	f.BoolVar(&l.repeat, "repeat", false, "Repeat forever (until Ctrl-C).")
 	f.DurationVar(&l.interval, "interval", 15*time.Second, "With --while or --repeat: pause between two runs.")
 	f.DurationVar(&l.timeout, "timeout", 0, "Give up after this time, exit code 3. 0: no limit.")
@@ -126,8 +127,8 @@ type exitError int
 func (e exitError) Error() string { return fmt.Sprintf("exit %d", int(e)) }
 
 const (
-	// errFindings: there are health findings, or hygiene findings of a
-	// check named as an argument.
+	// errFindings: there are findings which alert (warning, critical), or
+	// findings of a check named as an argument.
 	errFindings = exitError(1)
 	// errIncomplete: no findings, but not everything could be checked.
 	errIncomplete = exitError(2)
@@ -141,24 +142,27 @@ var checkCmd = &cobra.Command{
 	Use:   "check [CHECK...]",
 	Short: "Run all checks once and print the findings",
 	Long: `List all objects of the cluster once, run the checks and print the
-findings, like check-conditions does. Nothing is stored. Health findings
-come first, hygiene findings (which never alert) below them.
+findings, like check-conditions does. Nothing is stored. Severities are
+like log levels: critical and warning alert in 'konmon run', info (best
+practice) never alerts and is hidden unless --min-severity info; then it
+comes below the others.
 
 With CHECK arguments (names, glob patterns allowed) only these checks run,
 and only the resource types they need are listed. A check which is off by
 default runs if an argument is its name ('konmon checks list --all' shows
 them); a glob pattern does not turn it on.
 
-Exit codes: 0 no such findings as for 1; 1 health findings, or hygiene
-findings of a check named as an argument; 2 no such findings, but some
+Exit codes: 0 no such findings as for 1; 1 warning or critical findings,
+or any finding of a check named as an argument (of the findings shown:
+with --min-severity critical, warnings do not count); 2 no such findings, but some
 resource types or API groups could not be listed (other than forbidden
 ones, which are printed); 3 konmon could not check (invalid flags, cluster
 not reachable, --timeout). A glob pattern does not name a check: 'konmon
 check orphaned' exits 1 on orphans (a CI gate), 'konmon check' and
 'konmon check "*"' do not.
 
---repeat runs the check again and again, --while until no health finding
-matches a regular expression: 'konmon check --while StillProvisioning;
+--repeat runs the check again and again, --while until no warning or
+critical finding matches a regular expression: 'konmon check --while StillProvisioning;
 music' plays music once the condition is gone. In both, network errors
 are printed and retried.
 
@@ -167,10 +171,11 @@ the database of a running 'konmon run' (--db).
 
 Examples:
   konmon check --context prod
-  konmon check -n my-app --category health
+  konmon check -n my-app --min-severity info   # also best practice
   konmon check conditions 'pod-*'
   konmon check orphaned -n my-app   # exit code 1 if there are orphans
   konmon check -o json | jq '.findings[] | select(.severity == "critical")'
+  konmon check -o wide   # resource.group, as in ignore rules
   konmon check --while . --timeout 10m   # wait until healthy
   konmon check --repeat --ignore-younger-than 5m`,
 	Args: cobra.ArbitraryArgs,
@@ -196,6 +201,9 @@ type checkRun struct {
 	// findings pass the filter and are not ignored.
 	findings []*checks.Finding
 	ignored  int
+	// hidden are the findings --min-severity hides (not counting ignored
+	// ones).
+	hidden int
 	// uncovered: per check, the objects in --namespace it could not check
 	// because it reads a type in a namespace which could not be listed.
 	uncovered []string
@@ -214,7 +222,7 @@ func runChecks(ctx context.Context, o *checkOptions, only []string) (*checkRun, 
 		return nil, err
 	}
 	klog.SetSlogLogger(log)
-	engine, _, err := o.checks.engine(log, only, o.filter.categories)
+	engine, _, err := o.checks.engine(log, only)
 	if err != nil {
 		return nil, err
 	}
@@ -267,13 +275,39 @@ func runChecks(ctx context.Context, o *checkOptions, only []string) (*checkRun, 
 	}
 
 	snap := checks.NewSnapshot(snapItems, listed.Available)
+	if engine.UsesNodeBoots() && o.useDB {
+		if err := func() error {
+			st, err := store.OpenExisting(ctx, dbPath)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = st.Close() }()
+			boots, err := st.NodeBoots(ctx)
+			if err != nil {
+				return err
+			}
+			snap.SetNodeReboots(monitor.NodeReboots(boots, snapItems))
+			return nil
+		}(); err != nil {
+			log.Warn("cannot read the reboots of Nodes from the database", "err", err)
+		}
+	}
+	if engine.UsesServerVersion() {
+		if v, err := disc.ServerVersion(); err == nil {
+			snap.SetServerVersions([]string{v.GitVersion})
+		} else {
+			log.Warn("cannot read the version of the API server", "err", err)
+		}
+	}
 	for gvr, namespaces := range listed.PerNamespace {
 		snap.SetPartial(gvr.GroupResource(), namespaces)
 	}
-	// The kubelets are asked only if there is a PVC to check: every summary
-	// holds the stats of all containers of the Node.
-	pvcs := schema.GroupResource{Resource: "persistentvolumeclaims"}
-	if engine.UsesVolumeStats() && slices.ContainsFunc(snapItems, func(it checks.Item) bool { return it.GVR.GroupResource() == pvcs }) {
+	// The kubelets are asked only if there is a PVC or Node to check: every
+	// summary holds the stats of all containers of the Node.
+	pvcs, nodes := schema.GroupResource{Resource: "persistentvolumeclaims"}, schema.GroupResource{Resource: "nodes"}
+	if engine.UsesVolumeStats() && slices.ContainsFunc(snapItems, func(it checks.Item) bool {
+		return it.GVR.GroupResource() == pvcs || it.GVR.GroupResource() == nodes
+	}) {
 		core, err := corev1client.NewForConfig(config)
 		if err != nil {
 			return nil, err
@@ -282,6 +316,27 @@ func runChecks(ctx context.Context, o *checkOptions, only []string) (*checkRun, 
 		updateVolumeStats(ctx, c, core, defaultVolumeStatsNodeSelector, map[string]bool{}, log)
 		if v, complete := c.Stats(now); v != nil {
 			snap.SetVolumeStats(v, complete)
+		}
+		if d, complete := c.NodeDisks(now); d != nil {
+			snap.SetNodeDisks(d, complete)
+		}
+	}
+	secretsGR := schema.GroupResource{Resource: "secrets"}
+	if engine.UsesCredentials() && slices.ContainsFunc(snapItems, func(it checks.Item) bool { return it.GVR.GroupResource() == secretsGR }) {
+		core, err := corev1client.NewForConfig(config)
+		if err != nil {
+			return nil, err
+		}
+		// With -n only those namespaces: RBAC may allow no more.
+		c := &credentials.Collector{
+			Client: core, Namespaces: o.filter.plainNamespaces(),
+			Skip: skipNamespace(o.filter.namespaces, o.checks.excludeNamespaces), MaxAge: time.Hour,
+		}
+		if err := c.Update(ctx, now); err != nil {
+			log.Warn("cannot read Secrets (needs list on secrets); the certificates and tokens in Secrets are not checked", "err", err)
+		}
+		if creds, complete := c.Credentials(now); creds != nil {
+			snap.SetCredentials(creds, complete)
 		}
 	}
 	podsGR := schema.GroupResource{Resource: "pods"}
@@ -330,11 +385,17 @@ func runChecks(ctx context.Context, o *checkOptions, only []string) (*checkRun, 
 	}
 	for i := range res.Findings {
 		f := &res.Findings[i]
-		if !o.filter.match(f) || !inAgeWindow(f, notBefore, notAfter) {
+		if !o.filter.matchExceptSeverity(f) || !inAgeWindow(f, notBefore, notAfter) {
 			continue
 		}
+		// Ignored first, like 'konmon findings': the number of ignored
+		// findings does not depend on --min-severity.
 		if ignore.ignored(f, now) != "" {
 			run.ignored++
+			continue
+		}
+		if o.filter.belowMin(f, only) {
+			run.hidden++
 			continue
 		}
 		run.findings = append(run.findings, f)
@@ -360,9 +421,6 @@ func check(ctx context.Context, cmd *cobra.Command, only []string) error {
 	if err := notNegative(flagValue{"--timeout", l.timeout}); err != nil {
 		return err
 	}
-	if while != nil && len(checkOpts.filter.categories) > 0 && !slices.Contains(checkOpts.filter.categories, checks.CategoryHealth) {
-		return errors.New("--while only matches health findings: --category must include health")
-	}
 	if err := checkOpts.filter.validate(); err != nil {
 		return err
 	}
@@ -378,7 +436,7 @@ func check(ctx context.Context, cmd *cobra.Command, only []string) error {
 		defer cancel()
 	}
 	out := cmd.OutOrStdout()
-	if checkOpts.filter.output == "text" {
+	if checkOpts.filter.output != "json" {
 		cluster, kubeconfig := checkOpts.kube.describe()
 		_, _ = fmt.Fprintf(out, "Cluster:    %s\nKubeconfig: %s\n\n", cluster, kubeconfig)
 	}
@@ -458,7 +516,7 @@ func repeatCheck(ctx context.Context, msg io.Writer, interval time.Duration, whi
 			succeeded = true
 			_, _ = fmt.Fprintln(msg, "Not everything could be listed, so --while goes on.")
 		case while && !matched:
-			_, _ = fmt.Fprintln(msg, "No health finding matches --while. Done.")
+			_, _ = fmt.Fprintln(msg, "No warning or critical finding matches --while. Done.")
 			return nil
 		default:
 			succeeded = true
@@ -582,7 +640,7 @@ func (n *checkNotes) print(w io.Writer, notes []string) {
 }
 
 // checkOnce lists the cluster, runs the checks and prints the findings.
-// With while, only health findings matching it are shown, and matched
+// With while, only warning and critical findings matching it are shown, and matched
 // reports whether there was one.
 func checkOnce(ctx context.Context, cmd *cobra.Command, only []string, while *regexp.Regexp, notes *checkNotes) (matched bool, err error) {
 	start := time.Now()
@@ -594,9 +652,9 @@ func checkOnce(ctx context.Context, cmd *cobra.Command, only []string, while *re
 	available := listed.Available
 	shown := make([]shownFinding, 0, len(run.findings))
 	for _, f := range run.findings {
-		line := f.Line(now)
+		line := checkOpts.filter.line(f, now)
 		if while != nil {
-			if f.Category != checks.CategoryHealth || !slices.ContainsFunc(whileLines(f, line), while.MatchString) {
+			if !checks.Alerts(f.Severity) || !slices.ContainsFunc(whileLines(f, line), while.MatchString) {
 				continue
 			}
 			matched = true
@@ -612,7 +670,7 @@ func checkOnce(ctx context.Context, cmd *cobra.Command, only []string, while *re
 			Findings: []jsonFinding{}, NotAllowed: l.notAllowed, NotChecked: l.notChecked,
 			PerNamespace: l.perNamespace, ForbiddenIn: l.forbiddenIn, NotCovered: append([]string{}, run.uncovered...),
 			Objects: res.Objects, Types: len(available), Checks: len(engine.Checks()), DurationMS: took.Milliseconds(),
-			Ignored: ignored,
+			Ignored: ignored, Hidden: run.hidden,
 		}
 		for _, s := range shown {
 			result.Findings = append(result.Findings, toJSONFinding(s.finding))
@@ -622,14 +680,14 @@ func checkOnce(ctx context.Context, cmd *cobra.Command, only []string, while *re
 			return false, err
 		}
 	} else {
-		health, hygiene := printFindingLines(out, shown)
+		alerting, info := printFindingLines(out, shown)
 		notes.print(out, l.notes(run.uncovered))
 		for _, s := range l.notChecked {
 			_, _ = fmt.Fprintf(out, "Not checked: %s\n", s)
 		}
-		counts := checkOpts.filter.countText(health, hygiene)
+		counts := checkOpts.filter.countText(alerting, info, run.hidden)
 		if while != nil {
-			counts = plural(health, "health finding") + " matching --while"
+			counts = plural(alerting, "finding") + " matching --while"
 		}
 		name := ""
 		if checkLoopOpts.name != "" {
@@ -653,13 +711,13 @@ func checkOnce(ctx context.Context, cmd *cobra.Command, only []string, while *re
 	return matched, nil
 }
 
-// failing reports whether a finding makes 'konmon check' exit 1: a health
-// finding, or a hygiene finding of a check named as an argument. Like
-// turning on a check which is off by default, a glob pattern does not
-// count: 'konmon check orphaned' fails on orphans, 'konmon check "*"' only
-// on health findings.
+// failing reports whether a finding makes 'konmon check' exit 1: a finding
+// which alerts (warning, critical), or any finding of a check named as an
+// argument. Like turning on a check which is off by default, a glob pattern
+// does not count: 'konmon check orphaned' fails on orphans (info),
+// 'konmon check "*"' only on warnings and critical findings.
 func failing(f *checks.Finding, only []string) bool {
-	return f.Category == checks.CategoryHealth || slices.Contains(only, f.Check)
+	return checks.Alerts(f.Severity) || slices.Contains(only, f.Check)
 }
 
 // whileLines are the texts --while is matched against: the line, and for
@@ -696,7 +754,9 @@ type checkResult struct {
 	// not be listed.
 	NotChecked []string `json:"notChecked"`
 	// Ignored is the number of findings dropped by ignore rules.
-	Ignored    int   `json:"ignored"`
+	Ignored int `json:"ignored"`
+	// Hidden is the number of findings --min-severity hid.
+	Hidden     int   `json:"hidden"`
 	Objects    int   `json:"objects"`
 	Types      int   `json:"types"`
 	Checks     int   `json:"checks"`

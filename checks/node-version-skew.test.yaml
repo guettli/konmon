@@ -1,0 +1,138 @@
+check: node-version-skew
+cases:
+  - name: same version
+    resource: nodes
+    serverVersions: [v1.36.1+k3s1]
+    object:
+      metadata: {name: n1}
+      status: {nodeInfo: {kubeletVersion: "v1.36.1+k3s1"}}
+    expect: []
+  - name: two minor versions older
+    resource: nodes
+    serverVersions: [v1.36.1]
+    object:
+      metadata: {name: n1}
+      status: {nodeInfo: {kubeletVersion: "v1.34.5"}}
+    expect: []
+  - name: "three minor versions older: supported, but blocks the next upgrade"
+    resource: nodes
+    serverVersions: [v1.36.1]
+    object:
+      metadata: {name: n1}
+      status: {nodeInfo: {kubeletVersion: "v1.33.5"}}
+    expect:
+      - message: "kubelet v1.33.5 is 3 minor versions older than the API server v1.36.1: upgrade it before the next upgrade of the control plane"
+        severity: info
+        details: {kubeletVersion: "v1.33.5", serverVersion: "v1.36.1"}
+  - name: four minor versions older
+    resource: nodes
+    serverVersions: [v1.36.1]
+    object:
+      metadata: {name: n1}
+      status: {nodeInfo: {kubeletVersion: "v1.32.9-eks-1234"}}
+    expect:
+      - message: "kubelet v1.32.9-eks-1234 is 4 minor versions older than the API server v1.36.1: at most 3 are supported"
+        details: {kubeletVersion: "v1.32.9-eks-1234", serverVersion: "v1.36.1"}
+  - name: "kubelet before 1.25: two minor versions"
+    resource: nodes
+    serverVersions: [v1.27.3]
+    object:
+      metadata: {name: n1}
+      status: {nodeInfo: {kubeletVersion: "v1.24.0"}}
+    expect:
+      - message: "kubelet v1.24.0 is 3 minor versions older than the API server v1.27.3: at most 2 are supported"
+        details: {kubeletVersion: "v1.24.0", serverVersion: "v1.27.3"}
+  - name: "kubelet 1.25 at 1.28: three are fine"
+    resource: nodes
+    serverVersions: [v1.28.0]
+    object:
+      metadata: {name: n1}
+      status: {nodeInfo: {kubeletVersion: "v1.25.16"}}
+    expect:
+      - message: "kubelet v1.25.16 is 3 minor versions older than the API server v1.28.0: upgrade it before the next upgrade of the control plane"
+        severity: info
+        details: {kubeletVersion: "v1.25.16", serverVersion: "v1.28.0"}
+  - name: kubelet newer than the API server
+    resource: nodes
+    serverVersions: [v1.35.2]
+    object:
+      metadata: {name: n1}
+      status: {nodeInfo: {kubeletVersion: "v1.36.0+rke2r1"}}
+    expect:
+      - message: "kubelet v1.36.0+rke2r1 is newer than the API server v1.35.2: not supported"
+        details: {kubeletVersion: "v1.36.0+rke2r1", serverVersion: "v1.35.2"}
+  - name: a newer patch version is fine
+    resource: nodes
+    serverVersions: [v1.36.0]
+    object:
+      metadata: {name: n1}
+      status: {nodeInfo: {kubeletVersion: "v1.36.4"}}
+    expect: []
+  - name: "upgrade of the control plane: not newer than the oldest API server"
+    resource: nodes
+    serverVersions: [v1.36.1, v1.37.0]
+    object:
+      metadata: {name: n1}
+      status: {nodeInfo: {kubeletVersion: "v1.37.0"}}
+    expect:
+      - message: "kubelet v1.37.0 is newer than the API server v1.36.1: not supported"
+        details: {kubeletVersion: "v1.37.0", serverVersion: "v1.36.1,v1.37.0"}
+  - name: "upgrade of the control plane: not too far behind the newest"
+    resource: nodes
+    serverVersions: [v1.36.1, v1.37.0]
+    object:
+      metadata: {name: n1}
+      status: {nodeInfo: {kubeletVersion: "v1.33.2"}}
+    expect:
+      - message: "kubelet v1.33.2 is 4 minor versions older than the API server v1.37.0: at most 3 are supported"
+        details: {kubeletVersion: "v1.33.2", serverVersion: "v1.36.1,v1.37.0"}
+  - name: other major version or unparsable server version
+    resource: nodes
+    serverVersions: [v2.0.0, devel]
+    object:
+      metadata: {name: n1}
+      status: {nodeInfo: {kubeletVersion: "v1.20.0"}}
+    expect: []
+  - name: unknown kubelet version
+    resource: nodes
+    serverVersions: [v1.36.0]
+    object:
+      metadata: {name: n1}
+      status: {nodeInfo: {kubeletVersion: "vk-1.2"}}
+    expect: []
+  - name: Liqo virtual node
+    resource: nodes
+    serverVersions: [v1.36.0]
+    object:
+      metadata: {name: n1, labels: {liqo.io/type: virtual-node}}
+      status: {nodeInfo: {kubeletVersion: "v1.20.0"}}
+    expect: []
+  - name: virtual-kubelet
+    resource: nodes
+    serverVersions: [v1.36.0]
+    object:
+      metadata: {name: n1, labels: {type: virtual-kubelet}}
+      status: {nodeInfo: {kubeletVersion: "v1.20.0"}}
+    expect: []
+  - name: virtual-kubelet by taint
+    resource: nodes
+    serverVersions: [v1.36.0]
+    object:
+      metadata: {name: aci}
+      spec: {taints: [{key: virtual-kubelet.io/provider, value: azure, effect: NoSchedule}]}
+      status: {nodeInfo: {kubeletVersion: v1.19.10-vk-azure-aci-v1.4.1}}
+    expect: []
+
+  - name: in deletion
+    resource: nodes
+    serverVersions: [v1.36.0]
+    object:
+      metadata: {name: n1, deletionTimestamp: "2026-01-01T00:00:00Z", finalizers: [x]}
+      status: {nodeInfo: {kubeletVersion: "v1.20.0"}}
+    expect: []
+  - name: the API server version is not known yet
+    resource: nodes
+    object:
+      metadata: {name: n1}
+      status: {nodeInfo: {kubeletVersion: v1.36.4}}
+    expectError: not known yet

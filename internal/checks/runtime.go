@@ -10,6 +10,8 @@ import (
 
 	"github.com/dop251/goja"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+
+	"github.com/guettli/konmon/internal/certs"
 )
 
 // maxFindingsPerCall protects against a check that returns one finding per
@@ -175,6 +177,40 @@ func (rt *jsRuntime) newContextBase(lc *loadedCheck) *goja.Object {
 	vm := rt.vm
 	ctx := vm.NewObject()
 	rt.set(ctx, "params", wrap(vm, lc.def.Params))
+	rt.set(ctx, "serverVersions", func() goja.Value {
+		if !lc.def.uses("server-version") {
+			panic(vm.NewTypeError(fmt.Sprintf("check %s uses ctx.serverVersions but does not declare uses: [\"server-version\"]", lc.def.Name)))
+		}
+		if len(rt.snap.serverVersions) == 0 {
+			rt.throwUncovered(errors.New("the version of the API server is not known yet"))
+		}
+		vals := make([]any, 0, len(rt.snap.serverVersions))
+		for _, v := range rt.snap.serverVersions {
+			vals = append(vals, v)
+		}
+		a := vm.NewArray(vals...)
+		rt.freeze(a)
+		return a
+	})
+	rt.set(ctx, "nodeReboots", func(node string) goja.Value {
+		if !lc.def.uses("node-boots") {
+			panic(vm.NewTypeError(fmt.Sprintf("check %s uses ctx.nodeReboots but does not declare uses: [\"node-boots\"]", lc.def.Name)))
+		}
+		if rt.snap.nodeRebootsFailed {
+			rt.throwUncovered(errors.New("the reboots of Nodes could not be read"))
+		}
+		if rt.snap.nodeReboots == nil {
+			return goja.Null()
+		}
+		times := rt.snap.nodeReboots[node]
+		vals := make([]any, 0, len(times))
+		for _, t := range times {
+			vals = append(vals, rt.newDate(t))
+		}
+		a := vm.NewArray(vals...)
+		rt.freeze(a)
+		return a
+	})
 	rt.set(ctx, "has", func(resource string) bool {
 		gr := rt.resource(lc, resource)
 		if err := rt.snap.pendingErr(gr); err != nil {
@@ -304,6 +340,13 @@ func (rt *jsRuntime) newContextBase(lc *loadedCheck) *goja.Object {
 		o := vm.NewObject()
 		must(o.Set("node", st.Node))
 		must(o.Set("pod", st.Pod))
+		if st.Trend != nil {
+			must(o.Set("growthBytesPerDay", st.Trend.BytesPerDay))
+			must(o.Set("growthSince", rt.newDate(st.Trend.Since)))
+			if !st.Trend.FullAt.IsZero() {
+				must(o.Set("fullAt", rt.newDate(st.Trend.FullAt)))
+			}
+		}
 		must(o.Set("volume", st.Volume))
 		must(o.Set("time", rt.newDate(st.Time)))
 		for name, v := range map[string]*uint64{
@@ -314,6 +357,46 @@ func (rt *jsRuntime) newContextBase(lc *loadedCheck) *goja.Object {
 				must(o.Set(name, float64(*v)))
 			}
 		}
+		rt.freeze(o)
+		return o
+	})
+	rt.set(ctx, "nodeDisk", func(node goja.Value) goja.Value {
+		if !lc.def.uses("volume-stats") {
+			panic(vm.NewTypeError(fmt.Sprintf("check %s uses ctx.nodeDisk but does not declare uses: [\"volume-stats\"]", lc.def.Name)))
+		}
+		name := nodeNameOf(vm, node)
+		if rt.snap.nodeDisks == nil {
+			rt.throwUncovered(errors.New("node disk stats are not collected yet"))
+		}
+		d, ok := rt.snap.nodeDisks[name]
+		switch {
+		case ok && d.Stale:
+			rt.throwUncovered(fmt.Errorf("disk stats of node %s are out of date: its kubelet could not be asked", name))
+		case !ok && !rt.snap.nodeDisksComplete:
+			rt.throwUncovered(errors.New("node disk stats are not known: the kubelet of some node could not be asked"))
+		case !ok, d.Root == nil:
+			return goja.Null()
+		}
+		fs := func(f *FsStats) goja.Value {
+			if f == nil {
+				return goja.Null()
+			}
+			o := vm.NewObject()
+			for name, v := range map[string]*uint64{
+				"usedBytes": f.UsedBytes, "capacityBytes": f.CapacityBytes, "availableBytes": f.AvailableBytes,
+				"inodes": f.Inodes, "inodesUsed": f.InodesUsed, "inodesFree": f.InodesFree,
+			} {
+				if v != nil {
+					must(o.Set(name, float64(*v)))
+				}
+			}
+			rt.freeze(o)
+			return o
+		}
+		o := vm.NewObject()
+		must(o.Set("time", rt.newDate(d.Time)))
+		must(o.Set("root", fs(d.Root)))
+		must(o.Set("image", fs(d.Image)))
 		rt.freeze(o)
 		return o
 	})
@@ -351,6 +434,60 @@ func (rt *jsRuntime) newContextBase(lc *loadedCheck) *goja.Object {
 		must(o.Set("containers", containers))
 		rt.freeze(o)
 		return o
+	})
+	rt.set(ctx, "certificates", func(data goja.Value) goja.Value {
+		if data == nil || goja.IsUndefined(data) || goja.IsNull(data) {
+			return rt.certArray(nil)
+		}
+		return rt.certArray(certs.Parse([]byte(data.String())))
+	})
+	rt.set(ctx, "credentials", func(secret goja.Value) goja.Value {
+		if !lc.def.uses("credentials") {
+			panic(vm.NewTypeError(fmt.Sprintf("check %s uses ctx.credentials but does not declare uses: [\"credentials\"]", lc.def.Name)))
+		}
+		key, rv := secretKeyOf(vm, secret)
+		if rt.snap.credentials == nil {
+			// Not read yet: the previous findings of the Secret are kept.
+			rt.throwUncovered(errors.New("the data of Secrets is not read yet"))
+		}
+		sc, ok := rt.snap.credentials[key]
+		switch {
+		case ok && sc.Stale:
+			rt.throwUncovered(fmt.Errorf("the credentials of Secret %s/%s are out of date: the Secrets could not be read for a while", key.Namespace, key.Name))
+		case ok && rv != "" && sc.ResourceVersion != "" && rv != sc.ResourceVersion:
+			// Changed (e.g. renewed) since it was read: wait for the next
+			// read instead of reporting the old certificate.
+			rt.throwUncovered(fmt.Errorf("the Secret %s/%s changed since its data was read", key.Namespace, key.Name))
+		case !ok && !rt.snap.credentialsComplete:
+			rt.throwUncovered(errors.New("the data of Secrets is not known: the Secrets could not be read"))
+		}
+		vals := make([]any, 0, len(sc.Credentials))
+		for _, c := range sc.Credentials {
+			o := vm.NewObject()
+			must(o.Set("key", c.Key))
+			must(o.Set("what", c.What))
+			must(o.Set("certificates", rt.certArray(c.Certificates)))
+			if c.Token == nil {
+				must(o.Set("token", goja.Null()))
+			} else {
+				t := vm.NewObject()
+				must(t.Set("subject", c.Token.Subject))
+				must(t.Set("issuer", c.Token.Issuer))
+				if c.Token.IssuedAt.IsZero() {
+					must(t.Set("issuedAt", goja.Null()))
+				} else {
+					must(t.Set("issuedAt", rt.newDate(c.Token.IssuedAt)))
+				}
+				must(t.Set("notAfter", rt.newDate(c.Token.NotAfter)))
+				rt.freeze(t)
+				must(o.Set("token", t))
+			}
+			rt.freeze(o)
+			vals = append(vals, o)
+		}
+		a := vm.NewArray(vals...)
+		rt.freeze(a)
+		return a
 	})
 	rt.set(ctx, "log", rt.log)
 	rt.freeze(ctx)
@@ -469,6 +606,68 @@ func volumeKeyOf(vm *goja.Runtime, v goja.Value) VolumeKey {
 		panic(vm.NewTypeError("volumeStats: expected a PersistentVolumeClaim with metadata.namespace and metadata.name"))
 	}
 	return key
+}
+
+// certArray converts certificates for a check: a frozen array of frozen
+// objects.
+func (rt *jsRuntime) certArray(list []certs.Cert) goja.Value {
+	vm := rt.vm
+	vals := make([]any, 0, len(list))
+	for _, c := range list {
+		o := vm.NewObject()
+		must(o.Set("subject", c.Subject))
+		must(o.Set("issuer", c.Issuer))
+		must(o.Set("notBefore", rt.newDate(c.NotBefore)))
+		must(o.Set("notAfter", rt.newDate(c.NotAfter)))
+		must(o.Set("isCA", c.IsCA))
+		names := make([]any, 0, len(c.DNSNames))
+		for _, n := range c.DNSNames {
+			names = append(names, n)
+		}
+		dns := vm.NewArray(names...)
+		rt.freeze(dns)
+		must(o.Set("dnsNames", dns))
+		rt.freeze(o)
+		vals = append(vals, o)
+	}
+	a := vm.NewArray(vals...)
+	rt.freeze(a)
+	return a
+}
+
+// secretKeyOf accepts a Secret object; rv is its resourceVersion.
+func secretKeyOf(vm *goja.Runtime, v goja.Value) (key SecretKey, rv string) {
+	if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
+		panic(vm.NewTypeError("credentials: expected a Secret"))
+	}
+	md := v.ToObject(vm).Get("metadata")
+	if md == nil || goja.IsUndefined(md) || goja.IsNull(md) {
+		panic(vm.NewTypeError("credentials: expected a Secret"))
+	}
+	m := md.ToObject(vm)
+	str := func(name string) string {
+		if x := m.Get(name); x != nil && !goja.IsUndefined(x) && !goja.IsNull(x) {
+			return x.String()
+		}
+		return ""
+	}
+	key = SecretKey{Namespace: str("namespace"), Name: str("name")}
+	if key.Namespace == "" || key.Name == "" {
+		panic(vm.NewTypeError("credentials: expected a Secret with metadata.namespace and metadata.name"))
+	}
+	return key, str("resourceVersion")
+}
+
+// nodeNameOf accepts a Node object.
+func nodeNameOf(vm *goja.Runtime, v goja.Value) string {
+	if v != nil && !goja.IsUndefined(v) && !goja.IsNull(v) {
+		if md := v.ToObject(vm).Get("metadata"); md != nil && !goja.IsUndefined(md) && !goja.IsNull(md) {
+			if n := md.ToObject(vm).Get("name"); n != nil && !goja.IsUndefined(n) && !goja.IsNull(n) && n.String() != "" {
+				return n.String()
+			}
+		}
+	}
+	panic(vm.NewTypeError("nodeDisk: expected a Node with metadata.name"))
 }
 
 // podKeyOf accepts a Pod object; created is its creationTimestamp (zero if
@@ -639,7 +838,9 @@ func toFindings(d *Definition, item Item, v goja.Value) ([]Finding, error) {
 			if !validSeverity(sev) {
 				return nil, fmt.Errorf("finding %d: severity must be critical, warning or info", i)
 			}
-			f.Severity = sev
+			if d.LegacyCategory != "hygiene" { // a hygiene check never alerts
+				f.Severity = sev
+			}
 		}
 		if s, ok := m["since"]; ok && s != nil {
 			if f.Since, err = toTime(s); err != nil {
@@ -672,7 +873,7 @@ func toFindings(d *Definition, item Item, v goja.Value) ([]Finding, error) {
 
 func newFinding(d *Definition, item Item) Finding {
 	return Finding{
-		Check: d.Name, Category: d.Category, Severity: d.Severity,
+		Check: d.Name, Severity: d.Severity,
 		GVR: item.GVR, Kind: item.Obj.GetKind(), Namespace: item.Obj.GetNamespace(), Name: item.Obj.GetName(),
 		UID: string(item.Obj.GetUID()), For: d.For,
 	}
@@ -701,7 +902,7 @@ func errorFindings(defs []*Definition, failures []Failure) []Finding {
 			msg = fmt.Sprintf("check %s failed for %d objects, e.g. %s: %v", d.Name, len(fs), fs[0].Object, fs[0].Err)
 		}
 		findings = append(findings, Finding{
-			Check: ErrorCheck, Category: CategoryHealth, Severity: "warning",
+			Check: ErrorCheck, Severity: SeverityWarning,
 			Key: d.Name, Message: msg,
 		})
 	}

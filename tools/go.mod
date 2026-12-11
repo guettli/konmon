@@ -1,4 +1,4 @@
-// Versions of the Go tools of CI and the Makefile (go tool -modfile=tools/go.mod),
+// Versions of the Go tools of CI and the mise tasks (go tool -modfile=tools/go.mod),
 // so Renovate updates them.
 module github.com/guettli/konmon/tools
 

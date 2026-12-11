@@ -1,6 +1,6 @@
 // Command docgen writes the generated parts of the documentation: the CLI
 // reference (docs/cli) and the table of core checks in docs/checks.md. CI
-// fails if the committed docs differ: run `make docs` after a change.
+// fails if the committed docs differ: run `mise run docs` after a change.
 package main
 
 import (
@@ -50,7 +50,7 @@ func cliReference(dir string) error {
 }
 
 const (
-	beginMarker = "<!-- BEGIN generated checks table: make docs -->"
+	beginMarker = "<!-- BEGIN generated checks table: mise run docs -->"
 	endMarker   = "<!-- END generated checks table -->"
 )
 
@@ -67,10 +67,10 @@ func checksTable(path string) error {
 	}
 	var b bytes.Buffer
 	b.WriteString(beginMarker + "\n\n")
-	b.WriteString("| Check | Category | Severity | Default | Reports | Parameters (`--check-param`) | From |\n|---|---|---|---|---|---|---|\n")
-	for _, category := range []string{checks.CategoryHealth, checks.CategoryHygiene} {
+	b.WriteString("| Check | Severity | Default | Reports | Parameters (`--check-param`) | From |\n|---|---|---|---|---|---|\n")
+	for _, severity := range []string{checks.SeverityCritical, checks.SeverityWarning, checks.SeverityInfo} {
 		for _, d := range engine.AllChecks() {
-			if d.Category != category {
+			if d.Severity != severity {
 				continue
 			}
 			file := strings.TrimPrefix(d.Path, "core/")
@@ -79,8 +79,8 @@ func checksTable(path string) error {
 			if !d.EnabledByDefault {
 				def = "off"
 			}
-			fmt.Fprintf(&b, "| [`%s`](../checks/%s) | %s | %s | %s | %s | %s | %s |\n",
-				d.Name, file, d.Category, d.Severity, def, reports, params(d.Params), from)
+			fmt.Fprintf(&b, "| [`%s`](../checks/%s) | %s | %s | %s | %s | %s |\n",
+				d.Name, file, d.Severity, def, reports, params(d.Params), from)
 		}
 	}
 	b.WriteString("\n" + endMarker)

@@ -102,6 +102,16 @@ declare module "konmon" {
     readonly inodes?: number;
     readonly inodesUsed?: number;
     readonly inodesFree?: number;
+    /**
+     * The growth of the used bytes per day (negative: shrinks), a line
+     * through the hourly samples of the last 3 days; only with konmon run,
+     * after a day of samples.
+     */
+    readonly growthBytesPerDay?: number;
+    /** The first sample of the growth. */
+    readonly growthSince?: Date;
+    /** When the volume is full at this growth; not set if it does not grow. */
+    readonly fullAt?: Date;
   }
 
   /**
@@ -124,6 +134,53 @@ declare module "konmon" {
     >;
   }
 
+  /** A certificate, as ctx.certificates reads it: no keys. */
+  export interface Certificate {
+    /** Distinguished name, e.g. "CN=example.com,O=Example". */
+    readonly subject: string;
+    readonly issuer: string;
+    readonly notBefore: Date;
+    readonly notAfter: Date;
+    readonly isCA: boolean;
+    readonly dnsNames: readonly string[];
+  }
+
+  /**
+   * A certificate or token konmon found in the data of a Secret: in a key,
+   * a kubeconfig, or the config of an Argo CD cluster. Never the secret
+   * values.
+   */
+  export interface Credential {
+    /** The key of the Secret's data. */
+    readonly key: string;
+    /**
+     * What it is: "certificate", "token", "client
+     * certificate of user admin in the kubeconfig", "CA of cluster prod in
+     * the kubeconfig", "bearer token of Argo CD cluster prod", ...
+     */
+    readonly what: string;
+    /** In the order of the data; [] for a token. */
+    readonly certificates: readonly Certificate[];
+    /** A JWT with an expiry time; null for certificates. */
+    readonly token: {
+      readonly subject: string;
+      readonly issuer: string;
+      /** iat, or nbf; null if the token has neither. */
+      readonly issuedAt: Date | null;
+      readonly notAfter: Date;
+    } | null;
+  }
+
+  /** The usage of a filesystem as the kubelet reports it. */
+  export interface FsStats {
+    readonly usedBytes?: number;
+    readonly capacityBytes?: number;
+    readonly availableBytes?: number;
+    readonly inodes?: number;
+    readonly inodesUsed?: number;
+    readonly inodesFree?: number;
+  }
+
   export interface Context<P> {
     /** The time of this evaluation. Date and Math.random are deterministic. */
     readonly now: Date;
@@ -137,6 +194,24 @@ declare module "konmon" {
      */
     get(resource: string, namespace: string | null, name: string): KubeObject | null;
     list(resource: string, options?: ListOptions): KubeObject[];
+    /**
+     * The versions (gitVersion, e.g. "v1.36.1+k3s1") of the API servers
+     * konmon talked to in the last 30 minutes, distinct, sorted by version:
+     * two during an upgrade of a control plane with several API servers.
+     * Throws if none is known yet: the previous findings of the object
+     * stay. Needs uses: ["server-version"].
+     */
+    serverVersions(): string[];
+    /**
+     * When konmon saw the Node (by name) come back with a new boot ID
+     * (status.nodeInfo.bootID): its reboots, oldest first, as far back as
+     * the database keeps them; [] if none was seen. null if not known
+     * (konmon check without --use-db). Throws if they could not be read:
+     * the previous findings of the object stay. Reboots while konmon was
+     * not running count as one (or none, if the Node came back with the
+     * same boot); they are kept for --retention. Needs uses: ["node-boots"].
+     */
+    nodeReboots(node: string): Date[] | null;
     /** Whether a resource type is available (e.g. an optional CRD). */
     has(resource: string): boolean;
     /**
@@ -159,12 +234,31 @@ declare module "konmon" {
      */
     volumeStats(pvc: KubeObject): VolumeStats | null;
     /**
+     * The disks of a Node from its kubelet: root is the kubelet's
+     * filesystem (nodefs), image the one of the container images (null if
+     * it is root). null if the kubelet reports none. Throws if not known,
+     * like volumeStats. Needs uses: ["volume-stats"].
+     */
+    nodeDisk(node: KubeObject): { readonly time: Date; readonly root: FsStats; readonly image: FsStats | null } | null;
+    /**
      * The use of the containers of a Pod; null if the metrics API has no
      * measurement of it (yet). Throws if it is not known (not read yet, the
      * metrics API cannot be read, out of date): the previous findings of
      * the object stay. Needs uses: ["container-usage"].
      */
     containerUsage(pod: KubeObject): PodUsage | null;
+    /**
+     * The certificates in data: PEM (CERTIFICATE blocks; other blocks are
+     * skipped) or base64 of PEM or DER (a caBundle). [] if there is none.
+     */
+    certificates(data: string | null | undefined): Certificate[];
+    /**
+     * The certificates and tokens in the data of a Secret; [] if it has
+     * none. Throws if they are not known (not read yet, the Secrets cannot
+     * be read, out of date): the previous findings of the object stay.
+     * Needs uses: ["credentials"].
+     */
+    credentials(secret: KubeObject): Credential[];
     /** Debug logging (konmon --log-level debug). */
     log(...args: unknown[]): void;
   }
@@ -172,9 +266,13 @@ declare module "konmon" {
   export interface CheckDefinition<P = Record<string, never>> {
     /** Unique name; a user check with the name of a core check replaces it. */
     name: string;
-    /** "health" (default) may alert; "hygiene" is report-only. */
-    category?: "health" | "hygiene";
+    /**
+     * Like log levels. "critical" and "warning" (default) alert; "info" is
+     * best practice: it never alerts and is hidden unless --min-severity info.
+     */
     severity?: "critical" | "warning" | "info";
+    /** @deprecated Use severity. "hygiene" makes the check report info. */
+    category?: "health" | "hygiene";
     /** false: the check is off by default and runs only with --enable-check. */
     enabled?: boolean;
     match: {
@@ -191,7 +289,7 @@ declare module "konmon" {
      * are metadata only (apiVersion, kind, metadata; no data).
      */
     reads?: string[];
-    uses?: ("history" | "volume-stats" | "container-usage")[];
+    uses?: ("history" | "volume-stats" | "container-usage" | "credentials" | "server-version" | "node-boots")[];
     /**
      * How long a finding must be open before it fires, for this check;
      * default: konmon's --for (2m). For states which are normal for a

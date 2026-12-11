@@ -85,7 +85,6 @@ function memoryHint(value: string): string {
 
 export default defineCheck({
   name: "container-resources-strange",
-  category: "hygiene",
   severity: "info",
   match: {
     resources: [

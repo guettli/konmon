@@ -10,7 +10,7 @@ It lists all resources once (every CRD included), prints what is unhealthy, and 
 
 konmon also watches **all** resources of a Kubernetes cluster (including every CRD), keeps a local copy with history in SQLite, runs **checks written in TypeScript or JavaScript** on every object, and sends alerts to Alertmanager.
 
-The 30 core checks (unhealthy `status.conditions` of any resource, crash-looping or unstartable containers, Services without endpoints, dangling references, and more; ported from [check-conditions](https://github.com/guettli/check-conditions), [k8sgpt](https://github.com/k8sgpt-ai/k8sgpt) and [Popeye](https://github.com/derailed/popeye)) are ordinary check files embedded in the binary. Your own checks work exactly the same way: no recompiling, and a check of yours with the name of a core check replaces it.
+The 47 core checks (unhealthy `status.conditions` of any resource, crash-looping or unstartable containers, Services without endpoints, dangling references, full volumes, certificates and kubeconfig or Argo CD credentials which expire soon, and more; ported from [check-conditions](https://github.com/guettli/check-conditions), [k8sgpt](https://github.com/k8sgpt-ai/k8sgpt) and [Popeye](https://github.com/derailed/popeye)) are ordinary check files embedded in the binary. Your own checks work exactly the same way: no recompiling, and a check of yours with the name of a core check replaces it.
 
 Conditions have one big advantage over logs and events: they show the current state, and a warning disappears as soon as the desired state is reached. But `status.conditions` only shows *now*. konmon records every change, so you can answer "what was wrong at 03:00?" and "when did this machine become not ready?".
 
@@ -33,7 +33,7 @@ Conditions have one big advantage over logs and events: they show the current st
 ```
 
 - **Change detection ignores noise:** `resourceVersion`, `managedFields` and condition heartbeats (`lastHeartbeatTime`, `lastProbeTime`, `lastUpdateTime`) are not real changes. A revision or history row is only written if something else changed.
-- **The types the checks need are watched; with the core checks that is nearly all of them,** since `conditions` runs on every type which has `status.conditions`, CRDs included. A type a check runs on (`match`) is stored; a type a check only reads (`reads`) stays in memory. Of Secrets, konmon reads only the metadata (the API server never sends `data`; konmon drops the last-applied annotation, which holds a copy of it), and only if a check names them: the core check `secret-missing` does (`--disable-check secret-missing` if konmon should not see Secrets at all). Leases, EndpointSlices and `events.k8s.io` are excluded by default since they change all the time (`--exclude-resource`); a check can still read them.
+- **The types the checks need are watched; with the core checks that is nearly all of them,** since `conditions` runs on every type which has `status.conditions`, CRDs included. A type a check runs on (`match`) is stored; a type a check only reads (`reads`) stays in memory. Of Secrets, checks get only the metadata (watched with the metadata API, so the API server never sends `data`; konmon drops the last-applied annotation, which holds a copy of it), and only if a check names them: the core checks `secret-missing` and `secret-credential-expires-soon` do. For the latter konmon reads the data of Secrets every 10 minutes and keeps only the expiry times and names of the certificates and tokens in them (`--disable-check secret-missing,helm-release-stuck --credentials-interval=0` if konmon should not see Secrets at all; the interval 0 also disables the checks which read Secret data). Leases, EndpointSlices and `events.k8s.io` are excluded by default since they change all the time (`--exclude-resource`); a check can still read them.
 - **Deletions while konmon was down** are detected after the initial list of each type.
 - **New CRDs** are picked up by re-running discovery (`--discovery-interval`).
 - **Findings work like Prometheus alerts:** a finding is *pending* until it has been open for `--for`, then it *fires*. Firing alerts are re-sent on every evaluation; resolved alerts are sent for `--resend-resolved`.
@@ -51,12 +51,14 @@ Binaries for Linux, macOS and Windows are attached to every [release](https://gi
 ## Quick start
 
 ```console
-# What is wrong in the cluster right now? Health first, hygiene below.
-# Exit code 1: health findings (or hygiene findings of a named check);
-# 2: some resource types could not be listed; 3: konmon could not check.
+# What is wrong in the cluster right now? Severities are like log levels:
+# critical and warning alert, info (best practice) is hidden by default.
+# Exit code 1: warning or critical findings (or any finding of a named
+# check); 2: some resource types could not be listed; 3: konmon could not check.
 konmon check --context prod
+konmon check --context prod --min-severity info   # also best practice
 
-# A check named as an argument fails on its hygiene findings too: a CI gate.
+# A check named as an argument shows and fails on its info findings too: a CI gate.
 konmon check orphaned -n my-app
 
 # Wait until a condition is gone, or until all is healthy.
@@ -64,8 +66,9 @@ konmon check --while StillProvisioning && music
 konmon check --while . --timeout 15m
 
 # False positives (e.g. conditions of CRDs konmon does not know): fix them
-# interactively; the answers go into a config file.
-konmon triage --context prod --config konmon.yaml
+# interactively; the answers go into a config file (.konmon.yaml without
+# --config, created if missing).
+konmon triage --context prod
 
 # Monitor: keep the history and send alerts.
 konmon run --db konmon.db --config konmon.yaml --alertmanager-url http://alertmanager:9093
@@ -73,6 +76,15 @@ konmon run --db konmon.db --config konmon.yaml --alertmanager-url http://alertma
 # What was wrong two hours ago? What happened to this object?
 konmon findings --db konmon.db --at 2h
 konmon history --db konmon.db -n kube-system pods/coredns-6799fbcd5-abcde
+
+# Which certificates and tokens expire next?
+konmon certs --context prod
+konmon certs --within 30d   # exit code 1 if one expires within 30 days
+
+# How full are the volumes? The fullest first, with the total, and the
+# node disks. With the database of konmon run: when will they be full?
+konmon volumes --context prod
+konmon volumes --db konmon.db --sort full
 
 # Which CPU and memory requests fit what the containers really use?
 konmon suggest-requests --db konmon.db
@@ -83,7 +95,7 @@ In a cluster: `kubectl apply -k 'github.com/guettli/konmon/deploy?ref=main'` to 
 
 ## Documentation
 
-- [Using konmon](docs/usage.md): `check`, `findings`, `history`, `suggest-requests`, the database
+- [Using konmon](docs/usage.md): `check`, `findings`, `history`, `volumes`, `certs`, `suggest-requests`, the database
 - [Checks](docs/checks.md): the core checks, and how to write your own in TypeScript
 - [Ignoring findings](docs/config.md): the config file, teaching condition polarity, escalating findings which stay, `konmon triage`
 - [Running in a cluster](docs/deploy.md): manifests, flags, alerts, memory

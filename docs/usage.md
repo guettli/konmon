@@ -7,19 +7,24 @@ konmon run --db konmon.db
 # Send alerts, with a cluster label.
 konmon run --db konmon.db --cluster-name prod --alertmanager-url http://alertmanager:9093
 
+# Only some namespaces (comma-separated, glob patterns allowed).
+konmon run --db konmon.db -n my-app,'team-*'
+
 # Ad hoc, like check-conditions: list everything once and print findings,
-# health first, hygiene (never alerts) below.
-# Exit code 1: health findings (or hygiene findings of a named check);
+# critical and warning; info (best practice, never alerts) is hidden unless
+# --min-severity info.
+# Exit code 1: warning or critical findings (or any finding of a named check);
 # 2: some types could not be listed; 3: konmon could not check.
 konmon check --context prod
-konmon check orphaned -n my-app                 # a named check fails (exit 1) on its hygiene findings too
-konmon check -n 'my-app-*' --category health   # one app, only what is broken
+konmon check orphaned -n my-app                 # a named check shows and fails (exit 1) on its info findings too
+konmon check -n 'my-app-*' --min-severity info  # one app, also best practice
 konmon check conditions 'pod-*'                 # only some checks (and the types they need)
 konmon check -o json | jq '.findings[] | select(.severity == "critical")'
+konmon check -o wide                            # resource.group (widgets.example.com), as in ignore rules
 
 # Again and again, like check-conditions forever / while.
 konmon check --repeat --interval 30s
-konmon check --while StillProvisioning && music   # until no health finding matches
+konmon check --while StillProvisioning && music   # until no warning or critical finding matches
 konmon check --while . --timeout 15m              # until healthy; exit 3 on timeout
 
 # Before draining a node: would a PodDisruptionBudget make the drain hang?
@@ -35,12 +40,15 @@ konmon check pdb-blocks-drain --check-param pdb-blocks-drain.node=NODE --while .
 konmon findings --db konmon.db
 konmon findings --db konmon.db --at 2h
 konmon findings --db konmon.db --at 2026-10-24T03:00:00Z
-konmon findings --db konmon.db -n my-app --category health -o json
+konmon findings --db konmon.db -n my-app --min-severity critical -o json
+konmon findings --db konmon.db -o wide                    # resource.group, as in ignore rules
 
 # What happened to one object?
 konmon history --db konmon.db -n kube-system pods/coredns-6799fbcd5-abcde
 konmon history --db konmon.db machines.cluster.x-k8s.io/my-machine --since 24h
 ```
+
+`konmon run -n` looks only into these namespaces: objects outside of them are not stored and not checked, so a check cannot read them either (cluster-scoped objects are always looked into, and `--exclude-namespace` still applies). konmon watches all namespaces either way, so `-n` does not change the permissions it needs. `konmon check -n` works differently: it only filters the findings (see [below](#coming-from-check-conditions)).
 
 `findings` and `history` read the database while `konmon run` writes to it (SQLite WAL mode); they never create a database, so a wrong `--db` is an error, not an empty history. Use `sqlite3` for anything else. The JSON functions of SQLite work on the `object` column:
 
@@ -63,9 +71,50 @@ kustomizations.kustomize.toolkit.fluxcd.io flux-system/infra uid=10cb7e5c-… fi
 
 
 
+## Volume usage
+
+`konmon volumes` shows how full the volumes of PersistentVolumeClaims are, the fullest first (by free space or free inodes in percent, whichever is lower), and the total:
+
+```console
+$ konmon volumes
+NAMESPACE  PVC              NODE    SIZE    USED    FREE    FREE%  INODES FREE%
+db         data-pg-0        node-2  20.0Gi  18.9Gi  1.1Gi   5%     71%
+loki       storage-0        node-1  50.0Gi  31.2Gi  18.8Gi  37%    96%
+app        cache (node fs)  node-1  98.3Gi  60.1Gi  38.2Gi  38%    88%
+Total      2 volumes                70.0Gi  50.1Gi  19.9Gi  28%
+(node fs): a directory on the node's filesystem; the numbers are the node's disk, not in the total.
+No numbers (not mounted): 1 PVC: db/data-pg-1
+```
+
+- The numbers come from the kubelets, like those of [`pvc-almost-full`](checks.md) (`list` on `nodes`, `get` on `nodes/proxy`), so only mounted volumes have them. FREE% is like `df`: free / (used + free), space reserved for root does not count as free; it is rounded down.
+- Volumes of local-path and OpenEBS LocalPV hostpath are marked `(node fs)`: they are directories on the node's disk, and their numbers are the node's. They are not added to the total, which would count the same disk several times. This needs `list` on PersistentVolumes. Other provisioners which hand out directories of one share (e.g. nfs-subdir-external-provisioner) report the whole share for each PVC, and are counted in the total.
+- If a kubelet cannot be asked, konmon warns, and the PVCs without numbers may be mounted there; if none can be asked, it fails. Nodes left out by `--volume-stats-node-selector` (virtual kubelets) are not asked: their PVCs show up as not mounted.
+- Below the volumes, the disks of the Nodes, from the same kubelet summaries: `root` is the kubelet's filesystem (where local-path volumes and container logs live), `image` the one of the container images if it is a separate filesystem. The check `node-disk-almost-full` warns when one stays above 85%. Not shown with `-n`.
+- `--db konmon.db` reads the numbers from the database of `konmon run` instead of asking the kubelets, so it needs no `nodes/proxy`; it adds the growth: GROWTH/DAY and FULL (the day the volume is full at that growth; only for steady growth, see `ctx.volumeStats` in [checks](checks.md)), a line through the hourly samples of the last 3 days, after a day of them. `--sort full` puts the volumes which are full soonest first. In a cluster: `kubectl -n konmon exec deploy/konmon -- /konmon volumes --db /data/konmon.db --sort full`. Node disks are not stored.
+- `-n` selects namespaces (glob patterns allowed), `-o json` prints everything, with bytes.
+- `--min-free 20%` shows only volumes and node disks with less free space or inodes (also with `-o json`), for scripts and CI: exit code 1 if there is one, 2 if there is none but not everything could be checked (a kubelet could not be asked, a volume without numbers, no Node matched), 3 if konmon could not check (for any error of `konmon volumes`, also without `--min-free`).
+
+## Certificates
+
+`konmon certs` lists the certificates and tokens of the cluster, the soonest expiring first:
+
+```console
+$ konmon certs
+EXPIRES           LEFT  NAMESPACE    OBJECT                                                         WHAT                                 SUBJECT
+2027-01-20 03:55  43d   vaultwarden  Certificate/vaultwarden-tls                                    Secret vaultwarden-tls               vault.example.com
+2027-02-21 21:31  75d   -            ValidatingWebhookConfiguration/cnpg-validating-webhook-config  5 CA bundles                         CN=cnpg-webhook-service.cnpg-system.svc
+2027-11-24 06:07  351d  -            CustomResourceDefinition/clusters.cluster.x-k8s.io (+12 more)  CA bundle of the conversion webhook  CN=capi-webhook-service-cert (CA)
+```
+
+- cert-manager Certificates (`status.notAfter`; a Ready condition which is not True is shown; one which is not issued yet is not listed, its Secret is), the CA bundles of admission webhooks, APIServices and CRD conversion webhooks, and the certificates and tokens in Secrets: TLS Secrets, CA bundles, kubeconfigs (client certificates, tokens, CAs), Argo CD clusters and JWTs with an expiry time, as found by [`secret-credential-expires-soon`](checks.md). The certificate of a listed cert-manager Certificate is not listed again from its Secret (`tls.crt`, `tls-combined.pem`; `ca.crt` is), as are Helm release and service account token Secrets. Of Secrets only the expiry times, subjects and issuers are kept; without `list` on secrets konmon warns and lists the rest.
+- The same certificate in the CA bundles of several webhooks or CRDs of one kind is one row (`-o json`: `name` is the first object, all are in `objects`, and `whats` says where: "object: CA bundle of webhook x").
+- `-n` selects namespaces (glob patterns allowed); with it the CA bundles, which are cluster-scoped, are left out. `-o json` prints everything.
+- `--within 30d` (or `12h`) lists only those which expire within that time or have expired, for scripts and CI: exit code 1 if there is one, 2 if there is none but something could not be listed, 3 if konmon could not check.
+- The checks `certificate-expires-soon`, `ca-bundle-expires-soon` and `secret-credential-expires-soon` alert on them.
+
 ## Suggesting resource requests
 
-`konmon run` samples the CPU and memory use of every container from the metrics API (`metrics.k8s.io`, served by metrics-server; k3s ships it) once a minute (`--usage-interval`, 0 disables it; then disable `container-memory-near-limit` too, which checks the latest sample). It keeps one row per workload, container and hour: the number of samples, the CPU sum and maximum, and the memory maximum. Rows are pruned with `--retention`. Pods count for their workload: a ReplicaSet's for its Deployment (or Argo Rollout), a CronJob's Jobs for the CronJob. Namespaces excluded with `--exclude-namespace` are not sampled.
+`konmon run` samples the CPU and memory use of every container from the metrics API (`metrics.k8s.io`, served by metrics-server; k3s ships it) once a minute (`--usage-interval`, 0 disables it; then disable `container-memory-near-limit` too, which checks the latest sample). It keeps one row per workload, container and hour: the number of samples, the CPU sum and maximum, and the memory maximum. Rows are pruned with `--retention`. Pods count for their workload: a ReplicaSet's for its Deployment (or Argo Rollout), a CronJob's Jobs for the CronJob. Namespaces konmon does not look into (`-n`, `--exclude-namespace`) are not sampled.
 
 `konmon suggest-requests` turns that into requests:
 

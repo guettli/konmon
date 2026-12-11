@@ -1,0 +1,494 @@
+check: tls-host-mismatch
+cases:
+  - name: a host the certificate does not cover
+    resource: ingresses.networking.k8s.io
+    object:
+      metadata: {name: web, namespace: shop}
+      spec:
+        tls:
+          - secretName: web-tls
+            hosts: [www.example.com, shop.example.com, v1.api.example.com, a.b.api.example.com, api.example.com]
+    related:
+      - resource: secrets
+        object: {metadata: {name: web-tls, namespace: shop}}
+        secretData:
+          tls.crt: |
+            -----BEGIN CERTIFICATE-----
+            MIIBtzCCAV2gAwIBAgIUA8L6RtMxgrxbza1oumcfW035uWswCgYIKoZIzj0EAwIw
+            GjEYMBYGA1UEAwwPd3d3LmV4YW1wbGUuY29tMCAXDTI2MTIxMDE5Mjk0OVoYDzIx
+            MjYxMTE2MTkyOTQ5WjAaMRgwFgYDVQQDDA93d3cuZXhhbXBsZS5jb20wWTATBgcq
+            hkjOPQIBBggqhkjOPQMBBwNCAAQ841BjUy6q1fUUTxScQAEvXb0D6fc1HtMZkm1c
+            LDA16S/gFTzdpjICMQ2fxV7hDXYyeDy/8e1Kw+Sh7kzKG+E1o38wfTAdBgNVHQ4E
+            FgQUd5xrlwCgHSR4w3zYxtBg9ebGuswwHwYDVR0jBBgwFoAUd5xrlwCgHSR4w3zY
+            xtBg9ebGuswwLQYDVR0RBCYwJIIPd3d3LmV4YW1wbGUuY29tghEqLmFwaS5leGFt
+            cGxlLmNvbTAMBgNVHRMBAf8EAjAAMAoGCCqGSM49BAMCA0gAMEUCIBPg+2qf6Duk
+            F/FGcWPIF1WIYYIMTq+KXUUhm8Zx2Nc+AiEAxzWEzCFNUVuJpZ24+kdvE91ZasOk
+            ln+upYIQwYp4whY=
+            -----END CERTIFICATE-----
+
+    expect:
+      - key: web-tls a.b.api.example.com
+        message: host a.b.api.example.com is not covered by the certificate in Secret web-tls
+        details: {dnsNames: "www.example.com,*.api.example.com"}
+      - key: web-tls api.example.com
+        message: host api.example.com is not covered by the certificate in Secret web-tls
+        details: {dnsNames: "www.example.com,*.api.example.com"}
+      - key: web-tls shop.example.com
+        message: host shop.example.com is not covered by the certificate in Secret web-tls
+        details: {dnsNames: "www.example.com,*.api.example.com"}
+
+  - name: all hosts covered, case and trailing dot do not matter
+    resource: ingresses.networking.k8s.io
+    object:
+      metadata: {name: web, namespace: shop}
+      spec:
+        tls: [{secretName: web-tls, hosts: [WWW.Example.com., x.api.example.com]}]
+    related:
+      - resource: secrets
+        object: {metadata: {name: web-tls, namespace: shop}}
+        secretData:
+          tls.crt: |
+            -----BEGIN CERTIFICATE-----
+            MIIBtzCCAV2gAwIBAgIUA8L6RtMxgrxbza1oumcfW035uWswCgYIKoZIzj0EAwIw
+            GjEYMBYGA1UEAwwPd3d3LmV4YW1wbGUuY29tMCAXDTI2MTIxMDE5Mjk0OVoYDzIx
+            MjYxMTE2MTkyOTQ5WjAaMRgwFgYDVQQDDA93d3cuZXhhbXBsZS5jb20wWTATBgcq
+            hkjOPQIBBggqhkjOPQMBBwNCAAQ841BjUy6q1fUUTxScQAEvXb0D6fc1HtMZkm1c
+            LDA16S/gFTzdpjICMQ2fxV7hDXYyeDy/8e1Kw+Sh7kzKG+E1o38wfTAdBgNVHQ4E
+            FgQUd5xrlwCgHSR4w3zYxtBg9ebGuswwHwYDVR0jBBgwFoAUd5xrlwCgHSR4w3zY
+            xtBg9ebGuswwLQYDVR0RBCYwJIIPd3d3LmV4YW1wbGUuY29tghEqLmFwaS5leGFt
+            cGxlLmNvbTAMBgNVHRMBAf8EAjAAMAoGCCqGSM49BAMCA0gAMEUCIBPg+2qf6Duk
+            F/FGcWPIF1WIYYIMTq+KXUUhm8Zx2Nc+AiEAxzWEzCFNUVuJpZ24+kdvE91ZasOk
+            ln+upYIQwYp4whY=
+            -----END CERTIFICATE-----
+
+    expect: []
+
+  - name: a certificate with only a common name
+    resource: ingresses.networking.k8s.io
+    object:
+      metadata: {name: old, namespace: shop}
+      spec:
+        tls: [{secretName: old-tls, hosts: [legacy.example.com]}]
+    related:
+      - resource: secrets
+        object: {metadata: {name: old-tls, namespace: shop}}
+        secretData:
+          tls.crt: |
+            -----BEGIN CERTIFICATE-----
+            MIIBjTCCATSgAwIBAgIUSuu2NBkiOT6e3rob/t61Jp43fYgwCgYIKoZIzj0EAwIw
+            HTEbMBkGA1UEAwwSbGVnYWN5LmV4YW1wbGUuY29tMCAXDTI2MTIxMDE5Mjk0OVoY
+            DzIxMjYxMTE2MTkyOTQ5WjAdMRswGQYDVQQDDBJsZWdhY3kuZXhhbXBsZS5jb20w
+            WTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAR/7GYQ8db1bn4YG5wx3FgY8A5uMKkp
+            O9WXU/3yVtEgCb1K7Z2gcZ/MhBvzajhxLBw5uAIkVkxS/ISdkal7YfISo1AwTjAd
+            BgNVHQ4EFgQUO6/xHA0ca1CScnRlEwr26VKmRWQwHwYDVR0jBBgwFoAUO6/xHA0c
+            a1CScnRlEwr26VKmRWQwDAYDVR0TAQH/BAIwADAKBggqhkjOPQQDAgNHADBEAiAc
+            txQGmW3PuAeo9xNQ2LC1e9MGNoOxWffNJGPndlT2hAIgCYVQj/X2Rao7/Ov14rqm
+            e1yJ0dMvGktb4oQEQx4wIFU=
+            -----END CERTIFICATE-----
+
+    expect:
+      - key: old-tls
+        message: "the certificate in Secret old-tls has no DNS names (subjectAltName): clients ignore the common name"
+        details: {subject: CN=legacy.example.com}
+
+  - name: without hosts or Secret, and a missing Secret, nothing to check
+    resource: ingresses.networking.k8s.io
+    object:
+      metadata: {name: web, namespace: shop}
+      spec:
+        tls: [{secretName: web-tls}, {hosts: [x.example.com]}, {secretName: gone, hosts: [x.example.com]}]
+    related:
+      - resource: secrets
+        object: {metadata: {name: web-tls, namespace: shop}}
+        secretData:
+          tls.crt: |
+            -----BEGIN CERTIFICATE-----
+            MIIBtzCCAV2gAwIBAgIUA8L6RtMxgrxbza1oumcfW035uWswCgYIKoZIzj0EAwIw
+            GjEYMBYGA1UEAwwPd3d3LmV4YW1wbGUuY29tMCAXDTI2MTIxMDE5Mjk0OVoYDzIx
+            MjYxMTE2MTkyOTQ5WjAaMRgwFgYDVQQDDA93d3cuZXhhbXBsZS5jb20wWTATBgcq
+            hkjOPQIBBggqhkjOPQMBBwNCAAQ841BjUy6q1fUUTxScQAEvXb0D6fc1HtMZkm1c
+            LDA16S/gFTzdpjICMQ2fxV7hDXYyeDy/8e1Kw+Sh7kzKG+E1o38wfTAdBgNVHQ4E
+            FgQUd5xrlwCgHSR4w3zYxtBg9ebGuswwHwYDVR0jBBgwFoAUd5xrlwCgHSR4w3zY
+            xtBg9ebGuswwLQYDVR0RBCYwJIIPd3d3LmV4YW1wbGUuY29tghEqLmFwaS5leGFt
+            cGxlLmNvbTAMBgNVHRMBAf8EAjAAMAoGCCqGSM49BAMCA0gAMEUCIBPg+2qf6Duk
+            F/FGcWPIF1WIYYIMTq+KXUUhm8Zx2Nc+AiEAxzWEzCFNUVuJpZ24+kdvE91ZasOk
+            ln+upYIQwYp4whY=
+            -----END CERTIFICATE-----
+
+    expect: []
+
+  - name: Gateway listeners, a Secret in another namespace
+    resource: gateways.gateway.networking.k8s.io
+    object:
+      metadata: {name: gw, namespace: infra}
+      spec:
+        listeners:
+          - name: https
+            hostname: shop.example.com
+            protocol: HTTPS
+            tls: {certificateRefs: [{name: web-tls, namespace: shop}]}
+          - name: ok
+            hostname: www.example.com
+            protocol: HTTPS
+            tls: {certificateRefs: [{kind: Secret, name: web-tls, namespace: shop}]}
+          - name: passthrough
+            hostname: other.example.com
+            protocol: TLS
+            tls: {mode: Passthrough}
+          - name: any-host
+            protocol: HTTPS
+            tls: {certificateRefs: [{name: web-tls, namespace: shop}]}
+    related:
+      - resource: referencegrants.gateway.networking.k8s.io
+        version: v1beta1
+        object:
+          metadata: {name: gw-certs, namespace: shop}
+          spec:
+            from: [{group: gateway.networking.k8s.io, kind: Gateway, namespace: infra}]
+            to: [{group: "", kind: Secret}]
+      - resource: secrets
+        object: {metadata: {name: web-tls, namespace: shop}}
+        secretData:
+          tls.crt: |
+            -----BEGIN CERTIFICATE-----
+            MIIBtzCCAV2gAwIBAgIUA8L6RtMxgrxbza1oumcfW035uWswCgYIKoZIzj0EAwIw
+            GjEYMBYGA1UEAwwPd3d3LmV4YW1wbGUuY29tMCAXDTI2MTIxMDE5Mjk0OVoYDzIx
+            MjYxMTE2MTkyOTQ5WjAaMRgwFgYDVQQDDA93d3cuZXhhbXBsZS5jb20wWTATBgcq
+            hkjOPQIBBggqhkjOPQMBBwNCAAQ841BjUy6q1fUUTxScQAEvXb0D6fc1HtMZkm1c
+            LDA16S/gFTzdpjICMQ2fxV7hDXYyeDy/8e1Kw+Sh7kzKG+E1o38wfTAdBgNVHQ4E
+            FgQUd5xrlwCgHSR4w3zYxtBg9ebGuswwHwYDVR0jBBgwFoAUd5xrlwCgHSR4w3zY
+            xtBg9ebGuswwLQYDVR0RBCYwJIIPd3d3LmV4YW1wbGUuY29tghEqLmFwaS5leGFt
+            cGxlLmNvbTAMBgNVHRMBAf8EAjAAMAoGCCqGSM49BAMCA0gAMEUCIBPg+2qf6Duk
+            F/FGcWPIF1WIYYIMTq+KXUUhm8Zx2Nc+AiEAxzWEzCFNUVuJpZ24+kdvE91ZasOk
+            ln+upYIQwYp4whY=
+            -----END CERTIFICATE-----
+
+    expect:
+      - key: shop/web-tls shop.example.com
+        message: host shop.example.com is not covered by the certificate in Secret shop/web-tls
+        details: {dnsNames: "www.example.com,*.api.example.com"}
+
+  - name: the data of Secrets is not read, previous findings stay
+    resource: ingresses.networking.k8s.io
+    object:
+      metadata: {name: web, namespace: shop}
+      spec:
+        tls: [{secretName: web-tls, hosts: [shop.example.com]}]
+    related:
+      - resource: secrets
+        object: {metadata: {name: web-tls, namespace: shop}}
+    expectError: not read yet
+
+  - name: Traefik IngressRoute, hosts from the Host rules
+    resource: ingressroutes.traefik.io
+    version: v1alpha1
+    object:
+      metadata: {name: web, namespace: shop}
+      spec:
+        routes:
+          - match: "(Host(`www.example.com`) || Host(`shop.example.com`)) && PathPrefix(`/`)"
+          - match: "Host(`a.api.example.com`, `b.example.com`)"
+          - match: "HostRegexp(`^.+\\.other\\.com$`) || HostSNI(`x.other.com`)"
+        tls: {secretName: web-tls}
+    related:
+      - resource: secrets
+        object: {metadata: {name: web-tls, namespace: shop}}
+        secretData:
+          tls.crt: |
+            -----BEGIN CERTIFICATE-----
+            MIIBtzCCAV2gAwIBAgIUA8L6RtMxgrxbza1oumcfW035uWswCgYIKoZIzj0EAwIw
+            GjEYMBYGA1UEAwwPd3d3LmV4YW1wbGUuY29tMCAXDTI2MTIxMDE5Mjk0OVoYDzIx
+            MjYxMTE2MTkyOTQ5WjAaMRgwFgYDVQQDDA93d3cuZXhhbXBsZS5jb20wWTATBgcq
+            hkjOPQIBBggqhkjOPQMBBwNCAAQ841BjUy6q1fUUTxScQAEvXb0D6fc1HtMZkm1c
+            LDA16S/gFTzdpjICMQ2fxV7hDXYyeDy/8e1Kw+Sh7kzKG+E1o38wfTAdBgNVHQ4E
+            FgQUd5xrlwCgHSR4w3zYxtBg9ebGuswwHwYDVR0jBBgwFoAUd5xrlwCgHSR4w3zY
+            xtBg9ebGuswwLQYDVR0RBCYwJIIPd3d3LmV4YW1wbGUuY29tghEqLmFwaS5leGFt
+            cGxlLmNvbTAMBgNVHRMBAf8EAjAAMAoGCCqGSM49BAMCA0gAMEUCIBPg+2qf6Duk
+            F/FGcWPIF1WIYYIMTq+KXUUhm8Zx2Nc+AiEAxzWEzCFNUVuJpZ24+kdvE91ZasOk
+            ln+upYIQwYp4whY=
+            -----END CERTIFICATE-----
+
+    expect:
+      - key: web-tls b.example.com
+        message: host b.example.com is not covered by the certificate in Secret web-tls
+        details: {dnsNames: "www.example.com,*.api.example.com"}
+      - key: web-tls shop.example.com
+        message: host shop.example.com is not covered by the certificate in Secret web-tls
+        details: {dnsNames: "www.example.com,*.api.example.com"}
+
+  - name: Traefik IngressRoute with a certResolver is not checked
+    resource: ingressroutes.traefik.io
+    version: v1alpha1
+    object:
+      metadata: {name: web, namespace: shop}
+      spec:
+        routes: [{match: "Host(`shop.example.com`)"}]
+        tls: {certResolver: letsencrypt}
+    expect: []
+
+  - name: Gateway, a Secret in another namespace without ReferenceGrant is not served
+    resource: gateways.gateway.networking.k8s.io
+    object:
+      metadata: {name: gw, namespace: infra}
+      spec:
+        listeners:
+          - {name: https, hostname: shop.example.com, protocol: HTTPS, tls: {certificateRefs: [{name: web-tls, namespace: shop}]}}
+    related:
+      - resource: secrets
+        object: {metadata: {name: web-tls, namespace: shop}}
+        secretData:
+          tls.crt: |
+            -----BEGIN CERTIFICATE-----
+            MIIBtzCCAV2gAwIBAgIUA8L6RtMxgrxbza1oumcfW035uWswCgYIKoZIzj0EAwIw
+            GjEYMBYGA1UEAwwPd3d3LmV4YW1wbGUuY29tMCAXDTI2MTIxMDE5Mjk0OVoYDzIx
+            MjYxMTE2MTkyOTQ5WjAaMRgwFgYDVQQDDA93d3cuZXhhbXBsZS5jb20wWTATBgcq
+            hkjOPQIBBggqhkjOPQMBBwNCAAQ841BjUy6q1fUUTxScQAEvXb0D6fc1HtMZkm1c
+            LDA16S/gFTzdpjICMQ2fxV7hDXYyeDy/8e1Kw+Sh7kzKG+E1o38wfTAdBgNVHQ4E
+            FgQUd5xrlwCgHSR4w3zYxtBg9ebGuswwHwYDVR0jBBgwFoAUd5xrlwCgHSR4w3zY
+            xtBg9ebGuswwLQYDVR0RBCYwJIIPd3d3LmV4YW1wbGUuY29tghEqLmFwaS5leGFt
+            cGxlLmNvbTAMBgNVHRMBAf8EAjAAMAoGCCqGSM49BAMCA0gAMEUCIBPg+2qf6Duk
+            F/FGcWPIF1WIYYIMTq+KXUUhm8Zx2Nc+AiEAxzWEzCFNUVuJpZ24+kdvE91ZasOk
+            ln+upYIQwYp4whY=
+            -----END CERTIFICATE-----
+
+    expect: []
+
+  - name: Gateway, one of several certificateRefs covers the hostname
+    resource: gateways.gateway.networking.k8s.io
+    object:
+      metadata: {name: gw, namespace: shop}
+      spec:
+        listeners:
+          - {name: a, hostname: legacy.example.com, protocol: HTTPS, tls: {certificateRefs: [{name: web-tls}, {name: other-tls}]}}
+          - {name: b, hostname: shop.example.com, protocol: HTTPS, tls: {certificateRefs: [{name: web-tls}, {name: other-tls}, {group: cert.example, kind: Cert, name: x}]}}
+    related:
+      - resource: secrets
+        object: {metadata: {name: web-tls, namespace: shop}}
+        secretData:
+          tls.crt: |
+            -----BEGIN CERTIFICATE-----
+            MIIBtzCCAV2gAwIBAgIUA8L6RtMxgrxbza1oumcfW035uWswCgYIKoZIzj0EAwIw
+            GjEYMBYGA1UEAwwPd3d3LmV4YW1wbGUuY29tMCAXDTI2MTIxMDE5Mjk0OVoYDzIx
+            MjYxMTE2MTkyOTQ5WjAaMRgwFgYDVQQDDA93d3cuZXhhbXBsZS5jb20wWTATBgcq
+            hkjOPQIBBggqhkjOPQMBBwNCAAQ841BjUy6q1fUUTxScQAEvXb0D6fc1HtMZkm1c
+            LDA16S/gFTzdpjICMQ2fxV7hDXYyeDy/8e1Kw+Sh7kzKG+E1o38wfTAdBgNVHQ4E
+            FgQUd5xrlwCgHSR4w3zYxtBg9ebGuswwHwYDVR0jBBgwFoAUd5xrlwCgHSR4w3zY
+            xtBg9ebGuswwLQYDVR0RBCYwJIIPd3d3LmV4YW1wbGUuY29tghEqLmFwaS5leGFt
+            cGxlLmNvbTAMBgNVHRMBAf8EAjAAMAoGCCqGSM49BAMCA0gAMEUCIBPg+2qf6Duk
+            F/FGcWPIF1WIYYIMTq+KXUUhm8Zx2Nc+AiEAxzWEzCFNUVuJpZ24+kdvE91ZasOk
+            ln+upYIQwYp4whY=
+            -----END CERTIFICATE-----
+
+      - resource: secrets
+        object: {metadata: {name: other-tls, namespace: shop}}
+        secretData:
+          tls.crt: |
+            -----BEGIN CERTIFICATE-----
+            MIIBrjCCAVOgAwIBAgIUMCPYpwF1bcQmJzbfVhJ6vghyLBcwCgYIKoZIzj0EAwIw
+            HTEbMBkGA1UEAwwSbGVnYWN5LmV4YW1wbGUuY29tMCAXDTI2MTIxMDE5NDUzMloY
+            DzIxMjYxMTE2MTk0NTMyWjAdMRswGQYDVQQDDBJsZWdhY3kuZXhhbXBsZS5jb20w
+            WTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAARwHFtET68fZ7DM7uyBPdfqP0Cj+Vuq
+            2vHOsiz1PjD/1aOuyUv82czPL9thIs+X1MyVR9d6GXKPH/SZciLeAPt+o28wbTAd
+            BgNVHQ4EFgQUjhrsVZo0x/lvxjJPoeW/hK3rVxYwHwYDVR0jBBgwFoAUjhrsVZo0
+            x/lvxjJPoeW/hK3rVxYwHQYDVR0RBBYwFIISbGVnYWN5LmV4YW1wbGUuY29tMAwG
+            A1UdEwEB/wQCMAAwCgYIKoZIzj0EAwIDSQAwRgIhAK/LSjaMy77EkviB86hpbzok
+            AP6krfnZyeKOVqTWbANPAiEAukUU3GJkryRlJ89Bi4WuKoeRNO0Ujzu7Mnss9HLZ
+            Jx8=
+            -----END CERTIFICATE-----
+
+    expect:
+      - key: web-tls,other-tls shop.example.com
+        message: "host shop.example.com is not covered by the certificates in Secrets web-tls, other-tls"
+        details: {dnsNames: "www.example.com,*.api.example.com,legacy.example.com"}
+
+  - name: wildcard host of an Ingress needs the same wildcard
+    resource: ingresses.networking.k8s.io
+    object:
+      metadata: {name: web, namespace: shop}
+      spec:
+        tls: [{secretName: web-tls, hosts: ["*.api.example.com", "*.example.com"]}]
+    related:
+      - resource: secrets
+        object: {metadata: {name: web-tls, namespace: shop}}
+        secretData:
+          tls.crt: |
+            -----BEGIN CERTIFICATE-----
+            MIIBtzCCAV2gAwIBAgIUA8L6RtMxgrxbza1oumcfW035uWswCgYIKoZIzj0EAwIw
+            GjEYMBYGA1UEAwwPd3d3LmV4YW1wbGUuY29tMCAXDTI2MTIxMDE5Mjk0OVoYDzIx
+            MjYxMTE2MTkyOTQ5WjAaMRgwFgYDVQQDDA93d3cuZXhhbXBsZS5jb20wWTATBgcq
+            hkjOPQIBBggqhkjOPQMBBwNCAAQ841BjUy6q1fUUTxScQAEvXb0D6fc1HtMZkm1c
+            LDA16S/gFTzdpjICMQ2fxV7hDXYyeDy/8e1Kw+Sh7kzKG+E1o38wfTAdBgNVHQ4E
+            FgQUd5xrlwCgHSR4w3zYxtBg9ebGuswwHwYDVR0jBBgwFoAUd5xrlwCgHSR4w3zY
+            xtBg9ebGuswwLQYDVR0RBCYwJIIPd3d3LmV4YW1wbGUuY29tghEqLmFwaS5leGFt
+            cGxlLmNvbTAMBgNVHRMBAf8EAjAAMAoGCCqGSM49BAMCA0gAMEUCIBPg+2qf6Duk
+            F/FGcWPIF1WIYYIMTq+KXUUhm8Zx2Nc+AiEAxzWEzCFNUVuJpZ24+kdvE91ZasOk
+            ln+upYIQwYp4whY=
+            -----END CERTIFICATE-----
+
+    expect:
+      - key: web-tls *.example.com
+        message: host *.example.com is not covered by the certificate in Secret web-tls
+        details: {dnsNames: "www.example.com,*.api.example.com"}
+
+  - name: Traefik rules, double quotes, HostHeader, ports, negation and IPs
+    resource: ingressroutes.traefik.containo.us
+    version: v1alpha1
+    object:
+      metadata: {name: web, namespace: shop}
+      spec:
+        routes:
+          - match: 'Host("q.example.com") || HostHeader(`h.example.com`) || Host(`www.example.com:8443`)'
+          - match: "Host(`www.example.com`) && !Host(`neg.example.com`) || Host(`10.0.0.1`) || Host(`[::1]`)"
+        tls: {secretName: web-tls}
+    related:
+      - resource: secrets
+        object: {metadata: {name: web-tls, namespace: shop}}
+        secretData:
+          tls.crt: |
+            -----BEGIN CERTIFICATE-----
+            MIIBtzCCAV2gAwIBAgIUA8L6RtMxgrxbza1oumcfW035uWswCgYIKoZIzj0EAwIw
+            GjEYMBYGA1UEAwwPd3d3LmV4YW1wbGUuY29tMCAXDTI2MTIxMDE5Mjk0OVoYDzIx
+            MjYxMTE2MTkyOTQ5WjAaMRgwFgYDVQQDDA93d3cuZXhhbXBsZS5jb20wWTATBgcq
+            hkjOPQIBBggqhkjOPQMBBwNCAAQ841BjUy6q1fUUTxScQAEvXb0D6fc1HtMZkm1c
+            LDA16S/gFTzdpjICMQ2fxV7hDXYyeDy/8e1Kw+Sh7kzKG+E1o38wfTAdBgNVHQ4E
+            FgQUd5xrlwCgHSR4w3zYxtBg9ebGuswwHwYDVR0jBBgwFoAUd5xrlwCgHSR4w3zY
+            xtBg9ebGuswwLQYDVR0RBCYwJIIPd3d3LmV4YW1wbGUuY29tghEqLmFwaS5leGFt
+            cGxlLmNvbTAMBgNVHRMBAf8EAjAAMAoGCCqGSM49BAMCA0gAMEUCIBPg+2qf6Duk
+            F/FGcWPIF1WIYYIMTq+KXUUhm8Zx2Nc+AiEAxzWEzCFNUVuJpZ24+kdvE91ZasOk
+            ln+upYIQwYp4whY=
+            -----END CERTIFICATE-----
+
+    expect:
+      - key: web-tls h.example.com
+        message: host h.example.com is not covered by the certificate in Secret web-tls
+        details: {dnsNames: "www.example.com,*.api.example.com"}
+      - key: web-tls q.example.com
+        message: host q.example.com is not covered by the certificate in Secret web-tls
+        details: {dnsNames: "www.example.com,*.api.example.com"}
+
+  - name: Traefik serves another IngressRoute's certificate or the default one by SNI
+    resource: ingressroutes.traefik.io
+    version: v1alpha1
+    object:
+      metadata: {name: web, namespace: shop}
+      spec:
+        routes: [{match: "Host(`legacy.example.com`) || Host(`v2.api.example.com`) || Host(`w.wild.example.com`) || Host(`nobody.example.com`)"}]
+        tls: {secretName: old-tls}
+    related:
+      - resource: secrets
+        object: {metadata: {name: old-tls, namespace: shop}}
+        secretData:
+          tls.crt: |
+            -----BEGIN CERTIFICATE-----
+            MIIBrjCCAVOgAwIBAgIUMCPYpwF1bcQmJzbfVhJ6vghyLBcwCgYIKoZIzj0EAwIw
+            HTEbMBkGA1UEAwwSbGVnYWN5LmV4YW1wbGUuY29tMCAXDTI2MTIxMDE5NDUzMloY
+            DzIxMjYxMTE2MTk0NTMyWjAdMRswGQYDVQQDDBJsZWdhY3kuZXhhbXBsZS5jb20w
+            WTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAARwHFtET68fZ7DM7uyBPdfqP0Cj+Vuq
+            2vHOsiz1PjD/1aOuyUv82czPL9thIs+X1MyVR9d6GXKPH/SZciLeAPt+o28wbTAd
+            BgNVHQ4EFgQUjhrsVZo0x/lvxjJPoeW/hK3rVxYwHwYDVR0jBBgwFoAUjhrsVZo0
+            x/lvxjJPoeW/hK3rVxYwHQYDVR0RBBYwFIISbGVnYWN5LmV4YW1wbGUuY29tMAwG
+            A1UdEwEB/wQCMAAwCgYIKoZIzj0EAwIDSQAwRgIhAK/LSjaMy77EkviB86hpbzok
+            AP6krfnZyeKOVqTWbANPAiEAukUU3GJkryRlJ89Bi4WuKoeRNO0Ujzu7Mnss9HLZ
+            Jx8=
+            -----END CERTIFICATE-----
+
+      - resource: ingressroutes.traefik.io
+        version: v1alpha1
+        object:
+          metadata: {name: api, namespace: other}
+          spec: {routes: [{match: "Host(`x.api.example.com`)"}], tls: {secretName: api-tls}}
+      - resource: secrets
+        object: {metadata: {name: api-tls, namespace: other}}
+        secretData:
+          tls.crt: |
+            -----BEGIN CERTIFICATE-----
+            MIIBtzCCAV2gAwIBAgIUA8L6RtMxgrxbza1oumcfW035uWswCgYIKoZIzj0EAwIw
+            GjEYMBYGA1UEAwwPd3d3LmV4YW1wbGUuY29tMCAXDTI2MTIxMDE5Mjk0OVoYDzIx
+            MjYxMTE2MTkyOTQ5WjAaMRgwFgYDVQQDDA93d3cuZXhhbXBsZS5jb20wWTATBgcq
+            hkjOPQIBBggqhkjOPQMBBwNCAAQ841BjUy6q1fUUTxScQAEvXb0D6fc1HtMZkm1c
+            LDA16S/gFTzdpjICMQ2fxV7hDXYyeDy/8e1Kw+Sh7kzKG+E1o38wfTAdBgNVHQ4E
+            FgQUd5xrlwCgHSR4w3zYxtBg9ebGuswwHwYDVR0jBBgwFoAUd5xrlwCgHSR4w3zY
+            xtBg9ebGuswwLQYDVR0RBCYwJIIPd3d3LmV4YW1wbGUuY29tghEqLmFwaS5leGFt
+            cGxlLmNvbTAMBgNVHRMBAf8EAjAAMAoGCCqGSM49BAMCA0gAMEUCIBPg+2qf6Duk
+            F/FGcWPIF1WIYYIMTq+KXUUhm8Zx2Nc+AiEAxzWEzCFNUVuJpZ24+kdvE91ZasOk
+            ln+upYIQwYp4whY=
+            -----END CERTIFICATE-----
+
+      - resource: tlsstores.traefik.io
+        version: v1alpha1
+        object:
+          metadata: {name: default, namespace: traefik}
+          spec: {defaultCertificate: {secretName: wild-tls}}
+      - resource: secrets
+        object: {metadata: {name: wild-tls, namespace: traefik}}
+        secretData:
+          tls.crt: |
+            -----BEGIN CERTIFICATE-----
+            MIIBkTCCATegAwIBAgIUDbla5e+3RNApekrlGBimxff5dv0wCgYIKoZIzj0EAwIw
+            DzENMAsGA1UEAwwEd2lsZDAgFw0yNjEyMTAxOTQ1MzdaGA8yMTI2MTExNjE5NDUz
+            N1owDzENMAsGA1UEAwwEd2lsZDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABBn/
+            wtNuDldV850bIwnCpiVY9txh++EPuUKur7YF3sGzJSF5xDZDVAJJaIJAcq32qPPg
+            mlRrnNzxIZ6FsZFFzDijbzBtMB0GA1UdDgQWBBR1omztj0IUbN5PzZhc/NetQxxN
+            1jAfBgNVHSMEGDAWgBR1omztj0IUbN5PzZhc/NetQxxN1jAdBgNVHREEFjAUghIq
+            LndpbGQuZXhhbXBsZS5jb20wDAYDVR0TAQH/BAIwADAKBggqhkjOPQQDAgNIADBF
+            AiEA4ctk0OEwJJJZoAP/HFCir3Bcg8AMMuaOxoF1tmvyjwcCIFgKq9d5iccPJZMt
+            BiXq/3nTo3rC731i3jCJ6qEBfX3w
+            -----END CERTIFICATE-----
+
+    expect:
+      - key: old-tls nobody.example.com
+        message: host nobody.example.com is not covered by the certificate in Secret old-tls
+        details: {dnsNames: legacy.example.com}
+
+  - name: the credentials are out of date, previous findings stay
+    resource: ingresses.networking.k8s.io
+    credentialsStale: true
+    object:
+      metadata: {name: web, namespace: shop}
+      spec:
+        tls: [{secretName: web-tls, hosts: [shop.example.com]}]
+    related:
+      - resource: secrets
+        object: {metadata: {name: web-tls, namespace: shop}}
+        secretData:
+          tls.crt: |
+            -----BEGIN CERTIFICATE-----
+            MIIBtzCCAV2gAwIBAgIUA8L6RtMxgrxbza1oumcfW035uWswCgYIKoZIzj0EAwIw
+            GjEYMBYGA1UEAwwPd3d3LmV4YW1wbGUuY29tMCAXDTI2MTIxMDE5Mjk0OVoYDzIx
+            MjYxMTE2MTkyOTQ5WjAaMRgwFgYDVQQDDA93d3cuZXhhbXBsZS5jb20wWTATBgcq
+            hkjOPQIBBggqhkjOPQMBBwNCAAQ841BjUy6q1fUUTxScQAEvXb0D6fc1HtMZkm1c
+            LDA16S/gFTzdpjICMQ2fxV7hDXYyeDy/8e1Kw+Sh7kzKG+E1o38wfTAdBgNVHQ4E
+            FgQUd5xrlwCgHSR4w3zYxtBg9ebGuswwHwYDVR0jBBgwFoAUd5xrlwCgHSR4w3zY
+            xtBg9ebGuswwLQYDVR0RBCYwJIIPd3d3LmV4YW1wbGUuY29tghEqLmFwaS5leGFt
+            cGxlLmNvbTAMBgNVHRMBAf8EAjAAMAoGCCqGSM49BAMCA0gAMEUCIBPg+2qf6Duk
+            F/FGcWPIF1WIYYIMTq+KXUUhm8Zx2Nc+AiEAxzWEzCFNUVuJpZ24+kdvE91ZasOk
+            ln+upYIQwYp4whY=
+            -----END CERTIFICATE-----
+
+    expectError: out of date
+
+  - name: a Secret without tls.crt
+    resource: ingresses.networking.k8s.io
+    object:
+      metadata: {name: web, namespace: shop}
+      spec:
+        tls: [{secretName: web-tls, hosts: [shop.example.com]}]
+    related:
+      - resource: secrets
+        object: {metadata: {name: web-tls, namespace: shop}}
+        secretData:
+          ca.crt: |
+            -----BEGIN CERTIFICATE-----
+            MIIBtzCCAV2gAwIBAgIUA8L6RtMxgrxbza1oumcfW035uWswCgYIKoZIzj0EAwIw
+            GjEYMBYGA1UEAwwPd3d3LmV4YW1wbGUuY29tMCAXDTI2MTIxMDE5Mjk0OVoYDzIx
+            MjYxMTE2MTkyOTQ5WjAaMRgwFgYDVQQDDA93d3cuZXhhbXBsZS5jb20wWTATBgcq
+            hkjOPQIBBggqhkjOPQMBBwNCAAQ841BjUy6q1fUUTxScQAEvXb0D6fc1HtMZkm1c
+            LDA16S/gFTzdpjICMQ2fxV7hDXYyeDy/8e1Kw+Sh7kzKG+E1o38wfTAdBgNVHQ4E
+            FgQUd5xrlwCgHSR4w3zYxtBg9ebGuswwHwYDVR0jBBgwFoAUd5xrlwCgHSR4w3zY
+            xtBg9ebGuswwLQYDVR0RBCYwJIIPd3d3LmV4YW1wbGUuY29tghEqLmFwaS5leGFt
+            cGxlLmNvbTAMBgNVHRMBAf8EAjAAMAoGCCqGSM49BAMCA0gAMEUCIBPg+2qf6Duk
+            F/FGcWPIF1WIYYIMTq+KXUUhm8Zx2Nc+AiEAxzWEzCFNUVuJpZ24+kdvE91ZasOk
+            ln+upYIQwYp4whY=
+            -----END CERTIFICATE-----
+
+    expect: []

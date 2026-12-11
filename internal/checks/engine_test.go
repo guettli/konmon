@@ -447,14 +447,7 @@ func TestLoadOnly(t *testing.T) {
 	if got := strings.Join(names, ","); got != "conditions,pv-failed" {
 		t.Errorf("checks: %s", got)
 	}
-	e, err = Load(core.Sources, nil, Options{Only: []string{"pv-*"}, Categories: []string{CategoryHygiene}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(e.Checks()) != 1 || e.Checks()[0].Name != "pv-released" {
-		t.Errorf("want only pv-released, got %d checks", len(e.Checks()))
-	}
-	if _, err := Load(core.Sources, nil, Options{Only: []string{"pv-released"}, Categories: []string{CategoryHealth}}); err == nil {
+	if _, err := Load(core.Sources, nil, Options{Only: []string{"pv-released"}, Disabled: []string{"pv-*"}}); err == nil {
 		t.Error("want an error when no check is left")
 	}
 	if _, err := Load(core.Sources, nil, Options{Only: []string{"conditoins"}}); err == nil || !strings.Contains(err.Error(), "conditoins") {
@@ -480,7 +473,7 @@ func TestWatchAndStore(t *testing.T) {
 		watch, stored bool
 	}{
 		{"pods", true, true},
-		{"secrets", true, false},                        // metadata, read by secret-missing only
+		{"secrets", true, true},                         // metadata, matched by secret-credential-expires-soon
 		{"configmaps", true, false},                     // read by configmap-key-missing only
 		{"endpointslices.discovery.k8s.io", true, true}, // conditions matches "*"
 		{"cronjobs.batch", true, true},
@@ -960,5 +953,64 @@ export default defineCheck({
 	res := evaluate(t, e, []Item{pod("a")})
 	if len(res.Failures) != 1 || res.Failures[0].Uncovered || !strings.Contains(res.Failures[0].Err.Error(), `uses: ["container-usage"]`) {
 		t.Fatalf("failures: %+v", res.Failures)
+	}
+}
+
+// A check written for konmon before 0.1 may have a category: hygiene
+// reports info only (it never alerted), health is ignored.
+func TestLegacyCategory(t *testing.T) {
+	e := load(t, `
+export default {
+  name: "tidy",
+  category: "hygiene",
+  severity: "warning",
+  match: { resources: ["pods"] },
+  check() { return [{ key: "a", message: "m" }, { key: "b", message: "m", severity: "critical" }]; },
+};`)
+	if d := e.Checks()[0]; d.Severity != SeverityInfo || d.LegacyCategory != "hygiene" {
+		t.Errorf("definition: %+v", d)
+	}
+	res := evaluate(t, e, []Item{pod("a")})
+	for _, f := range res.Findings {
+		if f.Severity != SeverityInfo {
+			t.Errorf("a finding of a hygiene check is %s, want info", f.Severity)
+		}
+	}
+	e = load(t, `export default { name: "h", category: "health", match: { resources: ["pods"] }, check() { return []; } };`)
+	if d := e.Checks()[0]; d.Severity != SeverityWarning {
+		t.Errorf("health: %+v", d)
+	}
+	if _, err := Load(nil, []Source{{Path: "x.js", Code: `export default { name: "x", category: "nope", match: { resources: ["pods"] }, check() {} };`}}, Options{}); err == nil {
+		t.Error("want an error for an unknown category")
+	}
+}
+
+func TestCertificates(t *testing.T) {
+	// A CA valid until 2027-01-01, base64 of PEM as in a caBundle.
+	const bundle = "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJUekNCOTZBREFnRUNBZ0VCTUFvR0NDcUdTTTQ5QkFNQ01CZ3hGakFVQmdOVkJBTVREV05oTFRJd01qY3QKTURFdE1ERXdIaGNOTWpZd01UQXhNREF3TURBd1doY05NamN3TVRBeE1EQXdNREF3V2pBWU1SWXdGQVlEVlFRRApFdzFqWVMweU1ESTNMVEF4TFRBeE1Ga3dFd1lIS29aSXpqMENBUVlJS29aSXpqMERBUWNEUWdBRXBJTHVZWmZjCjVXdXA1MTdGVzVmWjNORWhmWG5UeFk2VDJUb25IeUtldDJ5em1EcFJnaDlLbERucGlWbFBGRnFZd2tsOEo4ckwKcHhpelhZeU15d0xUcUtNeU1EQXdEd1lEVlIwVEFRSC9CQVV3QXdFQi96QWRCZ05WSFE0RUZnUVVISmF2Mk44dwo0L3FCWmNSbWgyam5LaWVYZkRvd0NnWUlLb1pJemowRUF3SURSd0F3UkFJZ0pwcDFSNDBua2hhckhkMUp2REFoCkVHdHdPYWNsOVhwUXFjclN3S3B6bndnQ0lEM2ZiZ0dJcHM0alE1SGtxZ29XSStXNm5WczRNdzRIaTYrYnBmQ0EKUk9YRAotLS0tLUVORCBDRVJUSUZJQ0FURS0tLS0tCg=="
+	e := load(t, `
+import { defineCheck } from "konmon";
+export default defineCheck({
+  name: "certs",
+  match: { resources: ["pods"] },
+  check(obj, ctx) {
+    const none = ctx.certificates(null);
+    const [c] = ctx.certificates(obj.metadata.annotations.bundle);
+    return [{ message: [
+      none.length, Object.isFrozen(none), Object.isFrozen(c), Object.isFrozen(c.dnsNames),
+      c.subject, c.issuer, c.isCA, c.notAfter instanceof Date, c.notAfter.toISOString(),
+      ctx.certificates("garbage").length,
+    ].join(" ") }];
+  },
+});`)
+	it := pod("a")
+	it.Obj.SetAnnotations(map[string]string{"bundle": bundle})
+	res := evaluate(t, e, []Item{it})
+	if len(res.Failures) > 0 {
+		t.Fatal(res.Failures[0].Err)
+	}
+	want := "0 true true true CN=ca-2027-01-01 CN=ca-2027-01-01 true true 2027-01-01T00:00:00.000Z 0"
+	if len(res.Findings) != 1 || res.Findings[0].Message != want {
+		t.Errorf("findings: %+v, want message %q", res.Findings, want)
 	}
 }

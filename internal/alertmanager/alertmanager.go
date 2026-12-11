@@ -181,7 +181,6 @@ func (c *Client) alert(r *store.FindingRow, now, endsAt time.Time) Alert {
 	labels["alertname"] = "KonmonFinding"
 	labels["check"] = f.Check
 	labels["severity"] = f.Severity
-	labels["category"] = f.Category
 	setIfNotEmpty(labels, "group", f.GVR.Group)
 	setIfNotEmpty(labels, "resource", f.GVR.Resource)
 	setIfNotEmpty(labels, "namespace", f.Namespace)

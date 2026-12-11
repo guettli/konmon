@@ -31,7 +31,8 @@ finding was first seen.
 Examples:
   konmon findings
   konmon findings --at 2h -n my-app
-  konmon findings --at 2026-10-24T03:00:00Z --category health -o json`,
+  konmon findings -o wide   # resource.group, as in ignore rules
+  konmon findings --at 2026-10-24T03:00:00Z --min-severity info -o json`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		if err := findingsFilter.validate(); err != nil {
@@ -66,19 +67,21 @@ Examples:
 // run' would with this config (to try new rules on the stored findings).
 func printFindings(w io.Writer, rows []store.FindingRow, at time.Time, filter *findingFilter, cfg *config.Config) error {
 	var kept []store.FindingRow
-	ignored := 0
+	ignored, hidden := 0, 0
 	for i := range rows {
 		switch {
-		case !filter.match(&rows[i].Finding):
+		case !filter.matchExceptSeverity(&rows[i].Finding):
 		case cfg.Ignored(&rows[i].Finding, at) != nil:
 			ignored++
+		case filter.belowMin(&rows[i].Finding, nil):
+			hidden++
 		default:
 			kept = append(kept, rows[i])
 		}
 	}
 	rows = kept
 	if filter.output == "json" {
-		result := findingsResult{At: at.UTC().Truncate(time.Millisecond), Findings: []jsonFinding{}, Ignored: ignored}
+		result := findingsResult{At: at.UTC().Truncate(time.Millisecond), Findings: []jsonFinding{}, Ignored: ignored, Hidden: hidden}
 		for i := range rows {
 			j := toJSONFinding(&rows[i].Finding)
 			j.FirstSeen = rows[i].FirstSeen
@@ -90,10 +93,10 @@ func printFindings(w io.Writer, rows []store.FindingRow, at time.Time, filter *f
 	shown := make([]shownFinding, 0, len(rows))
 	for i := range rows {
 		f := &rows[i].Finding
-		shown = append(shown, shownFinding{f, fmt.Sprintf("%s  [since %s]", f.Line(at), formatTime(rows[i].FirstSeen))})
+		shown = append(shown, shownFinding{f, fmt.Sprintf("%s  [since %s]", filter.line(f, at), formatTime(rows[i].FirstSeen))})
 	}
-	health, hygiene := printFindingLines(w, shown)
-	_, _ = fmt.Fprintf(w, "%s%s open at %s\n", filter.countText(health, hygiene), ignoredText(ignored), formatTime(at))
+	alerting, info := printFindingLines(w, shown)
+	_, _ = fmt.Fprintf(w, "%s%s open at %s\n", filter.countText(alerting, info, hidden), ignoredText(ignored), formatTime(at))
 	return nil
 }
 
@@ -103,6 +106,8 @@ type findingsResult struct {
 	Findings []jsonFinding `json:"findings"`
 	// Ignored is the number of findings dropped by --config.
 	Ignored int `json:"ignored"`
+	// Hidden is the number of findings --min-severity hid.
+	Hidden int `json:"hidden"`
 }
 
 var (

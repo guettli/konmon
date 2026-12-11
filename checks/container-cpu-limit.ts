@@ -50,8 +50,7 @@ function reportedViaOwner(obj: KubeObject, resource: string): boolean {
 
 export default defineCheck({
   name: "container-cpu-limit",
-  category: "hygiene",
-  severity: "warning",
+  severity: "info",
   match: {
     resources: [
       "pods",

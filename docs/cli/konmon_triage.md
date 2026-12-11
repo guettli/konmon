@@ -5,10 +5,13 @@ Walk through the findings and write ignore rules and condition polarity to a con
 ### Synopsis
 
 Walk through the open findings, grouped by pattern, and decide for each
-group: teach konmon the polarity of a condition, ignore findings like it (with
-a scope you choose, a comment and an optional expiry), snooze them, or keep
-them as a real problem. The answers are written to the config file (the last
---config, created if missing) after each decision, keeping its comments.
+group with one key: teach konmon the polarity of a condition (t, f, b; T, F, B
+for all resource types), ignore findings like it (1-9: the scope, with the
+number of findings it hides), snooze them (s), or keep them as a real problem
+(k). Rules get a comment like "triage 2026-12-01: ignored": c replaces it
+with your own, u undoes the last answer. The answers are written to the config
+file (the last --config, or .konmon.yaml without it) after each decision,
+keeping its comments. A missing file is created.
 The cluster is never changed: review the file and deploy it like any config.
 
 An ignore rule which hides only part of a group (only one object) leaves the
@@ -25,11 +28,13 @@ quiet now and only new problems are reported. Running it again adds only new
 findings. Failing checks and acknowledged findings are never baselined.
 
 Examples:
+  konmon triage --context prod
   konmon triage --context prod --config konmon.yaml
   konmon triage --config shared.yaml --config prod.yaml -n 'team-*'
   konmon triage --from-db --db /data/konmon.db --config konmon.yaml
   konmon triage orphaned --context prod --config konmon.yaml
-  konmon triage --context prod --config konmon.yaml --baseline --category hygiene
+  konmon triage --context prod --config konmon.yaml --baseline
+  konmon triage --context prod --min-severity info   # also best practice
 
 ```
 konmon triage [CHECK...] [flags]
@@ -40,11 +45,10 @@ konmon triage [CHECK...] [flags]
 ```
       --baseline                           Do not ask: write one narrow ignore rule per open finding, so only new problems are reported. Like the baseline of a linter.
       --baseline-until string              Expiry of the --baseline rules: YYYY-MM-DD or a number of days (90d), so the findings come back for a real triage. Empty: never. (default "90d")
-      --category strings                   Only show findings of these categories: health, hygiene (failing checks are always shown). Comma-separated. Default: both.
       --check-param stringArray            Override a check parameter: check.param=value, e.g. pod-container-restarts.restarts=10. Can be given multiple times.
       --check-timeout duration             Time limit for one call of a check function. (default 1s)
       --checks stringArray                 Directory with own checks (*.ts, *.js). A check with the name of a core check replaces it. Can be given multiple times.
-      --config stringArray                 Config file with ignore rules and condition polarity (YAML, see docs/config.md). Can be given multiple times: the rules are merged.
+      --config stringArray                 Config file with ignore rules and condition polarity (YAML, see docs/config.md). Can be given multiple times: the rules are merged. Default: .konmon.yaml in the current directory, created if missing.
       --context string                     Kubeconfig context to use. Default: current context.
       --disable-check strings              Checks to disable, by name. Comma-separated, glob patterns allowed. Wins over --enable-check.
       --enable-check strings               Checks to enable which are off by default, by name. Comma-separated, glob patterns allowed. 'konmon checks list --all' shows them.
@@ -57,8 +61,10 @@ konmon triage [CHECK...] [flags]
       --ignore-older-than string           Hide findings whose problem started before this: a duration (24h: unchanged for a day) or an RFC3339 timestamp. Combine with --ignore-younger-than for a time window.
       --ignore-younger-than string         Hide findings whose problem started more recently than this: a duration (5m: started in the last 5 minutes) or an RFC3339 timestamp. Findings without a start time (e.g. a missing resource request) are always shown.
       --kubeconfig string                  Path of the kubeconfig file. Default: $KUBECONFIG or ~/.kube/config, or the in-cluster config.
+      --min-severity string                Only show findings of this severity or higher: critical, warning or info (best practice, never alerts). Findings of a check named as an argument and failing checks are always shown. (default "warning")
   -n, --namespace strings                  Only show findings of objects in these namespaces (cluster-scoped objects are left out; failing checks are always shown). Comma-separated, glob patterns allowed. A type which may not be listed in all namespaces (RBAC) is listed in each of them, if there is no glob pattern.
-      --use-db                             Read condition history for checks from --db.
+      --snooze-for string                  How long s snoozes: a number of days (7d) or YYYY-MM-DD. (default "7d")
+      --use-db                             Read condition history and the reboots of Nodes for checks from --db.
 ```
 
 ### Options inherited from parent commands

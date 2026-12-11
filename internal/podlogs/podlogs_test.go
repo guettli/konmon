@@ -37,7 +37,7 @@ func crashingPod(restarts int32) *corev1.Pod {
 
 func finding(pod *corev1.Pod) *checks.Finding {
 	return &checks.Finding{
-		Check: "pod-container-restarts", Category: checks.CategoryHealth,
+		Check:     "pod-container-restarts",
 		GVR:       schema.GroupVersionResource{Version: "v1", Resource: "pods"},
 		Namespace: pod.Namespace, Name: pod.Name, UID: string(pod.UID), Container: "postgres", Key: "postgres",
 	}
@@ -176,7 +176,7 @@ func failedJobPod() *corev1.Pod {
 
 func podFinding(pod *corev1.Pod) *checks.Finding {
 	return &checks.Finding{
-		Check: "conditions", Category: checks.CategoryHealth,
+		Check:     "conditions",
 		GVR:       schema.GroupVersionResource{Version: "v1", Resource: "pods"},
 		Namespace: pod.Namespace, Name: pod.Name, UID: string(pod.UID), Key: "ContainersReady",
 	}

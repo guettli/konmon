@@ -74,8 +74,14 @@ func (r *EscalateRule) Compile() error {
 func (r *EscalateRule) AfterDuration() time.Duration { return r.after }
 
 // Match reports whether the rule escalates the finding, open for openFor.
+// An info finding (best practice, never alerts) is escalated only by a rule
+// which names its check (no glob pattern): a rule for every finding, or
+// for a namespace, must not make best practice alert.
 func (r *EscalateRule) Match(f *checks.Finding, openFor time.Duration, now time.Time) bool {
 	if openFor < r.after {
+		return false
+	}
+	if f.Severity == checks.SeverityInfo && (r.Check != f.Check || strings.ContainsAny(r.Check, `*?[\`)) {
 		return false
 	}
 	if r.match == nil {
@@ -84,8 +90,6 @@ func (r *EscalateRule) Match(f *checks.Finding, openFor time.Duration, now time.
 	return r.match.Match(f, now)
 }
 
-var severityRank = map[string]int{"info": 1, "warning": 2, "critical": 3}
-
 // Escalated returns the severity of a finding which is open for openFor and
 // the rule which raised it, or the finding's severity and nil. Of several
 // matching rules the highest severity wins.
@@ -93,7 +97,7 @@ func (c *Config) Escalated(f *checks.Finding, openFor time.Duration, now time.Ti
 	sev := f.Severity
 	var rule *EscalateRule
 	for _, r := range c.Escalate {
-		if severityRank[r.Severity] > severityRank[sev] && r.Match(f, openFor, now) {
+		if checks.SeverityRank(r.Severity) > checks.SeverityRank(sev) && r.Match(f, openFor, now) {
 			sev, rule = r.Severity, r
 		}
 	}

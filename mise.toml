@@ -1,3 +1,84 @@
+# Tools and tasks of development and CI: `mise install`, then `mise run check`
+# before a pull request (`mise tasks` lists all). Go comes from go.mod (the
+# toolchain line); the Go tools (golangci-lint, govulncheck, actionlint) from
+# tools/go.mod and tools/actionlint/go.mod. Versions are updated by Renovate.
 [tools]
 betterleaks = "1.10.1"
+node = "26.13.1"
 prek = "0.5.11"
+shellcheck = "0.11.0"
+
+[env]
+GO_TOOL = "go tool -modfile=tools/go.mod"
+
+[tasks.check]
+description = "The checks of CI: tests, release builds, lint, TypeScript"
+# One after another, not as depends (parallel): lint regenerates docs/ and
+# tidies go.mod while the tests read them.
+run = ["mise run test", "mise run build-all", "mise run lint", "mise run typescript"]
+
+[tasks.test]
+description = "Go tests and the tests of the core and example checks"
+run = ["go test -race ./...", "go run . checks test --checks examples"]
+
+[tasks.build-all]
+description = "Build the targets of the release"
+run = '''
+for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
+  CGO_ENABLED=0 GOOS=${target%/*} GOARCH=${target#*/} go build -trimpath -o /dev/null . || exit 1
+done
+'''
+
+[tasks.lint]
+description = "golangci-lint, actionlint, govulncheck, go mod tidy, shellcheck, generated docs"
+# Every line on its own or in a subshell: errexit ignores a failure in the
+# middle of an && list.
+run = '''
+set -e
+$GO_TOOL golangci-lint run
+# actionlint is a module of its own, see the comment in tools/actionlint/go.mod.
+go tool -modfile=tools/actionlint/go.mod actionlint
+$GO_TOOL govulncheck ./...
+(go mod tidy && git diff --exit-code go.mod go.sum)
+(cd tools && go mod tidy && git diff --exit-code go.mod go.sum)
+(cd tools/actionlint && go mod tidy && git diff --exit-code go.mod go.sum)
+shellcheck hack/*.sh
+go run ./internal/docgen
+if [ -n "$(git status --porcelain -- docs)" ]; then
+  git status --short -- docs
+  echo 'docs are out of date: run mise run docs'
+  exit 1
+fi
+'''
+
+[tasks.docs]
+description = "Generate docs/cli and the table of core checks in docs/checks.md"
+run = "go run ./internal/docgen"
+
+[tasks.e2e]
+description = "deploy/ on a kind cluster (needs kind and docker)"
+run = "hack/e2e.sh"
+
+[tasks.node_modules]
+description = "Install the npm tools of the TypeScript checks"
+hide = true
+sources = ["package.json", "package-lock.json"]
+outputs = ["node_modules/.package-lock.json"]
+run = "npm ci --ignore-scripts --no-audit --no-fund"
+
+[tasks.typescript]
+description = "Type-check and formatting of the TypeScript checks (tsc, prettier)"
+depends = ["node_modules"]
+run = [
+  "cd checks && npx --no-install tsc -p .",
+  "cd examples && npx --no-install tsc -p .",
+  "npx --no-install prettier --check 'checks/*.ts' 'examples/*.ts'",
+]
+
+[tasks.fmt]
+description = "Format Go and TypeScript"
+depends = ["node_modules"]
+run = [
+  "$GO_TOOL golangci-lint fmt",
+  "npx --no-install prettier --write 'checks/*.ts' 'examples/*.ts'",
+]

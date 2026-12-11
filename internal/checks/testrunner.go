@@ -16,6 +16,8 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/guettli/konmon/internal/watch"
+
+	"github.com/guettli/konmon/internal/certs"
 )
 
 // TestFile is a *.test.yaml file: test cases for one check, run without a
@@ -40,6 +42,9 @@ type TestCase struct {
 		Resource string         `json:"resource"`
 		Version  string         `json:"version"`
 		Object   map[string]any `json:"object"`
+		// SecretData of a related Secret, like secretData of the object;
+		// read at the Secret's current resourceVersion.
+		SecretData map[string]string `json:"secretData"`
 	} `json:"related"`
 	// Available lists further resource types which exist but have no
 	// objects.
@@ -73,7 +78,41 @@ type TestCase struct {
 		InodesUsed     *uint64   `json:"inodesUsed"`
 		InodesFree     *uint64   `json:"inodesFree"`
 		Stale          bool      `json:"stale"`
+		// GrowthBytesPerDay, GrowthSince and FullAt: the trend.
+		GrowthBytesPerDay *float64  `json:"growthBytesPerDay"`
+		GrowthSince       time.Time `json:"growthSince"`
+		FullAt            time.Time `json:"fullAt"`
 	} `json:"volumeStats"`
+	// SecretData is the data of the object (a Secret), as plain text:
+	// konmon finds the credentials in it like in the cluster, and
+	// ctx.credentials returns them. Without it, the Secrets are not read
+	// yet (ctx.credentials throws); use {} for "no credentials".
+	// CredentialsIncomplete: the Secrets could not be read.
+	// CredentialsStale: the credentials are out of date.
+	SecretData map[string]string `json:"secretData"`
+	// SecretDataResourceVersion: the resourceVersion of the Secret when
+	// its data was read (default: the same as the object's).
+	SecretDataResourceVersion string `json:"secretDataResourceVersion"`
+	CredentialsIncomplete     bool   `json:"credentialsIncomplete"`
+	CredentialsStale          bool   `json:"credentialsStale"`
+	// ServerVersions: what ctx.serverVersions returns (e.g. ["v1.36.1"]);
+	// without it, it throws.
+	ServerVersions []string `json:"serverVersions"`
+	// NodeReboots: what ctx.nodeReboots returns, by Node name; without it,
+	// null.
+	NodeReboots map[string][]time.Time `json:"nodeReboots"`
+	// NodeRebootsFailed: they could not be read (ctx.nodeReboots throws).
+	NodeRebootsFailed bool `json:"nodeRebootsFailed"`
+	// NodeDisk is what ctx.nodeDisk returns for the object (a Node).
+	// Without it, the stats are not collected yet (ctx.nodeDisk throws);
+	// use {} for "no stats". NodeDiskIncomplete: some kubelet could not be
+	// asked; NodeDiskStale: out of date.
+	NodeDisk *struct {
+		Root  *FsStatsCase `json:"root"`
+		Image *FsStatsCase `json:"image"`
+	} `json:"nodeDisk"`
+	NodeDiskIncomplete bool `json:"nodeDiskIncomplete"`
+	NodeDiskStale      bool `json:"nodeDiskStale"`
 	// ContainerUsage is what ctx.containerUsage returns for the object
 	// (a Pod): the use of its containers by name. Without it, the usage is
 	// not collected yet (ctx.containerUsage throws); use {} for "not
@@ -175,12 +214,17 @@ func (e *Engine) runCase(def *Definition, tc *TestCase) error {
 	}
 	items := []Item{item}
 	available := []schema.GroupVersionResource{item.GVR}
+	related := make([]Item, 0, len(tc.Related)) // NewSnapshot sorts items
 	for i, r := range tc.Related {
 		it, err := testItem(r.Resource, r.Version, r.Object)
 		if err != nil {
 			return fmt.Errorf("related %d: %w", i, err)
 		}
+		if r.SecretData != nil && (it.GVR.Group != "" || it.GVR.Resource != "secrets") {
+			return fmt.Errorf("related %d: secretData on a %s, not a Secret", i, it.GVR.Resource)
+		}
 		items = append(items, it)
+		related = append(related, it)
 		available = append(available, it.GVR)
 	}
 	for _, r := range tc.Available {
@@ -211,6 +255,13 @@ func (e *Engine) runCase(def *Definition, tc *TestCase) error {
 		return err
 	}
 	snap := NewSnapshot(items, available)
+	snap.SetServerVersions(tc.ServerVersions)
+	if tc.NodeReboots != nil {
+		snap.SetNodeReboots(tc.NodeReboots)
+	}
+	if tc.NodeRebootsFailed {
+		snap.SetNodeRebootsFailed()
+	}
 	volumes := map[VolumeKey]VolumeStats{}
 	for _, v := range tc.VolumeStats {
 		key := VolumeKey{Namespace: v.Namespace, PVC: v.PVC}
@@ -228,6 +279,11 @@ func (e *Engine) runCase(def *Definition, tc *TestCase) error {
 			Node: v.Node, Pod: v.Pod, Volume: v.Volume, Time: t,
 			UsedBytes: v.UsedBytes, CapacityBytes: v.CapacityBytes, AvailableBytes: v.AvailableBytes,
 			Inodes: v.Inodes, InodesUsed: v.InodesUsed, InodesFree: v.InodesFree, Stale: v.Stale,
+		}
+		if v.GrowthBytesPerDay != nil {
+			st := volumes[key]
+			st.Trend = &VolumeTrend{BytesPerDay: *v.GrowthBytesPerDay, Since: v.GrowthSince, FullAt: v.FullAt}
+			volumes[key] = st
 		}
 	}
 	if tc.VolumeStats != nil {
@@ -250,6 +306,48 @@ func (e *Engine) runCase(def *Definition, tc *TestCase) error {
 			usage[PodKey{Namespace: pu.Namespace, Pod: pu.Pod}] = pu
 		}
 		snap.SetContainerUsage(usage, !tc.ContainerUsageIncomplete)
+	}
+	relatedData := false
+	for _, r := range tc.Related {
+		relatedData = relatedData || r.SecretData != nil
+	}
+	if tc.SecretData != nil || relatedData {
+		creds := map[SecretKey]SecretCredentials{}
+		for i, r := range tc.Related {
+			if len(r.SecretData) == 0 {
+				continue
+			}
+			obj := related[i].Obj
+			data := map[string][]byte{}
+			for k, v := range r.SecretData {
+				data[k] = []byte(v)
+			}
+			creds[SecretKey{Namespace: obj.GetNamespace(), Name: obj.GetName()}] = SecretCredentials{
+				Credentials: certs.FromSecret(obj.GetLabels(), data),
+				Stale:       tc.CredentialsStale,
+			}
+		}
+		data := map[string][]byte{}
+		for k, v := range tc.SecretData {
+			data[k] = []byte(v)
+		}
+		if len(tc.SecretData) > 0 {
+			creds[SecretKey{Namespace: item.Obj.GetNamespace(), Name: item.Obj.GetName()}] = SecretCredentials{
+				ResourceVersion: tc.SecretDataResourceVersion,
+				Credentials:     certs.FromSecret(item.Obj.GetLabels(), data),
+				Stale:           tc.CredentialsStale,
+			}
+		}
+		snap.SetCredentials(creds, !tc.CredentialsIncomplete)
+	}
+	if tc.NodeDisk != nil {
+		disks := map[string]NodeDisk{}
+		if tc.NodeDisk.Root != nil || tc.NodeDisk.Image != nil {
+			disks[item.Obj.GetName()] = NodeDisk{
+				Node: item.Obj.GetName(), Time: now, Root: tc.NodeDisk.Root.stats(), Image: tc.NodeDisk.Image.stats(), Stale: tc.NodeDiskStale,
+			}
+		}
+		snap.SetNodeDisks(disks, !tc.NodeDiskIncomplete)
 	}
 	rt.begin(snap, hist, now)
 	if !d.Matches(item.GVR.GroupResource()) {
@@ -390,4 +488,24 @@ func formatFindings(fs []Finding, now time.Time) string {
 		fmt.Fprintf(&b, "    %s\n      %s\n", fs[i].Line(now), data)
 	}
 	return b.String()
+}
+
+// FsStatsCase is a filesystem in a test case.
+type FsStatsCase struct {
+	UsedBytes      *uint64 `json:"usedBytes"`
+	CapacityBytes  *uint64 `json:"capacityBytes"`
+	AvailableBytes *uint64 `json:"availableBytes"`
+	Inodes         *uint64 `json:"inodes"`
+	InodesUsed     *uint64 `json:"inodesUsed"`
+	InodesFree     *uint64 `json:"inodesFree"`
+}
+
+func (f *FsStatsCase) stats() *FsStats {
+	if f == nil {
+		return nil
+	}
+	return &FsStats{
+		UsedBytes: f.UsedBytes, CapacityBytes: f.CapacityBytes, AvailableBytes: f.AvailableBytes,
+		Inodes: f.Inodes, InodesUsed: f.InodesUsed, InodesFree: f.InodesFree,
+	}
 }

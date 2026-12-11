@@ -190,7 +190,7 @@ func TestEnableCheck(t *testing.T) {
 	const off = "container-resources-missing"
 	has := func(c checkFlags, only ...string) bool {
 		t.Helper()
-		e, _, err := c.engine(slog.New(slog.DiscardHandler), only, nil)
+		e, _, err := c.engine(slog.New(slog.DiscardHandler), only)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -205,7 +205,7 @@ func TestEnableCheck(t *testing.T) {
 	if !has(checkFlags{}, off) {
 		t.Errorf("'konmon check %s' does not run it", off)
 	}
-	if _, _, err := (&checkFlags{enabled: []string{"nope"}}).engine(slog.New(slog.DiscardHandler), nil, nil); err == nil {
+	if _, _, err := (&checkFlags{enabled: []string{"nope"}}).engine(slog.New(slog.DiscardHandler), nil); err == nil {
 		t.Error("want an error for an unknown --enable-check value")
 	}
 }
@@ -221,8 +221,8 @@ func TestNotNegative(t *testing.T) {
 }
 
 func TestFailing(t *testing.T) {
-	health := &checks.Finding{Check: "conditions", Category: checks.CategoryHealth}
-	orphan := &checks.Finding{Check: "orphaned", Category: checks.CategoryHygiene}
+	health := &checks.Finding{Check: "conditions", Severity: "warning"}
+	orphan := &checks.Finding{Check: "orphaned", Severity: "info"}
 	for _, tc := range []struct {
 		name string
 		f    *checks.Finding

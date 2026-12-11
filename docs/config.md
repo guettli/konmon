@@ -13,7 +13,7 @@ ignore:
     until: 2027-01-31               # optional, last day (UTC); then konmon warns and reports again
 ```
 
-All fields which are set must match; `check`, `resource`, `namespace`, `name`, `condition`, `container` and `key` are globs, where `*` also matches `/` (quote a glob which starts with `*`: `name: "*-test"`). A `namespace` pattern never matches cluster-scoped objects. Unknown fields, a second YAML document (`---`) and a rule which matches everything are errors, so a typo never ignores everything or nothing. A failing check (`check-error`) is only hidden by a rule with `check: check-error` and `key: <name of the failing check>`. `konmon check` says how many findings were ignored; `konmon run` logs `finding ignored` with the rule.
+All fields which are set must match; `check`, `resource`, `namespace`, `name`, `condition`, `container` and `key` are globs, where `*` also matches `/` (quote a glob which starts with `*`: `name: "*-test"`). A `namespace` pattern never matches cluster-scoped objects. Unknown fields, a second YAML document (`---`) and a rule which matches everything are errors, so a typo never ignores everything or nothing. A failing check (`check-error`) is only hidden by a rule with `check: check-error` and `key: <name of the failing check>`. `konmon check -o wide` (and `konmon findings -o wide`) prints the resource as `resource.group`, so a line of its output has what a rule needs. `konmon check` says how many findings were ignored; `konmon run` logs `finding ignored` with the rule.
 
 `konmon findings --config new.yaml` applies the rules to the findings a running konmon stored, to try a stricter config before deploying it (findings which the running config already ignores are not stored). See [examples/konmon.yaml](../examples/konmon.yaml).
 
@@ -45,34 +45,47 @@ escalate:
   - namespace: dev-*
     after: 30m
     severity: warning               # critical (default) or warning
+  - check: pv-released              # info: only a rule which names the check
+    after: 720h
+    severity: warning
 ```
 
-The time counts from when konmon first saw the finding, not from when it fired. Rules are matched against the finding of each evaluation: prefer fields which do not change while the finding is open (`check`, `resource`, `namespace`, `name`, `condition`). A `message` which changes (`pod-container-restarts` says `CrashLoopBackOff` while the container waits and `not ready` while it runs) makes the severity, and so the alert, flip. A rule never lowers a severity; of several matching rules the highest severity wins. A rule without match fields does not escalate failing checks (`check-error`); name `check: check-error` for that. Escalation changes the `severity` label of the alert: Alertmanager sees a new alert, and the one with the old severity is resolved. It applies to the alerts of `konmon run` only: `konmon check` and `konmon findings` show the severity of the check. `konmon run` logs `finding escalated` with the rule.
+The time counts from when konmon first saw the finding, not from when it fired. Rules are matched against the finding of each evaluation: prefer fields which do not change while the finding is open (`check`, `resource`, `namespace`, `name`, `condition`). A `message` which changes (`pod-container-restarts` says `CrashLoopBackOff` while the container waits and `not ready` while it runs) makes the severity, and so the alert, flip. A rule never lowers a severity; of several matching rules the highest severity wins. A rule without match fields does not escalate failing checks (`check-error`); name `check: check-error` for that. Info findings (best practice) never alert, unless a rule which names their check exactly (no glob pattern) raises them: a rule for every finding or for a namespace leaves them alone. If the severity flips back to info, the alert is resolved. Escalation changes the `severity` label of the alert: Alertmanager sees a new alert, and the one with the old severity is resolved. It applies to the alerts of `konmon run` only: `konmon check` and `konmon findings` show the severity of the check. `konmon run` logs `finding escalated` with the rule.
 
 ## Interactive: `konmon triage`
 
-You don't have to write the file by hand. `konmon triage` walks through the open findings, grouped by pattern ("Stalled=True Waiting on 12 widgets"), and writes your answers to the config file (the last `--config`, created if missing, comments kept), after each decision:
+You don't have to write the file by hand. `konmon triage` walks through the open findings, grouped by pattern ("Stalled=True Waiting on 12 widgets"), and writes your answers to the config file (the last `--config`, or `.konmon.yaml` without it; a missing file is created and triage says so, comments are kept), after each decision:
 
 ```console
-$ konmon triage --context prod --config konmon.yaml
-[1/7] conditions  widgets.example.com  Stalled=True Waiting   (health, warning)
+$ konmon triage --context prod
+Created .konmon.yaml: the answers are written to it.
+[1/7] conditions  widgets.example.com  Stalled=True Waiting   (warning)
       12 findings in 4 namespaces, the oldest for 9d
-      history: possibly normal for this type: Stalled=True on all 12 objects of widgets.example.com for at least 9d, all of them Ready=True. Suggestion: if that is right for this type, teach the polarity (t).
       e.g. team-a/widget-1: Condition Stalled=True Waiting "Waiting for upstream"
-  t) teach polarity  i) ignore   s) snooze   k) keep (real problem)   ?) details   n) next   q) quit
-> i
-  Ignore which findings?
+      history: possibly normal for this type: Stalled=True on all 12 objects of widgets.example.com for at least 9d, all of them Ready=True. Suggestion: if that is right for this type, teach the polarity (t).
+  Healthy is   t) True   f) False   b) both (informational)        for widgets.example.com; T F B: for all resources
+  Ignore
   1) only team-a/widget-1                                         hides 1
   2) these findings in namespace team-a                           hides 3
   3) these findings everywhere                                    hides 12
-  4) condition Stalled of widgets.example.com, any status and reason  hides 14  (+2 more)
+  4) condition Stalled of widgets.example.com, any status and reason hides 14  (+2 more)
   5) every conditions finding of widgets.example.com              hides 15  (+3 more)
   6) every finding of check conditions                            hides 40  (+28 more)
+  s) snooze 7d   k) keep (real problem)   ?) details   n) next   q) quit
+> 3
+  Ignored these findings everywhere. c) comment  u) undo
 ```
 
-- **t** teaches the polarity (for this resource type or all), **i** ignores with the scope you pick (each with the number of findings it hides), a required comment and an optional expiry. **s** snoozes (an ignore rule with `until`, default 7 days), **k** keeps a real problem (`acknowledged:`, still alerts, not asked again), **?** shows the objects and, with `--from-db`/`--use-db`, the condition history.
+One key decides, without Enter (in a terminal; from a pipe, the answers are lines):
+
+- **t**, **f**, **b** teach the polarity of the condition for this resource type: `True` is healthy, `False` is healthy, or both (informational, `ignoreTypes`). **T**, **F**, **B** teach it for all resources (`*`).
+- **1**-**9** ignore with that scope, each with the number of findings it hides. The rule has no expiry.
+- **s** snoozes: an ignore rule with `until`, after 7 days (`--snooze-for`, a number of days or a date). **k** keeps a real problem (`acknowledged:`, still alerts, not asked again).
+- The rules get a comment like `triage 2026-12-01: ignored`. **c** replaces it with your own (a line: why it is fine, a ticket). **u** undoes the last answer and asks about its group again. Both act on the last answer, which the menu names, e.g. `u) undo the last answer: Ignored these findings everywhere [1/7]`.
+- **?** shows the objects and, with `--from-db`/`--use-db`, the condition history. **n** or space: next group. **q** or Ctrl-C quits; the answers so far are saved.
+- Enter is no answer, so the habit "3, Enter" does not skip the next group. Of a paste only the first key counts.
 - An ignore rule which hides only part of a group (only one object) leaves the rest open: triage asks about them next. The counts leave out what earlier answers already hide. `konmon triage orphaned --config konmon.yaml` walks the orphans one by one, each with its own reason (like `korphan ignore`, but into the config file, not as an annotation in the cluster; the annotation `korphan.guettli.github.io/ignore` still works).
-- Same flags as `konmon check` (`-n`, `--category`, check names), or `--from-db` to triage the findings of a running konmon.
+- Same flags as `konmon check` (`-n`, `--min-severity`, check names), or `--from-db` to triage the findings of a running konmon. Info findings (best practice) are hidden unless `--min-severity info` or the check is named (`konmon triage orphaned`); triage says how many.
 - With history (`--from-db`, or `--use-db` for a live run), triage ranks condition findings and says why. It is deliberately cautious, it only hints:
   - **possibly normal for this type**: at least 2 objects, every object of the type has this status (not `Unknown`) since more than a day, and all of them are `Ready=True`;
   - **possibly informational**: it flips often while `Ready` stays `True` the whole time;
@@ -81,7 +94,7 @@ $ konmon triage --context prod --config konmon.yaml
   It cannot know whether `Ready` of the type summarises the condition: check before you teach.
 - It never changes the cluster: review the file (`git diff`) and deploy it.
 
-**Baseline.** On a cluster with many findings on day one, `konmon triage --baseline` writes one narrow ignore rule (this object) per open finding without asking, expiring after `--baseline-until` (default 90 days). The cluster is quiet now, only new problems are reported, and the expiry brings the old ones back for a real triage. Running it again adds only new findings (also the ones whose baseline rule expired: triage them interactively instead); failing checks and acknowledged findings are never baselined. A baseline rule is by object name, so a recreated object with the same name stays hidden until the rule expires. Narrow it like `check`, e.g. `--category hygiene`.
+**Baseline.** On a cluster with many findings on day one, `konmon triage --baseline` writes one narrow ignore rule (this object) per open finding without asking, expiring after `--baseline-until` (default 90 days). The cluster is quiet now, only new problems are reported, and the expiry brings the old ones back for a real triage. Running it again adds only new findings (also the ones whose baseline rule expired: triage them interactively instead); failing checks and acknowledged findings are never baselined. A baseline rule is by object name, so a recreated object with the same name stays hidden until the rule expires. It baselines the findings `--min-severity` shows (by default not info, which never alerts); narrow it like `check`, e.g. `-n` or check names.
 
 In a cluster, put the file in a ConfigMap and restart konmon on changes (e.g. with [Reloader](https://github.com/stakater/Reloader)).
 

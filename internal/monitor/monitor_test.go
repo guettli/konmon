@@ -1,9 +1,13 @@
 package monitor
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -94,7 +98,7 @@ export default {
 const tidy = `
 export default {
   name: "tidy",
-  category: "hygiene",
+  severity: "info",
   match: { resources: ["jobs.batch"] },
   check(job) { return [{ message: "jobs should have labels" }]; },
 };`
@@ -198,6 +202,74 @@ func TestApplySkipsExcludedNamespaces(t *testing.T) {
 	}
 	if len(objs) != 0 {
 		t.Errorf("object in excluded namespace was stored: %+v", objs)
+	}
+}
+
+func TestExcludedNamespace(t *testing.T) {
+	m := &Monitor{cfg: Config{Namespaces: []string{"app-*", "db"}, ExcludeNamespaces: []string{"app-test"}}}
+	for _, tc := range []struct {
+		namespace string
+		want      bool
+	}{
+		{"", false}, // cluster-scoped
+		{"app-a", false},
+		{"db", false},
+		{"app-test", true}, // ExcludeNamespaces wins
+		{"kube-system", true},
+	} {
+		if got := m.excluded(tc.namespace); got != tc.want {
+			t.Errorf("excluded(%q) = %v, want %v", tc.namespace, got, tc.want)
+		}
+	}
+	all := &Monitor{}
+	if all.excluded("kube-system") {
+		t.Error("without Namespaces every namespace is looked into")
+	}
+}
+
+// Objects outside of --namespace are neither stored nor checked.
+func TestSkipsNamespacesWhichAreNotLookedInto(t *testing.T) {
+	src := &fakeSource{synced: true}
+	m, st := newTestMonitor(t, src, nil)
+	m.cfg.Namespaces = []string{"watched-*"}
+	ctx := context.Background()
+	other := job("j", "u1", true, "") // namespace "ns"
+	watched := job("w", "u2", true, "")
+	watched.SetNamespace("watched-a")
+	src.items = []watch.Item{{GVR: jobsGVR, Obj: other}, {GVR: jobsGVR, Obj: watched}}
+	batch := []any{watch.Upsert{GVR: jobsGVR, Obj: other}, watch.Upsert{GVR: jobsGVR, Obj: watched}}
+	if err := m.apply(ctx, batch, t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Evaluate(ctx, t0); err != nil {
+		t.Fatal(err)
+	}
+	objs, err := st.FindObjects(ctx, "jobs", "", "", "j")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(objs) != 0 {
+		t.Errorf("object outside of --namespace was stored: %+v", objs)
+	}
+	if objs, err = st.FindObjects(ctx, "jobs", "", "", "w"); err != nil {
+		t.Fatal(err)
+	}
+	if len(objs) != 1 {
+		t.Errorf("object of --namespace was not stored: %+v", objs)
+	}
+	open, err := st.FindingsAt(ctx, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	namespaces := map[string]bool{}
+	for _, r := range open {
+		namespaces[r.Finding.Namespace] = true
+	}
+	if namespaces["ns"] {
+		t.Error("finding of an object outside of --namespace")
+	}
+	if !namespaces["watched-a"] {
+		t.Errorf("no finding of the object of --namespace: %+v", open)
 	}
 }
 
@@ -370,7 +442,7 @@ func firingChecks(rows []store.FindingRow) []string {
 	return result
 }
 
-func TestEvaluateKeepsFindingsOfFailedChecksAndSkipsHygiene(t *testing.T) {
+func TestEvaluateKeepsFindingsOfFailedChecksAndSkipsInfo(t *testing.T) {
 	src := &fakeSource{synced: true}
 	n := &recordingNotifier{}
 	m, st := newTestMonitor(t, src, n)
@@ -383,7 +455,7 @@ func TestEvaluateKeepsFindingsOfFailedChecksAndSkipsHygiene(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := firingChecks(n.firing); len(got) != 2 || got[0] != "conditions flaky" || got[1] != "flaky flaky" {
-		t.Fatalf("want conditions and flaky firing (not the hygiene check), got %v", got)
+		t.Fatalf("want conditions and flaky firing (not the info check), got %v", got)
 	}
 
 	// The check throws now: its finding must stay open with its start
@@ -547,7 +619,7 @@ func TestEscalateRaisesSeverityOfLongFindings(t *testing.T) {
 	m, _ := newTestMonitor(t, src, n)
 	ctx := context.Background()
 	m.cfg.Escalate = func(f *checks.Finding, openFor time.Duration, _ time.Time) (string, time.Duration, string) {
-		if openFor >= 10*time.Minute {
+		if openFor >= 10*time.Minute && f.Check == "conditions" {
 			return "critical", 10 * time.Minute, "rule"
 		}
 		return f.Severity, 0, ""
@@ -579,5 +651,116 @@ func TestEscalateRaisesSeverityOfLongFindings(t *testing.T) {
 	eval(11 * time.Minute)
 	if len(n.resolved) != 1 || n.resolved[0].Finding.Severity != "critical" {
 		t.Fatalf("resolved alert must keep the escalated severity, got %+v", n.resolved)
+	}
+}
+
+// An escalate rule can raise info, which never alerts, so that it alerts.
+func TestEscalateInfoAlerts(t *testing.T) {
+	src := &fakeSource{synced: true}
+	n := &recordingNotifier{}
+	m, _ := newTestMonitor(t, src, n)
+	ctx := context.Background()
+	m.cfg.Escalate = func(f *checks.Finding, openFor time.Duration, _ time.Time) (string, time.Duration, string) {
+		if openFor >= 5*time.Minute && f.Check == "tidy" {
+			return "warning", 5 * time.Minute, "rule"
+		}
+		return f.Severity, 0, ""
+	}
+	src.items = []watch.Item{{GVR: jobsGVR, Obj: job("j", "u1", false, "")}}
+	for _, at := range []time.Duration{0, time.Minute, 5 * time.Minute} {
+		n.firing = nil
+		if err := m.Evaluate(ctx, t0.Add(at)); err != nil {
+			t.Fatal(err)
+		}
+		got := firingChecks(n.firing)
+		if want := at >= 5*time.Minute; slices.Contains(got, "tidy j") != want {
+			t.Fatalf("at %v: tidy firing = %v, want %v (%v)", at, !want, want, got)
+		}
+	}
+}
+
+// A finding which goes away before it fired is not sent as resolved.
+func TestResolvedOnlyIfFired(t *testing.T) {
+	src := &fakeSource{synced: true}
+	n := &recordingNotifier{}
+	m, _ := newTestMonitor(t, src, n) // --for 1m, evaluations every 30s
+	ctx := context.Background()
+	for _, ev := range []struct {
+		at     time.Duration
+		failed bool
+	}{{0, true}, {30 * time.Second, true}, {time.Minute, false}} {
+		src.items = []watch.Item{{GVR: jobsGVR, Obj: job("j", "u1", ev.failed, "")}}
+		n.firing, n.resolved = nil, nil
+		if err := m.Evaluate(ctx, t0.Add(ev.at)); err != nil {
+			t.Fatal(err)
+		}
+		if got := firingChecks(n.firing); slices.Contains(got, "conditions j") {
+			t.Fatalf("at %v: fired before --for: %v", ev.at, got)
+		}
+	}
+	if got := firingChecks(n.resolved); slices.Contains(got, "conditions j") {
+		t.Errorf("resolved without having fired: %v", got)
+	}
+}
+
+type failingNotifier struct{ err error }
+
+func (f *failingNotifier) Notify(context.Context, time.Time, []store.FindingRow, []store.FindingRow) error {
+	return f.err
+}
+
+func TestNotifyFailureIsLoggedOnce(t *testing.T) {
+	src := &fakeSource{}
+	n := &failingNotifier{err: errors.New("connection refused")}
+	m, st := newTestMonitor(t, src, n)
+	var logs bytes.Buffer
+	m.cfg.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	ctx := context.Background()
+
+	// Not synced yet: the alerts of the store are sent, and that fails.
+	var ne *notifyError
+	if err := m.Evaluate(ctx, t0); !errors.As(err, &ne) {
+		t.Fatalf("not synced: want a notify error, got %v", err)
+	}
+	src.synced = true
+	if err := m.Evaluate(ctx, t0); !errors.As(err, &ne) {
+		t.Fatalf("want a notify error, got %v", err)
+	}
+	if m.LastEvaluation().IsZero() {
+		t.Error("the evaluation worked, only notifying failed")
+	}
+	for i := range 3 {
+		m.evaluated(ctx, m.Evaluate(ctx, t0.Add(time.Duration(i+1)*30*time.Second)))
+	}
+	// Another error while notifying fails: no "again".
+	m.evaluated(ctx, errors.New("boom"))
+	n.err = nil
+	m.evaluated(ctx, m.Evaluate(ctx, t0.Add(2*time.Minute)))
+	m.evaluated(ctx, m.Evaluate(ctx, t0.Add(3*time.Minute)))
+	// Shutting down: a cancelled request is not logged as Alertmanager down.
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	m.evaluated(cancelled, &notifyError{context.Canceled})
+
+	var lines []string
+	for _, l := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+		if _, rest, ok := strings.Cut(l, " level="); ok && !strings.Contains(l, "first evaluation finished") {
+			lines = append(lines, "level="+rest)
+		}
+	}
+	want := []string{
+		`level=WARN msg="cannot send alerts to Alertmanager; every evaluation tries again" err="connection refused"`,
+		`level=ERROR msg="evaluation failed" err=boom`,
+		`level=INFO msg="sending alerts to Alertmanager again"`,
+	}
+	if strings.Join(lines, "\n") != strings.Join(want, "\n") {
+		t.Errorf("got log lines\n%s\nwant\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
+	}
+
+	// A store error while collecting the open alerts is no notify error.
+	src.synced = false
+	_ = st.Close()
+	if err := m.Evaluate(ctx, t0.Add(4*time.Minute)); err == nil || errors.As(err, &ne) {
+		t.Errorf("store error: want a plain error, got %v", err)
 	}
 }

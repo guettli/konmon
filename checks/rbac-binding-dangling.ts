@@ -10,8 +10,7 @@ import { defineCheck } from "konmon";
 
 export default defineCheck({
   name: "rbac-binding-dangling",
-  category: "hygiene",
-  severity: "warning",
+  severity: "info",
   match: {
     resources: ["rolebindings.rbac.authorization.k8s.io", "clusterrolebindings.rbac.authorization.k8s.io"],
   },

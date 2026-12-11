@@ -43,10 +43,10 @@ if ! grep -Eq '^konmon_evaluations_total [1-9]' <<<"$metrics"; then
   exit 1
 fi
 
-echo "--- a healthy cluster has no health findings"
+echo "--- a healthy cluster has no warning or critical findings"
 kubectl --context "$ctx" delete namespace e2e --ignore-not-found --wait # an earlier run
 kubectl --context "$ctx" wait --for=condition=Ready pod --all --all-namespaces --timeout=180s
-./dist/konmon check --context "$ctx" --category health
+./dist/konmon check --context "$ctx"
 
 echo "--- break a Deployment"
 kubectl --context "$ctx" create namespace e2e --dry-run=client -o yaml | kubectl --context "$ctx" apply -f -
@@ -70,6 +70,23 @@ for i in $(seq 1 30); do
   fi
   sleep 5
 done
+
+echo "--- konmon check reports a token in a kubeconfig Secret which expires in 5 days"
+b64url() { base64 -w0 | tr '+/' '-_' | tr -d '='; }
+now=$(date +%s)
+token="$(printf '{"alg":"RS256"}' | b64url).$(printf '{"sub":"deployer","iat":%d,"exp":%d}' $((now - 300 * 86400)) $((now + 5 * 86400)) | b64url).c2ln"
+kubectl --context "$ctx" -n e2e create secret generic other-cluster --dry-run=client -o yaml \
+  --from-literal=value="$(printf 'apiVersion: v1\nkind: Config\nclusters: [{name: other, cluster: {server: "https://other:6443"}}]\nusers: [{name: deployer, user: {token: %s}}]\n' "$token")" |
+  kubectl --context "$ctx" apply -f -
+set +e
+out=$(./dist/konmon check --context "$ctx" -n e2e secret-credential-expires-soon)
+code=$?
+set -e
+echo "$out"
+if [ "$code" != 1 ] || ! grep -q "token of user deployer in the kubeconfig (key value) expires" <<<"$out"; then
+  echo "konmon check did not report the expiring token (exit $code)"
+  exit 1
+fi
 
 echo "--- a user of namespace e2e only (view Role there) gets the same finding with -n e2e"
 kubectl --context "$ctx" -n e2e create serviceaccount viewer --dry-run=client -o yaml | kubectl --context "$ctx" apply -f -
@@ -98,7 +115,7 @@ done
 
 echo "--- the running konmon recorded it"
 for i in $(seq 1 30); do
-  out=$(kubectl --context "$ctx" -n konmon exec deploy/konmon -- /konmon findings --db /data/konmon.db -n e2e --category health || true)
+  out=$(kubectl --context "$ctx" -n konmon exec deploy/konmon -- /konmon findings --db /data/konmon.db -n e2e || true)
   if grep -q "pod-container-waiting" <<<"$out"; then
     echo "$out"
     break

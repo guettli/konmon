@@ -1,5 +1,5 @@
 // Reports StatefulSets whose governing Service or the StorageClass of a
-// volumeClaimTemplate does not exist. Hygiene: many charts never create
+// volumeClaimTemplate does not exist. Info: many charts never create
 // the headless Service, and a missing StorageClass only matters when the
 // StatefulSet scales up (pvc-not-bound reports the Pending claim then).
 //
@@ -9,8 +9,7 @@ import { defineCheck, Finding } from "konmon";
 
 export default defineCheck({
   name: "statefulset-references-missing",
-  category: "hygiene",
-  severity: "warning",
+  severity: "info",
   match: { resources: ["statefulsets.apps"] },
   reads: ["services", "storageclasses.storage.k8s.io"],
   check(sts, ctx) {

@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"path"
@@ -47,6 +48,9 @@ type Config struct {
 	// (config escalate rules), the after of the rule which raised it and
 	// the rule; rule "" leaves the severity. nil escalates none.
 	Escalate func(f *checks.Finding, openFor time.Duration, now time.Time) (severity string, after time.Duration, rule string)
+	// Namespaces are glob patterns of the namespaces to look into: objects
+	// of other namespaces are ignored completely. Empty: all namespaces.
+	Namespaces []string
 	// ExcludeNamespaces are glob patterns of namespaces to ignore completely.
 	ExcludeNamespaces []string
 	// StoreType decides which resource types are written to the database.
@@ -60,10 +64,21 @@ type Config struct {
 	// "volume-stats" (see checks.Snapshot.SetVolumeStats); nil (or a nil
 	// map) means not known yet.
 	VolumeStats func(now time.Time) (stats map[checks.VolumeKey]checks.VolumeStats, complete bool)
+	// NodeDisks returns the usage of the disks of the Nodes, from the same
+	// kubelet summaries (see checks.Snapshot.SetNodeDisks); nil (or a nil
+	// map) means not known yet.
+	NodeDisks func(now time.Time) (disks map[string]checks.NodeDisk, complete bool)
 	// ContainerUsage returns the use of the containers for checks which use
 	// "container-usage" (see checks.Snapshot.SetContainerUsage); nil (or a
 	// nil map) if it is not known yet.
 	ContainerUsage func(now time.Time) (usage map[checks.PodKey]checks.PodUsage, complete bool)
+	// Credentials returns the certificates and tokens in Secrets for checks
+	// which use "credentials" (see checks.Snapshot.SetCredentials); nil
+	// (or a nil map) if they are not known yet.
+	Credentials func(now time.Time) (creds map[checks.SecretKey]checks.SecretCredentials, complete bool)
+	// ServerVersions returns the versions of the API servers seen recently
+	// (see checks.Snapshot.SetServerVersions); none if not known yet.
+	ServerVersions func() []string
 	// For is how long a finding must be open before it fires.
 	For time.Duration
 	// EvalInterval is the time between two evaluations.
@@ -82,8 +97,44 @@ type Monitor struct {
 	source   Source
 	notifier Notifier
 
+	// boots: the boot IDs of the Nodes by uid, see nodeReboots; loaded
+	// from the store at the first evaluation.
+	boots map[string][]store.NodeBoot
+
 	lastEval    atomic.Int64  // unix ms of the last successful evaluation
 	evaluations atomic.Uint64 // successful evaluations
+	// notifyFailing: the last evaluation could not send its alerts (Run
+	// only).
+	notifyFailing bool
+}
+
+// notifyError is an error of sending alerts: the evaluation itself worked,
+// and the next one sends them again.
+type notifyError struct{ err error }
+
+func (e *notifyError) Error() string { return "notify: " + e.err.Error() }
+func (e *notifyError) Unwrap() error { return e.err }
+
+// evaluated logs the result of an evaluation of Run. An Alertmanager which
+// cannot be reached is logged when it starts and when it ends, not at every
+// evaluation: konmon sends all open alerts again each time anyway.
+func (m *Monitor) evaluated(ctx context.Context, err error) {
+	if ctx.Err() != nil {
+		return // shutting down: a cancelled request says nothing about Alertmanager
+	}
+	var ne *notifyError
+	switch {
+	case errors.As(err, &ne):
+		if !m.notifyFailing {
+			m.notifyFailing = true
+			m.cfg.Log.Warn("cannot send alerts to Alertmanager; every evaluation tries again", "err", ne.err)
+		}
+	case err != nil:
+		m.cfg.Log.Error("evaluation failed", "err", err)
+	case m.notifyFailing:
+		m.notifyFailing = false
+		m.cfg.Log.Info("sending alerts to Alertmanager again")
+	}
 }
 
 // New creates a Monitor. notifier may be nil.
@@ -156,9 +207,7 @@ func (m *Monitor) Run(ctx context.Context, events <-chan any) error {
 			if first && m.source.Synced() {
 				first = false
 				eval.Reset(m.cfg.EvalInterval)
-				if err := m.Evaluate(ctx, time.Now()); err != nil {
-					m.cfg.Log.Error("evaluation failed", "err", err)
-				}
+				m.evaluated(ctx, m.Evaluate(ctx, time.Now()))
 			}
 		case <-eval.C:
 			if err := doFlush(); err != nil {
@@ -167,20 +216,29 @@ func (m *Monitor) Run(ctx context.Context, events <-chan any) error {
 			if m.source.Synced() {
 				first = false
 			}
-			if err := m.Evaluate(ctx, time.Now()); err != nil {
-				m.cfg.Log.Error("evaluation failed", "err", err)
-			}
+			m.evaluated(ctx, m.Evaluate(ctx, time.Now()))
 		case <-prune.C:
 			m.prune(ctx, time.Now())
 		}
 	}
 }
 
+// excluded reports whether the objects of a namespace are not looked into:
+// outside of Namespaces, or matched by ExcludeNamespaces. Cluster-scoped
+// objects (namespace "") are always looked into.
 func (m *Monitor) excluded(namespace string) bool {
 	if namespace == "" {
 		return false
 	}
-	for _, p := range m.cfg.ExcludeNamespaces {
+	if len(m.cfg.Namespaces) > 0 && !matchGlob(namespace, m.cfg.Namespaces) {
+		return true
+	}
+	return matchGlob(namespace, m.cfg.ExcludeNamespaces)
+}
+
+// matchGlob reports whether the namespace matches one of the patterns.
+func matchGlob(namespace string, patterns []string) bool {
+	for _, p := range patterns {
 		if ok, err := path.Match(p, namespace); err == nil && ok {
 			return true
 		}
@@ -385,9 +443,31 @@ func (m *Monitor) Evaluate(ctx context.Context, now time.Time) error {
 			snap.SetVolumeStats(v, complete)
 		}
 	}
+	if m.cfg.NodeDisks != nil {
+		if d, complete := m.cfg.NodeDisks(now); d != nil {
+			snap.SetNodeDisks(d, complete)
+		}
+	}
 	if m.cfg.ContainerUsage != nil {
 		if u, complete := m.cfg.ContainerUsage(now); u != nil {
 			snap.SetContainerUsage(u, complete)
+		}
+	}
+	if m.cfg.Checks.UsesNodeBoots() {
+		if r, err := m.nodeReboots(ctx, now, items); err != nil {
+			// ctx.nodeReboots throws: the previous findings stay.
+			m.cfg.Log.Warn("cannot read the boots of Nodes", "err", err)
+			snap.SetNodeRebootsFailed()
+		} else {
+			snap.SetNodeReboots(r)
+		}
+	}
+	if m.cfg.ServerVersions != nil {
+		snap.SetServerVersions(m.cfg.ServerVersions())
+	}
+	if m.cfg.Credentials != nil {
+		if c, complete := m.cfg.Credentials(now); c != nil {
+			snap.SetCredentials(c, complete)
 		}
 	}
 	res, err := m.cfg.Checks.Evaluate(evalCtx, snap, hist, now)
@@ -396,7 +476,12 @@ func (m *Monitor) Evaluate(ctx context.Context, now time.Time) error {
 		nctx, ncancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		nerr := m.notifyOpen(nctx, now, 0)
 		ncancel()
-		if nerr != nil {
+		var ne *notifyError
+		switch {
+		case errors.As(nerr, &ne):
+			// Alertmanager is down: Run logs that once, not here every time.
+			m.cfg.Log.Debug("notify after aborted evaluation", "err", nerr)
+		case nerr != nil:
 			m.cfg.Log.Error("notify after aborted evaluation", "err", nerr)
 		}
 		return err
@@ -467,11 +552,12 @@ func (m *Monitor) Evaluate(ctx context.Context, now time.Time) error {
 			if now.Sub(r.FirstSeen)-m.cfg.EvalInterval < forDur {
 				m.cfg.Log.Info("finding firing", "finding", r.Finding.Line(now))
 			}
-			if r.Finding.Category == checks.CategoryHealth {
-				if sev, after, rule := m.escalate(&r, now.Sub(r.FirstSeen), now); rule != "" &&
-					now.Sub(r.FirstSeen)-m.cfg.EvalInterval < after {
-					m.cfg.Log.Info("finding escalated", "finding", r.Finding.Line(now), "severity", sev, "rule", rule)
-				}
+			// An escalate rule may raise info, which never alerts, to warning.
+			if sev, after, rule := m.escalate(&r, now.Sub(r.FirstSeen), now); rule != "" &&
+				now.Sub(r.FirstSeen)-m.cfg.EvalInterval < after {
+				m.cfg.Log.Info("finding escalated", "finding", r.Finding.Line(now), "severity", sev, "rule", rule)
+			}
+			if checks.Alerts(r.Finding.Severity) {
 				firing = append(firing, r)
 			}
 		}
@@ -490,14 +576,18 @@ func (m *Monitor) Evaluate(ctx context.Context, now time.Time) error {
 	// Only report resolved findings which fired before.
 	var resolvedFired []store.FindingRow
 	for _, r := range recent {
-		if r.ResolvedAt.Sub(r.FirstSeen) >= m.forOf(&r.Finding) && r.Finding.Category == checks.CategoryHealth {
-			// The labels of the resolved alert must be those of the firing one.
-			m.escalate(&r, r.ResolvedAt.Sub(r.FirstSeen), now)
-			resolvedFired = append(resolvedFired, r)
+		// LastSeen, not ResolvedAt: the alert must have fired at the last
+		// evaluation which saw the finding, and the labels of the resolved
+		// alert must be those of the firing one.
+		if r.LastSeen.Sub(r.FirstSeen) >= m.forOf(&r.Finding) {
+			m.escalate(&r, r.LastSeen.Sub(r.FirstSeen), now)
+			if checks.Alerts(r.Finding.Severity) {
+				resolvedFired = append(resolvedFired, r)
+			}
 		}
 	}
 	if err := m.notifier.Notify(ctx, now, firing, resolvedFired); err != nil {
-		return fmt.Errorf("notify: %w", err)
+		return &notifyError{err}
 	}
 	return nil
 }
@@ -540,12 +630,17 @@ func (m *Monitor) notifyOpen(ctx context.Context, now time.Time, maxAge time.Dur
 	var firing []store.FindingRow
 	for _, r := range open {
 		if r.ResolvedAt.IsZero() && r.LastSeen.Sub(r.FirstSeen) >= m.forOf(&r.Finding) &&
-			(maxAge == 0 || now.Sub(r.LastSeen) < maxAge) && r.Finding.Category == checks.CategoryHealth {
+			(maxAge == 0 || now.Sub(r.LastSeen) < maxAge) {
 			m.escalate(&r, r.LastSeen.Sub(r.FirstSeen), now)
-			firing = append(firing, r)
+			if checks.Alerts(r.Finding.Severity) {
+				firing = append(firing, r)
+			}
 		}
 	}
-	return m.notifier.Notify(ctx, now, firing, nil)
+	if err := m.notifier.Notify(ctx, now, firing, nil); err != nil {
+		return &notifyError{err}
+	}
+	return nil
 }
 
 // StoreHistory gives checks the condition history read from the store.

@@ -25,6 +25,7 @@ False positives: 'konmon triage' fixes them in your config file, and
 
 ### SEE ALSO
 
+* [konmon certs](konmon_certs.md)	 - List the certificates and tokens of the cluster, the soonest expiring first
 * [konmon check](konmon_check.md)	 - Run all checks once and print the findings
 * [konmon checks](konmon_checks.md)	 - List, test and write checks
 * [konmon findings](konmon_findings.md)	 - Show the findings which are open now, or were open at a given time
@@ -34,4 +35,5 @@ False positives: 'konmon triage' fixes them in your config file, and
 * [konmon suggest-requests](konmon_suggest-requests.md)	 - Suggest CPU and memory requests from the observed usage
 * [konmon triage](konmon_triage.md)	 - Walk through the findings and write ignore rules and condition polarity to a config file
 * [konmon version](konmon_version.md)	 - Print the version
+* [konmon volumes](konmon_volumes.md)	 - Show how full the volumes of PersistentVolumeClaims are, the fullest first
 

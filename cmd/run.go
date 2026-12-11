@@ -31,6 +31,7 @@ import (
 
 	"github.com/guettli/konmon/internal/alertmanager"
 	"github.com/guettli/konmon/internal/checks"
+	"github.com/guettli/konmon/internal/credentials"
 	"github.com/guettli/konmon/internal/monitor"
 	"github.com/guettli/konmon/internal/podlogs"
 	"github.com/guettli/konmon/internal/store"
@@ -42,6 +43,7 @@ import (
 var runOpts struct {
 	kube                 kubeFlags
 	clusterName          string
+	namespaces           []string
 	checks               checkFlags
 	historyWindow        time.Duration
 	revisions            bool
@@ -59,6 +61,7 @@ var runOpts struct {
 	usageInterval        time.Duration
 	volumeStatsInterval  time.Duration
 	volumeStatsNodes     string
+	credentialsInterval  time.Duration
 }
 
 var runCmd = &cobra.Command{
@@ -66,8 +69,9 @@ var runCmd = &cobra.Command{
 	Short: "Watch the cluster, record history and send alerts",
 	Long: `Watch all resource types of the cluster and store every change in the
 SQLite database. Every --eval-interval all checks run on all objects. A
-health finding which is open for at least --for fires and is sent to
-Alertmanager (if --alertmanager-url is given).
+warning or critical finding which is open for at least --for fires and is
+sent to Alertmanager (if --alertmanager-url is given); info findings (best
+practice) are stored, but never sent.
 
 The kubeconfig is found like kubectl does (KUBECONFIG, ~/.kube/config), or
 in-cluster config is used when running in a Pod.`,
@@ -81,6 +85,10 @@ func init() {
 	f := runCmd.Flags()
 	runOpts.kube.register(f)
 	f.StringVar(&runOpts.clusterName, "cluster-name", "", "Value of the 'cluster' label of alerts. Empty: no label.")
+	f.StringSliceVarP(&runOpts.namespaces, "namespace", "n", nil,
+		"Namespaces to look into. Objects of other namespaces are not stored and not checked, so a check cannot read them either; "+
+			"cluster-scoped objects are always looked into. konmon still watches all namespaces: the permissions it needs do not change. "+
+			"Comma-separated, glob patterns allowed. Default: all namespaces.")
 	runOpts.checks.register(f)
 	f.DurationVar(&runOpts.historyWindow, "history-window", 24*time.Hour, "How much condition history checks which use ctx.history can see.")
 	f.BoolVar(&runOpts.revisions, "revisions", true, "Store a compressed copy of every changed object, not only the latest version.")
@@ -88,7 +96,7 @@ func init() {
 	f.DurationVar(&runOpts.forDuration, "for", 2*time.Minute, "How long a finding must be open before it fires.")
 	f.DurationVar(&runOpts.evalInterval, "eval-interval", 30*time.Second, "Time between two evaluations of all objects.")
 	f.DurationVar(&runOpts.discoveryInterval, "discovery-interval", 5*time.Minute, "Time between two discoveries of resource types (new CRDs).")
-	f.DurationVar(&runOpts.retention, "retention", 30*24*time.Hour, "How long to keep history (revisions, condition changes, resolved findings, deleted objects). 0 keeps everything.")
+	f.DurationVar(&runOpts.retention, "retention", 30*24*time.Hour, "How long to keep history (revisions, condition changes, resolved findings, deleted objects, Node reboots). 0 keeps everything.")
 	f.StringVar(&runOpts.listen, "listen", ":8080", "Address for /healthz (liveness), /readyz (readiness, startup) and /metrics. Empty disables it.")
 	f.StringSliceVar(&runOpts.alertmanagerURLs, "alertmanager-url", nil, "Alertmanager base URL, e.g. http://alertmanager:9093. Can be given multiple times.")
 	f.BoolVar(&runOpts.alertmanagerWatchdog, "alertmanager-watchdog", false, "Send an always-firing KonmonWatchdog alert, for a dead man's switch.")
@@ -103,9 +111,22 @@ func init() {
 		"0 disables it; then disable those checks too.")
 	f.StringVar(&runOpts.volumeStatsNodes, "volume-stats-node-selector", defaultVolumeStatsNodeSelector,
 		"Label selector of the Nodes whose kubelets are asked for volume usage. The default skips virtual kubelets.")
+	f.DurationVar(&runOpts.credentialsInterval, "credentials-interval", 10*time.Minute, "Time between two reads of the data of Secrets "+
+		"(needs list on secrets), for checks which use credentials (secret-credential-expires-soon, tls-host-mismatch). Only the expiry times, subjects and "+
+		"issuers (and DNS names) of the certificates and tokens in them are kept. 0 disables it and those checks.")
 	f.IntVar(&runOpts.alertLogBytes, "alert-log-bytes", podlogs.DefaultMaxBytes, "Maximum size of the 'logs' annotation; longer logs are cut at the front.")
 
 	rootCmd.AddCommand(runCmd)
+}
+
+// runNamespaceExcluded reports whether the objects of a namespace are not
+// looked into: outside of --namespace, or matched by --exclude-namespace.
+// The monitor does the same for the objects of the watcher.
+func runNamespaceExcluded(namespace string) bool {
+	if len(runOpts.namespaces) > 0 && !matchGlob(namespace, runOpts.namespaces) {
+		return true
+	}
+	return matchGlob(namespace, runOpts.checks.excludeNamespaces)
 }
 
 func globMatcher(patterns []string) (func(schema.GroupResource) bool, error) {
@@ -203,7 +224,7 @@ func run(ctx context.Context) error {
 	// client-go logs reflector errors with klog; send them to our logger.
 	klog.SetSlogLogger(log)
 
-	engine, _, err := runOpts.checks.engine(log, nil, nil)
+	engine, _, err := runOpts.checks.engine(log, nil)
 	if err != nil {
 		return err
 	}
@@ -225,6 +246,7 @@ func run(ctx context.Context) error {
 		flagValue{"--resend-resolved", runOpts.resendResolved},
 		flagValue{"--usage-interval", runOpts.usageInterval},
 		flagValue{"--volume-stats-interval", runOpts.volumeStatsInterval},
+		flagValue{"--credentials-interval", runOpts.credentialsInterval},
 	); err != nil {
 		return err
 	}
@@ -232,6 +254,23 @@ func run(ctx context.Context) error {
 		for _, d := range engine.Checks() {
 			if slices.Contains(d.Uses, "volume-stats") {
 				return fmt.Errorf("--volume-stats-interval=0, but check %s uses volume-stats: disable it with --disable-check %s", d.Name, d.Name)
+			}
+		}
+	}
+	if runOpts.credentialsInterval == 0 {
+		// Not reading Secret data is a choice (no list on secrets wanted):
+		// the checks which need it are off then, not an error.
+		var off []string
+		for _, d := range engine.Checks() {
+			if slices.Contains(d.Uses, "credentials") {
+				off = append(off, d.Name)
+			}
+		}
+		if len(off) > 0 {
+			log.Info("--credentials-interval=0: checks which read the data of Secrets are disabled", "checks", strings.Join(off, ","))
+			runOpts.checks.disabled = append(runOpts.checks.disabled, off...)
+			if engine, _, err = runOpts.checks.engine(log, nil); err != nil {
+				return err
 			}
 		}
 	}
@@ -251,6 +290,9 @@ func run(ctx context.Context) error {
 	noRevisions, err := globMatcher(runOpts.noRevisionsFor)
 	if err != nil {
 		return fmt.Errorf("--no-revisions-for: %w", err)
+	}
+	if _, err := globMatcher(runOpts.namespaces); err != nil {
+		return fmt.Errorf("--namespace: %w", err)
 	}
 
 	config, dyn, disc, err := runOpts.kube.clients()
@@ -302,6 +344,7 @@ func run(ctx context.Context) error {
 	}
 
 	var volumes *volumestats.Collector
+	var volHistory *volumeHistory
 	var core corev1client.CoreV1Interface
 	if engine.UsesVolumeStats() {
 		core, err = corev1client.NewForConfig(config)
@@ -309,6 +352,27 @@ func run(ctx context.Context) error {
 			return err
 		}
 		volumes = &volumestats.Collector{Client: core.RESTClient(), MaxAge: 3*runOpts.volumeStatsInterval + time.Minute}
+		pvcs := schema.GroupResource{Resource: "persistentvolumeclaims"}
+		volHistory = &volumeHistory{st: st, uidOf: func(k checks.VolumeKey) string {
+			if obj, _ := watcher.Get(pvcs, k.Namespace, k.PVC); obj != nil {
+				return string(obj.GetUID())
+			}
+			return ""
+		}}
+	}
+
+	var secrets *credentials.Collector
+	if engine.UsesCredentials() {
+		if core == nil {
+			if core, err = corev1client.NewForConfig(config); err != nil {
+				return err
+			}
+		}
+		secrets = &credentials.Collector{
+			Client: core, Namespaces: plainNamespaces(runOpts.namespaces),
+			Skip:   skipNamespace(runOpts.namespaces, runOpts.checks.excludeNamespaces),
+			MaxAge: 3*runOpts.credentialsInterval + time.Minute,
+		}
 	}
 
 	var containers *usage.Latest
@@ -350,11 +414,15 @@ func run(ctx context.Context) error {
 		Checks:            engine,
 		Ignore:            ignore.ignored,
 		Escalate:          ignore.escalated,
+		Namespaces:        runOpts.namespaces,
 		ExcludeNamespaces: runOpts.checks.excludeNamespaces,
 		StoreType:         storeType(engine),
 		HistoryWindow:     runOpts.historyWindow,
-		VolumeStats:       volumeStatsFunc(volumes),
+		VolumeStats:       volumeStatsFunc(volumes, volHistory),
+		NodeDisks:         nodeDisksFunc(volumes),
 		ContainerUsage:    containerUsageFunc(containers),
+		Credentials:       credentialsFunc(secrets),
+		ServerVersions:    watcher.ServerVersions,
 		StoreRevisions: func(gr schema.GroupResource) bool {
 			return runOpts.revisions && !noRevisions(gr)
 		},
@@ -378,7 +446,7 @@ func run(ctx context.Context) error {
 	g.Go(func() error { return mon.Run(ctx, events) })
 	if runOpts.usageInterval > 0 {
 		lookup := func(namespace, name string) *unstructured.Unstructured {
-			if matchGlob(namespace, runOpts.checks.excludeNamespaces) {
+			if runNamespaceExcluded(namespace) {
 				return nil
 			}
 			obj, synced := watcher.Get(pods, namespace, name)
@@ -391,19 +459,26 @@ func run(ctx context.Context) error {
 	}
 	if volumes != nil {
 		g.Go(func() error {
-			return collectVolumeStats(ctx, volumes, core, runOpts.volumeStatsNodes, runOpts.volumeStatsInterval, log)
+			return collectVolumeStats(ctx, volumes, volHistory, core, runOpts.volumeStatsNodes, runOpts.volumeStatsInterval, log)
 		})
+	}
+	if secrets != nil {
+		g.Go(func() error { return collectCredentials(ctx, secrets, runOpts.credentialsInterval, log) })
 	}
 	if runOpts.listen != "" {
 		var vf volumeFailures
 		if volumes != nil {
 			vf = volumes
 		}
-		var cf containerFailures
+		var cf errSource
 		if containers != nil {
 			cf = containers
 		}
-		srv := healthServer(runOpts.listen, mon, watcher, vf, cf, time.Now(), runOpts.evalInterval)
+		var sf errSource
+		if secrets != nil {
+			sf = secrets
+		}
+		srv := healthServer(runOpts.listen, mon, watcher, vf, cf, sf, time.Now(), runOpts.evalInterval)
 		g.Go(func() error {
 			if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				return fmt.Errorf("listen %s: %w", runOpts.listen, err)
@@ -437,14 +512,14 @@ const startupGrace = 10 * time.Minute
 //     without a startup probe from killing a slow initial sync.
 //   - /metrics: Prometheus metrics, to alert from outside when konmon does
 //     not evaluate (konmon cannot report that about itself).
-func healthServer(addr string, ev evaluations, types watchedTypes, volumes volumeFailures, containers containerFailures,
+func healthServer(addr string, ev evaluations, types watchedTypes, volumes volumeFailures, containers, secrets errSource,
 	started time.Time, evalInterval time.Duration,
 ) *http.Server {
 	lastEvaluation := ev.LastEvaluation
 	mux := http.NewServeMux()
 	mux.HandleFunc("/metrics", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
-		writeMetrics(w, ev, types, volumes, containers, started, evalInterval)
+		writeMetrics(w, ev, types, volumes, containers, secrets, started, evalInterval)
 	})
 	mux.HandleFunc("/readyz", func(w http.ResponseWriter, _ *http.Request) {
 		last := lastEvaluation()
@@ -478,15 +553,15 @@ type volumeFailures interface {
 	Failed() map[string]error
 }
 
-// containerFailures is what the health server needs of the latest container
-// usage; nil if no check uses it.
-type containerFailures interface {
+// errSource is what the health server needs of the latest container usage
+// and of the credentials in Secrets; nil if no check uses them.
+type errSource interface {
 	Err() error
 }
 
 // writeMetrics writes the metrics in the Prometheus text format. A handful
 // of gauges and one counter: no need for a client library.
-func writeMetrics(w io.Writer, ev evaluations, types watchedTypes, volumes volumeFailures, containers containerFailures,
+func writeMetrics(w io.Writer, ev evaluations, types watchedTypes, volumes volumeFailures, containers, secrets errSource,
 	started time.Time, evalInterval time.Duration,
 ) {
 	var lastSeconds float64
@@ -540,6 +615,16 @@ func writeMetrics(w io.Writer, ev evaluations, types watchedTypes, volumes volum
 			"the memory use of containers is not checked. 0 if it worked or was not read yet.\n"+
 			"# TYPE konmon_container_usage_failed gauge\n"+
 			"konmon_container_usage_failed %d\n", failed)
+	}
+	if secrets != nil {
+		failed := 0
+		if secrets.Err() != nil {
+			failed = 1
+		}
+		_, _ = fmt.Fprintf(w, "# HELP konmon_credentials_failed 1 if the Secrets could not be read in the last try: "+
+			"expiring certificates and tokens in Secrets are not checked. 0 if it worked or was not read yet.\n"+
+			"# TYPE konmon_credentials_failed gauge\n"+
+			"konmon_credentials_failed %d\n", failed)
 	}
 	if volumes == nil {
 		return

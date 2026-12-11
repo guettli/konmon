@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,7 +19,7 @@ import (
 
 func conditionFinding(namespace, name, condition, status, reason string) *checks.Finding {
 	return &checks.Finding{
-		Check: "conditions", Category: checks.CategoryHealth, Severity: "warning",
+		Check: "conditions", Severity: "warning",
 		GVR:       schema.GroupVersionResource{Group: "example.com", Version: "v1", Resource: "widgets"},
 		Namespace: namespace, Name: name, UID: namespace + "/" + name, Key: condition, Condition: condition,
 		Message: "Condition " + condition + "=" + status + " " + reason + ` "x"`,
@@ -26,18 +27,24 @@ func conditionFinding(namespace, name, condition, status, reason string) *checks
 	}
 }
 
-func runTriage(t *testing.T, path, input string, findings ...*checks.Finding) string {
+func newTriage(t *testing.T, path, input string, findings ...*checks.Finding) (*triageSession, *bytes.Buffer) {
 	t.Helper()
 	editor, err := config.OpenEditor(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	s := &triageSession{
+	return &triageSession{
 		ctx: context.Background(), in: bufio.NewReader(strings.NewReader(input)), out: &out,
 		editor: editor, base: &config.Config{}, all: findings, universe: findings,
 		now: time.Date(2026, 10, 27, 12, 0, 0, 0, time.UTC),
-	}
+	}, &out
+}
+
+// runTriage runs triage with the answers as lines (no terminal).
+func runTriage(t *testing.T, path, input string, findings ...*checks.Finding) string {
+	t.Helper()
+	s, out := newTriage(t, path, input, findings...)
 	if err := s.run(); err != nil {
 		t.Fatal(err)
 	}
@@ -52,21 +59,21 @@ func TestTriage(t *testing.T) {
 	}
 	degraded := conditionFinding("team-a", "w3", "Degraded", "True", "Broken")
 	image := &checks.Finding{
-		Check: "container-image-tag", Category: checks.CategoryHygiene, Severity: "info",
+		Check: "container-image-tag", Severity: "info",
 		GVR:       schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"},
 		Namespace: "dev", Name: "d", UID: "d", Key: "c", Message: "container c uses image x:latest",
 	}
 	pvc := &checks.Finding{
-		Check: "pvc-not-bound", Category: checks.CategoryHealth, Severity: "warning",
+		Check: "pvc-not-bound", Severity: "warning",
 		GVR:       schema.GroupVersionResource{Version: "v1", Resource: "persistentvolumeclaims"},
 		Namespace: "db", Name: "data", UID: "p", Message: "PVC is Pending",
 	}
 	// Groups: Stalled (2, health), Degraded, pvc-not-bound, then hygiene.
 	input := strings.Join([]string{
-		"t", "f", "", // Stalled: healthy when False, for widgets.example.com
-		"x", "i", "3", "", "known broken", "30d", // Degraded: invalid choice is asked again; rung 3 = everywhere; empty comment asked again
-		"k", "ticket 7", // pvc: acknowledged
-		"s", "", "", // image: snooze 7 days, default comment
+		"f",                                // Stalled: healthy when False, for widgets.example.com
+		"x", "i", "3", "c", "known broken", // Degraded: unknown keys are asked again; rung 3 = everywhere, then its comment
+		"k", "c", "ticket 7", // pvc: acknowledged, with a comment
+		"s", // image: snooze 7 days
 	}, "\n") + "\n"
 	out := runTriage(t, path, input, append(stalled, degraded, pvc, image)...)
 	for _, want := range []string{
@@ -75,7 +82,10 @@ func TestTriage(t *testing.T) {
 		"Note: the current status True is unhealthy by this rule",
 		"If widgets.example.com comes from a public project, please tell the maintainers",
 		"https://github.com/guettli/konmon/issues/new?",
-		"A comment is required.",
+		`Unknown answer "x".`,
+		"Press the number of what to ignore, 1-",
+		"Ignored these findings everywhere. c) comment  u) undo",
+		"Comment saved.",
 		"Saved 4 changes",
 	} {
 		if !strings.Contains(out, want) {
@@ -90,7 +100,7 @@ func TestTriage(t *testing.T) {
 		t.Errorf("conditions: %+v", cfg.Conditions)
 	}
 	now := time.Date(2026, 10, 27, 12, 0, 0, 0, time.UTC)
-	if r := cfg.Ignored(degraded, now); r == nil || r.Comment != "known broken" || r.Until != "2026-11-26" {
+	if r := cfg.Ignored(degraded, now); r == nil || r.Comment != "known broken" || r.Until != "" {
 		t.Errorf("degraded rule: %+v", r)
 	}
 	if cfg.Ignored(stalled[0], now) != nil {
@@ -99,7 +109,7 @@ func TestTriage(t *testing.T) {
 	if r := cfg.IsAcknowledged(pvc, now); r == nil || r.Comment != "ticket 7" {
 		t.Errorf("pvc acknowledged: %+v", r)
 	}
-	if r := cfg.Ignored(image, now); r == nil || r.Until != "2026-11-03" || r.Comment != "snoozed" {
+	if r := cfg.Ignored(image, now); r == nil || r.Until != "2026-11-03" || r.Comment != "triage 2026-10-27: snoozed" {
 		t.Errorf("image snooze: %+v", r)
 	}
 
@@ -120,7 +130,7 @@ func TestTriageLadderCounts(t *testing.T) {
 		conditionFinding("team-a", "w3", "Stalled", "False", "Other"),
 		conditionFinding("team-b", "w4", "Ready", "False", "X"),
 	}
-	out := runTriage(t, path, "i\nc\nq\n", findings...)
+	out := runTriage(t, path, "q\n", findings...)
 	for _, want := range []string{
 		"1) only team-a/w1",
 		"2) these findings in namespace team-a",
@@ -168,8 +178,8 @@ func TestTriageTaughtButStillUnhealthyIsAsked(t *testing.T) {
 
 func TestTriageCheckErrorLadder(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "konmon.yaml")
-	f := &checks.Finding{Check: checks.ErrorCheck, Category: checks.CategoryHealth, Severity: "warning", Key: "boom", Message: "check boom failed"}
-	out := runTriage(t, path, "i\nc\nq\n", f)
+	f := &checks.Finding{Check: checks.ErrorCheck, Severity: "warning", Key: "boom", Message: "check boom failed"}
+	out := runTriage(t, path, "q\n", f)
 	if !strings.Contains(out, "1) only failures of check boom") || strings.Contains(out, "every finding of check") {
 		t.Errorf("ladder for a check-error:\n%s", out)
 	}
@@ -177,9 +187,9 @@ func TestTriageCheckErrorLadder(t *testing.T) {
 
 func TestTriageSnoozeCheckErrorOnlyThatCheck(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "konmon.yaml")
-	boom := &checks.Finding{Check: checks.ErrorCheck, Category: checks.CategoryHealth, Severity: "warning", Key: "boom", Message: "check boom failed"}
-	bang := &checks.Finding{Check: checks.ErrorCheck, Category: checks.CategoryHealth, Severity: "warning", Key: "bang", Message: "check bang failed"}
-	out := runTriage(t, path, "s\n\n\nq\n", boom, bang)
+	boom := &checks.Finding{Check: checks.ErrorCheck, Severity: "warning", Key: "boom", Message: "check boom failed"}
+	bang := &checks.Finding{Check: checks.ErrorCheck, Severity: "warning", Key: "bang", Message: "check bang failed"}
+	out := runTriage(t, path, "s\nq\n", boom, bang)
 	if !strings.Contains(out, "[1/2]") {
 		t.Errorf("want one group per failing check:\n%s", out)
 	}
@@ -196,11 +206,18 @@ func TestTriageSnoozeCheckErrorOnlyThatCheck(t *testing.T) {
 	}
 }
 
-func TestTriageRejectsPastUntil(t *testing.T) {
+func TestTriageSnoozeFor(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "konmon.yaml")
-	out := runTriage(t, path, "s\n2020-01-01\n3d\n\n", conditionFinding("a", "w1", "Ready", "False", "Down"))
-	if !strings.Contains(out, "That day is in the past.") {
-		t.Errorf("want a hint:\n%s", out)
+	s, out := newTriage(t, path, "s\n", conditionFinding("a", "w1", "Ready", "False", "Down"))
+	s.snooze = "3d"
+	if err := s.run(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "s) snooze 3d") || !strings.Contains(out.String(), "Snoozed until 2026-10-30.") {
+		t.Errorf("output:\n%s", out)
+	}
+	if _, err := parseUntil("2020-01-01", s.now); err == nil || err.Error() != "that day is in the past" {
+		t.Errorf("past day: %v", err)
 	}
 	cfg, err := config.Load([]string{path})
 	if err != nil {
@@ -215,13 +232,88 @@ func TestTriageRejectsPastUntil(t *testing.T) {
 	}
 }
 
+func TestTriageDefaultConfigFile(t *testing.T) {
+	t.Chdir(t.TempDir())
+	var out bytes.Buffer
+	editor, configs, err := openTriageConfig(&out, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if editor.Path() != defaultConfigFile || len(configs) != 1 || configs[0] != defaultConfigFile {
+		t.Fatalf("target %q, configs %v", editor.Path(), configs)
+	}
+	if !strings.Contains(out.String(), "Created .konmon.yaml") {
+		t.Errorf("the user is not told about the new file:\n%s", out.String())
+	}
+	data, err := os.ReadFile(defaultConfigFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "# konmon config") {
+		t.Errorf("content of the new file:\n%s", data)
+	}
+	// It is read like any config file, and a second run does not report it
+	// again or lose its content.
+	if _, err := config.Load(configs); err != nil {
+		t.Fatal(err)
+	}
+	if err := editor.AddIgnore(&config.IgnoreRule{Check: "orphaned", Comment: "fine"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := editor.Save(); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if _, _, err := openTriageConfig(&out, nil); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "" {
+		t.Errorf("an existing file is reported as created:\n%s", out.String())
+	}
+	cfg, err := config.Load(configs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Ignore) != 1 {
+		t.Errorf("rules of the existing file: %+v", cfg.Ignore)
+	}
+}
+
+// The answers go to the last --config; a missing one is created, too.
+func TestTriageConfigTargetIsTheLastFile(t *testing.T) {
+	dir := t.TempDir()
+	shared := filepath.Join(dir, "shared.yaml")
+	if err := os.WriteFile(shared, []byte("ignore:\n  - check: orphaned\n    comment: fine\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(dir, "prod.yaml")
+	var out bytes.Buffer
+	editor, configs, err := openTriageConfig(&out, []string{shared, target})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if editor.Path() != target || len(configs) != 2 {
+		t.Fatalf("target %q, configs %v", editor.Path(), configs)
+	}
+	if !strings.Contains(out.String(), "Created "+target) {
+		t.Errorf("output:\n%s", out.String())
+	}
+	cfg, err := config.Load(configs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Ignore) != 1 {
+		t.Errorf("rules of both files: %+v", cfg.Ignore)
+	}
+}
+
 func TestTriageBaseline(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "konmon.yaml")
 	odd := conditionFinding("a", "w2", "Weird[*]", "False", "X")
 	findings := []*checks.Finding{
 		conditionFinding("a", "w1", "Ready", "False", "Down"),
 		odd,
-		{Check: checks.ErrorCheck, Category: checks.CategoryHealth, Key: "boom", Message: "check boom failed"},
+		{Check: checks.ErrorCheck, Key: "boom", Message: "check boom failed"},
 	}
 	editor, err := config.OpenEditor(path)
 	if err != nil {
@@ -282,7 +374,7 @@ func TestTriageSaysWhenCountsArePartial(t *testing.T) {
 	f := conditionFinding("team-a", "w1", "Stalled", "True", "Waiting")
 	var out bytes.Buffer
 	s := &triageSession{
-		ctx: context.Background(), in: bufio.NewReader(strings.NewReader("i\nc\nq\n")), out: &out,
+		ctx: context.Background(), in: bufio.NewReader(strings.NewReader("q\n")), out: &out,
 		editor: editor, base: &config.Config{}, all: []*checks.Finding{f}, universe: []*checks.Finding{f},
 		now: time.Date(2026, 10, 27, 12, 0, 0, 0, time.UTC), partial: true,
 	}
@@ -298,15 +390,15 @@ func TestTriageWalksAGroupObjectByObject(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "konmon.yaml")
 	orphan := func(name string) *checks.Finding {
 		return &checks.Finding{
-			Check: "orphaned", Category: checks.CategoryHygiene, Severity: "info",
+			Check: "orphaned", Severity: "info",
 			GVR:       schema.GroupVersionResource{Version: "v1", Resource: "secrets"},
 			Namespace: "app", Name: name, UID: name, Message: "not managed by a controller or GitOps tool",
 		}
 	}
 	findings := []*checks.Finding{orphan("a"), orphan("b"), orphan("c")}
 	input := strings.Join([]string{
-		"i", "1", "made by the backup job", "", // only app/a
-		"i", "1", "rotated by hand, ticket 9", "30d", // only app/b
+		"1", "c", "made by the backup job", // only app/a
+		"1", "c", "rotated by hand, ticket 9", // only app/b
 		"n", // leave app/c
 	}, "\n") + "\n"
 	out := runTriage(t, path, input, findings...)
@@ -332,7 +424,7 @@ func TestTriageWalksAGroupObjectByObject(t *testing.T) {
 	if r := cfg.Ignored(findings[0], now); r == nil || r.Comment != "made by the backup job" || r.Until != "" {
 		t.Errorf("a: %+v", r)
 	}
-	if r := cfg.Ignored(findings[1], now); r == nil || r.Comment != "rotated by hand, ticket 9" || r.Until != "2026-11-26" {
+	if r := cfg.Ignored(findings[1], now); r == nil || r.Comment != "rotated by hand, ticket 9" || r.Until != "" {
 		t.Errorf("b: %+v", r)
 	}
 	if r := cfg.Ignored(findings[2], now); r != nil {
@@ -344,7 +436,7 @@ func TestTriageGroupShowsOnlyFindingsStillOpen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "konmon.yaml")
 	waiting := func(namespace, name, reason string) *checks.Finding {
 		return &checks.Finding{
-			Check: "pod-container-waiting", Category: checks.CategoryHealth, Severity: "warning",
+			Check: "pod-container-waiting", Severity: "warning",
 			GVR:       schema.GroupVersionResource{Version: "v1", Resource: "pods"},
 			Namespace: namespace, Name: name, UID: name, Key: "c", Message: "container c is waiting: " + reason,
 			Details: map[string]string{"reason": reason},
@@ -359,7 +451,7 @@ func TestTriageGroupShowsOnlyFindingsStillOpen(t *testing.T) {
 		waiting("app", "p4", "CrashLoopBackOff"),
 		waiting("other", "p5", "CrashLoopBackOff"),
 	}
-	out := runTriage(t, path, "i\n2\nknown\n\nn\nn\n", findings...)
+	out := runTriage(t, path, "2\nn\nn\n", findings...)
 	i := strings.Index(out, "[2/2]")
 	if i < 0 {
 		t.Fatalf("no second group:\n%s", out)
@@ -372,5 +464,135 @@ func TestTriageGroupShowsOnlyFindingsStillOpen(t *testing.T) {
 	}
 	if strings.Contains(second, "app/p4") {
 		t.Errorf("the second group shows app/p4, which is already ignored:\n%s", second)
+	}
+}
+
+func TestTriageUndo(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "konmon.yaml")
+	stalled := conditionFinding("a", "w1", "Stalled", "True", "Waiting")
+	degraded := conditionFinding("a", "w2", "Degraded", "True", "Broken")
+	// Groups: Degraded, Stalled. Teach Degraded for all resources, undo it
+	// in the next group: Degraded is asked again. Then ignore it, undo in
+	// the next group, and keep it instead.
+	input := strings.Join([]string{"T", "u", "u", "3", "u", "k", "c", "ticket 1", "n"}, "\n") + "\n"
+	out := runTriage(t, path, input, stalled, degraded)
+	for _, want := range []string{
+		"Added to conditions.*.healthyWhenTrue: Degraded (for ALL resources). u) undo",
+		"u) undo the last answer: Taught Degraded healthyWhenTrue (for ALL resources) [1/2]",
+		"c) comment or u) undo the last answer: Ignored these findings everywhere [1/2]",
+		"Undone.",
+		"Nothing to undo.",
+		"Saved 1 change",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	if n := strings.Count(out, "Degraded=True Broken   ("); n != 3 {
+		t.Errorf("Degraded shown %d times, want 3:\n%s", n, out)
+	}
+	cfg, err := config.Load([]string{path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 10, 27, 12, 0, 0, 0, time.UTC)
+	if len(cfg.Conditions) != 0 || len(cfg.Ignore) != 0 {
+		t.Errorf("undone answers are left: %+v %+v", cfg.Conditions, cfg.Ignore)
+	}
+	if r := cfg.IsAcknowledged(degraded, now); r == nil || r.Comment != "ticket 1" {
+		t.Errorf("degraded: %+v", r)
+	}
+	data, _ := os.ReadFile(path)
+	if !strings.HasPrefix(string(data), "# konmon config") {
+		t.Errorf("the header is lost:\n%s", data)
+	}
+}
+
+func TestTriageKeysOnTheFirstMenu(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "konmon.yaml")
+	image := &checks.Finding{
+		Check: "container-image-tag", Severity: "info",
+		GVR:       schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"},
+		Namespace: "dev", Name: "d", UID: "d", Key: "c", Message: "container c uses image x:latest",
+	}
+	out := runTriage(t, path, "t\n9\nc\nq\n", image)
+	for _, want := range []string{
+		"Only conditions findings can be taught.",
+		"There is no 9) here.",
+		"No rule to comment",
+		"No changes.",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "Healthy is") {
+		t.Errorf("teach offered for a finding which is no condition:\n%s", out)
+	}
+}
+
+func TestTriageRawKeys(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "konmon.yaml")
+	f := conditionFinding("a", "w1", "Stalled", "True", "Waiting")
+	g := conditionFinding("a", "w2", "Degraded", "True", "Broken")
+	s, out := newTriage(t, path, "", f, g, conditionFinding("a", "w3", "Other", "True", "X"))
+	// What one read of the terminal returns. Groups: Degraded, Other,
+	// Stalled. An arrow key (ESC [ A) is one unknown answer, space is next,
+	// ä is one unknown answer, Enter is no answer, of a paste only the
+	// first key counts (F teaches Other for all resources), Ctrl-C quits
+	// (k after it is not read).
+	reads := []string{"\x1b[A", " ", "\xc3\xa4", "\r", "Fkk", "\x03", "k"}
+	s.rawKey = func() (byte, error) {
+		if len(reads) == 0 {
+			return 0, io.EOF
+		}
+		s.in = bufio.NewReader(strings.NewReader(reads[0]))
+		reads = reads[1:]
+		return s.in.ReadByte()
+	}
+	if err := s.run(); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"conditions.*.healthyWhenFalse: Other (for ALL resources)", "Saved 1 change"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	if n := strings.Count(out.String(), "Unknown answer that key."); n != 2 {
+		t.Errorf("%d unknown answers, want 2:\n%s", n, out)
+	}
+	if strings.Contains(out.String(), "Kept") || len(reads) != 1 {
+		t.Errorf("a pasted key is taken, or Ctrl-C does not quit:\n%s", out)
+	}
+}
+
+// Undo back to the start writes the file as it was, not formatted again.
+func TestTriageUndoKeepsTheFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "konmon.yaml")
+	orig := "# mine\nignore:\n    - check: orphaned   # spaced\n      comment: fine\n\n    - check: x\n      comment: y\n"
+	if err := os.WriteFile(path, []byte(orig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := runTriage(t, path, "1\nu\nq\n", conditionFinding("a", "w1", "Ready", "False", "Down"),
+		conditionFinding("a", "w2", "Stalled", "True", "Waiting"))
+	if !strings.Contains(out, "No changes.") {
+		t.Errorf("output:\n%s", out)
+	}
+	if data, _ := os.ReadFile(path); string(data) != orig {
+		t.Errorf("the file changed:\n%s", data)
+	}
+}
+
+func TestTriageSaysWhatMinSeverityHides(t *testing.T) {
+	s, out := newTriage(t, filepath.Join(t.TempDir(), "konmon.yaml"), "q\n", conditionFinding("a", "w1", "Ready", "False", "Down"))
+	s.hidden = 3
+	if err := s.run(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "3 findings hidden by --min-severity warning (--min-severity info: also best practice).") {
+		t.Errorf("output:\n%s", out)
+	}
+	if !strings.Contains(out.String(), "Ready=False Down   (warning)") {
+		t.Errorf("the group header shows its severity:\n%s", out)
 	}
 }

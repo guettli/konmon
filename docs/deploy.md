@@ -4,7 +4,7 @@
 
 To try it: `kubectl apply -k 'github.com/guettli/konmon/deploy?ref=main'`.
 
-- a ServiceAccount with `get`, `list` and `watch` on everything (a ClusterRole; `get` on `pods/log` is for the [`logs` annotation](#alerts) of alerts). konmon never reads the data of Secrets (only their metadata, and only for a check which names them), but RBAC cannot exclude them from `*`; if that is too much, list the resources explicitly: konmon skips types it may not list and logs them once (`list` on `pods.metrics.k8s.io` is for [`suggest-requests`](usage.md#suggesting-resource-requests) and `container-memory-near-limit`; `list` on `nodes` and `get` on `nodes/proxy` are for the volume usage of [`pvc-almost-full`](checks.md), read from the kubelet summary API. `nodes/proxy` reaches the whole kubelet API, which is powerful: if you do not want to grant it, disable the check with `--disable-check pvc-almost-full --volume-stats-interval=0`);
+- a ServiceAccount with `get`, `list` and `watch` on everything (a ClusterRole; `get` on `pods/log` is for the [`logs` annotation](#alerts) of alerts). Checks see only the metadata of Secrets (the watch uses the metadata API). For [`secret-credential-expires-soon` and `tls-host-mismatch`](checks.md) konmon also lists Secrets with their data every `--credentials-interval` (10m; not Helm releases and service account tokens), in pages of 100, and keeps only the expiry times, subjects, issuers and DNS names of the certificates and tokens in them; the data never reaches a check, the database or a log. If konmon should not read Secret data, run with `--credentials-interval=0` (that disables both checks), or without `list` on secrets. RBAC cannot exclude Secrets from `*`; if that is too much, list the resources explicitly: konmon skips types it may not list and logs them once (`list` on `pods.metrics.k8s.io` is for [`suggest-requests`](usage.md#suggesting-resource-requests) and `container-memory-near-limit`; `list` on `nodes` and `get` on `nodes/proxy` are for the volume usage of [`pvc-almost-full`](checks.md), read from the kubelet summary API. `nodes/proxy` reaches the whole kubelet API, which is powerful: if you do not want to grant it, disable the check with `--disable-check pvc-almost-full --volume-stats-interval=0`);
 - a PersistentVolumeClaim for the database (`/data`, 2Gi) of the default StorageClass: without a default StorageClass, set `storageClassName`, or the Pod stays Pending;
 - a ConfigMap `konmon-config` with the [config file](config.md) (`/config/konmon.yaml`). konmon reads it at startup: restart it after a change, or let [Reloader](https://github.com/stakater/Reloader) do it (`reloader.stakater.com/auto: "true"` on the Deployment);
 - a Deployment with exactly one replica (one writer per database), non-root, read-only root filesystem, and these probes:
@@ -62,6 +62,7 @@ Triage on your machine, with the config you deployed, and put the result back in
 | `--retention` | `720h` | history to keep (revisions, condition changes, resolved findings, deleted objects, usage buckets); `0` keeps everything |
 | `--usage-interval` | `1m` | sampling of container CPU/memory from the metrics API for [`suggest-requests`](usage.md#suggesting-resource-requests) and `container-memory-near-limit`; `0` disables it (then also `--disable-check container-memory-near-limit`, or konmon does not start) |
 | `--revisions` / `--no-revisions-for` | `true` / none | keep a gzip copy of every change, per resource type |
+| `-n`, `--namespace` | all namespaces | the namespaces to look into; globs, everything outside is not stored and not checked |
 | `--exclude-namespace` | none | globs, not stored and not checked |
 | `--exclude-resource` | leases, endpointslices, events.k8s.io | `resource.group` globs; not checked or stored, but checks may read them |
 | `--checks` | none | directory with own checks, repeatable |
@@ -85,7 +86,6 @@ Parameters of the checks: see [Checks](checks.md#core-checks).
 | `alertname` | `KonmonFinding` |
 | `check` | the check name, e.g. `conditions`; `check-error` if a check failed |
 | `severity` | from the check |
-| `category` | `health` (only health findings are sent) |
 | `cluster` | `--cluster-name` |
 | `group`, `resource`, `namespace`, `name` | the object |
 | `condition` | condition type(s), e.g. `Ready` or `Failed/FailureTarget` |

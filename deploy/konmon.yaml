@@ -12,10 +12,13 @@ metadata:
   name: konmon
   namespace: konmon
 ---
-# get/list/watch on everything. konmon never reads the data of Secrets (only
-# their metadata, for a check which names them), but RBAC cannot exclude
-# them from "*": list resources explicitly if that is too much
-# (konmon skips types it may not list).
+# get/list/watch on everything. Of the data of Secrets konmon keeps only
+# the expiry times and names of the certificates and tokens in them (for
+# secret-credential-expires-soon and tls-host-mismatch;
+# --credentials-interval=0 turns it and them off);
+# checks see only their metadata. RBAC cannot exclude Secrets from "*":
+# list resources explicitly if that is too much (konmon skips types it may
+# not list).
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:

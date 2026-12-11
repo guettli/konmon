@@ -6,8 +6,9 @@ Watch the cluster, record history and send alerts
 
 Watch all resource types of the cluster and store every change in the
 SQLite database. Every --eval-interval all checks run on all objects. A
-health finding which is open for at least --for fires and is sent to
-Alertmanager (if --alertmanager-url is given).
+warning or critical finding which is open for at least --for fires and is
+sent to Alertmanager (if --alertmanager-url is given); info findings (best
+practice) are stored, but never sent.
 
 The kubeconfig is found like kubectl does (KUBECONFIG, ~/.kube/config), or
 in-cluster config is used when running in a Pod.
@@ -29,6 +30,7 @@ konmon run [flags]
       --cluster-name string                 Value of the 'cluster' label of alerts. Empty: no label.
       --config stringArray                  Config file with ignore rules and condition polarity (YAML, see docs/config.md). Can be given multiple times: the rules are merged.
       --context string                      Kubeconfig context to use. Default: current context.
+      --credentials-interval duration       Time between two reads of the data of Secrets (needs list on secrets), for checks which use credentials (secret-credential-expires-soon, tls-host-mismatch). Only the expiry times, subjects and issuers (and DNS names) of the certificates and tokens in them are kept. 0 disables it and those checks. (default 10m0s)
       --disable-check strings               Checks to disable, by name. Comma-separated, glob patterns allowed. Wins over --enable-check.
       --discovery-interval duration         Time between two discoveries of resource types (new CRDs). (default 5m0s)
       --enable-check strings                Checks to enable which are off by default, by name. Comma-separated, glob patterns allowed. 'konmon checks list --all' shows them.
@@ -41,9 +43,10 @@ konmon run [flags]
       --ignore-finding-regex stringArray    Drop findings matching this regex (Go syntax). Matched against: 'check resource namespace/name message'. Can be given multiple times.
       --kubeconfig string                   Path of the kubeconfig file. Default: $KUBECONFIG or ~/.kube/config, or the in-cluster config.
       --listen string                       Address for /healthz (liveness), /readyz (readiness, startup) and /metrics. Empty disables it. (default ":8080")
+  -n, --namespace strings                   Namespaces to look into. Objects of other namespaces are not stored and not checked, so a check cannot read them either; cluster-scoped objects are always looked into. konmon still watches all namespaces: the permissions it needs do not change. Comma-separated, glob patterns allowed. Default: all namespaces.
       --no-revisions-for strings            Resource types (resource.group, globs allowed) to store without revisions.
       --resend-resolved duration            How long resolved alerts are re-sent to Alertmanager. (default 15m0s)
-      --retention duration                  How long to keep history (revisions, condition changes, resolved findings, deleted objects). 0 keeps everything. (default 720h0m0s)
+      --retention duration                  How long to keep history (revisions, condition changes, resolved findings, deleted objects, Node reboots). 0 keeps everything. (default 720h0m0s)
       --revisions                           Store a compressed copy of every changed object, not only the latest version. (default true)
       --usage-interval duration             Time between two samples of container CPU and memory use from the metrics API (metrics-server), kept as hourly buckets for 'konmon suggest-requests', and the latest for checks which use container-usage (container-memory-near-limit). 0 disables it; then disable those checks too. (default 1m0s)
       --volume-stats-interval duration      Time between two reads of the volume usage from the kubelets (summary API via the API server, needs get on nodes/proxy), for checks which use volume-stats (pvc-almost-full). 0 disables it; then disable those checks too. (default 1m0s)

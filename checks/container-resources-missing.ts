@@ -24,7 +24,6 @@ function reportedViaOwner(obj: KubeObject, resource: string): boolean {
 
 export default defineCheck({
   name: "container-resources-missing",
-  category: "hygiene",
   severity: "info",
   enabled: false,
   match: {

@@ -28,16 +28,23 @@ var (
 	triageFromDB        bool
 	triageBaseline      bool
 	triageBaselineUntil string
+	triageSnoozeFor     string
 )
+
+// defaultConfigFile is the config file triage writes if there is no --config.
+const defaultConfigFile = ".konmon.yaml"
 
 var triageCmd = &cobra.Command{
 	Use:   "triage [CHECK...]",
 	Short: "Walk through the findings and write ignore rules and condition polarity to a config file",
 	Long: `Walk through the open findings, grouped by pattern, and decide for each
-group: teach konmon the polarity of a condition, ignore findings like it (with
-a scope you choose, a comment and an optional expiry), snooze them, or keep
-them as a real problem. The answers are written to the config file (the last
---config, created if missing) after each decision, keeping its comments.
+group with one key: teach konmon the polarity of a condition (t, f, b; T, F, B
+for all resource types), ignore findings like it (1-9: the scope, with the
+number of findings it hides), snooze them (s), or keep them as a real problem
+(k). Rules get a comment like "triage 2026-12-01: ignored": c replaces it
+with your own, u undoes the last answer. The answers are written to the config
+file (the last --config, or .konmon.yaml without it) after each decision,
+keeping its comments. A missing file is created.
 The cluster is never changed: review the file and deploy it like any config.
 
 An ignore rule which hides only part of a group (only one object) leaves the
@@ -54,11 +61,13 @@ quiet now and only new problems are reported. Running it again adds only new
 findings. Failing checks and acknowledged findings are never baselined.
 
 Examples:
+  konmon triage --context prod
   konmon triage --context prod --config konmon.yaml
   konmon triage --config shared.yaml --config prod.yaml -n 'team-*'
   konmon triage --from-db --db /data/konmon.db --config konmon.yaml
   konmon triage orphaned --context prod --config konmon.yaml
-  konmon triage --context prod --config konmon.yaml --baseline --category hygiene`,
+  konmon triage --context prod --config konmon.yaml --baseline
+  konmon triage --context prod --min-severity info   # also best practice`,
 	Args: cobra.ArbitraryArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return triage(cmd.Context(), cmd, args)
@@ -68,21 +77,19 @@ Examples:
 func init() {
 	triageOpts.register(triageCmd.Flags())
 	_ = triageCmd.Flags().MarkHidden("output") // interactive: text only
+	triageCmd.Flags().Lookup("config").Usage += " Default: " + defaultConfigFile + " in the current directory, created if missing."
 	triageCmd.Flags().BoolVar(&triageFromDB, "from-db", false, "Take the open findings from the database of 'konmon run' (--db) instead of listing the cluster.")
 	triageCmd.Flags().BoolVar(&triageBaseline, "baseline", false,
 		"Do not ask: write one narrow ignore rule per open finding, so only new problems are reported. Like the baseline of a linter.")
 	triageCmd.Flags().StringVar(&triageBaselineUntil, "baseline-until", "90d",
 		"Expiry of the --baseline rules: YYYY-MM-DD or a number of days (90d), so the findings come back for a real triage. Empty: never.")
+	triageCmd.Flags().StringVar(&triageSnoozeFor, "snooze-for", "7d", "How long s snoozes: a number of days (7d) or YYYY-MM-DD.")
 	rootCmd.AddCommand(triageCmd)
 }
 
 func triage(ctx context.Context, cmd *cobra.Command, only []string) error {
 	if triageOpts.filter.output != "" && triageOpts.filter.output != "text" {
 		return errors.New("triage is interactive: --output is not supported")
-	}
-	configs := triageOpts.checks.configs
-	if len(configs) == 0 {
-		return errors.New("--config FILE is required: the answers are written to it (it is created if missing)")
 	}
 	if !triageBaseline && cmd.Flags().Changed("baseline-until") {
 		return errors.New("--baseline-until needs --baseline")
@@ -94,15 +101,14 @@ func triage(ctx context.Context, cmd *cobra.Command, only []string) error {
 		}
 		triageBaselineUntil = date
 	}
-	target := configs[len(configs)-1]
-	editor, err := config.OpenEditor(target)
+	if _, err := parseUntil(triageSnoozeFor, time.Now()); err != nil || triageSnoozeFor == "" {
+		return fmt.Errorf("--snooze-for: %w", cmp.Or(err, errors.New("must not be empty")))
+	}
+	editor, configs, err := openTriageConfig(cmd.OutOrStdout(), triageOpts.checks.configs)
 	if err != nil {
 		return err
 	}
-	if _, err := os.Stat(target); errors.Is(err, os.ErrNotExist) {
-		// Created on the first answer; until then it has no rules.
-		triageOpts.checks.configs = configs[:len(configs)-1]
-	}
+	triageOpts.checks.configs = configs
 	base, err := triageOpts.checks.config()
 	if err != nil {
 		return err
@@ -115,6 +121,8 @@ func triage(ctx context.Context, cmd *cobra.Command, only []string) error {
 	// findings are triaged; universe (not narrowed by -n) is what the
 	// counts of the ignore ladder are based on.
 	var findings, universe []*checks.Finding
+	// hidden: findings --min-severity hides.
+	hidden := 0
 	// partial: some objects could not be listed, so the counts are too low.
 	partial := false
 	now := time.Now()
@@ -159,9 +167,14 @@ func triage(ctx context.Context, cmd *cobra.Command, only []string) error {
 				continue
 			}
 			universe = append(universe, f)
-			if triageOpts.filter.match(f) && inAgeWindow(f, notBefore, notAfter) {
-				findings = append(findings, f)
+			if !triageOpts.filter.matchExceptSeverity(f) || !inAgeWindow(f, notBefore, notAfter) {
+				continue
 			}
+			if triageOpts.filter.belowMin(f, only) {
+				hidden++
+				continue
+			}
+			findings = append(findings, f)
 		}
 	} else {
 		run, err := runChecks(sigCtx, &triageOpts, only)
@@ -169,7 +182,7 @@ func triage(ctx context.Context, cmd *cobra.Command, only []string) error {
 			stop()
 			return err
 		}
-		findings, now = run.findings, run.now
+		findings, now, hidden = run.findings, run.now, run.hidden
 		l := describeListing(run.listed)
 		partial = l.partial()
 		for _, line := range l.notes(run.uncovered) {
@@ -202,12 +215,37 @@ func triage(ctx context.Context, cmd *cobra.Command, only []string) error {
 	t := &triageSession{
 		in: bufio.NewReader(cmd.InOrStdin()), out: cmd.OutOrStdout(),
 		editor: editor, base: base, all: findings, universe: universe, now: now, store: st, hist: hist, ctx: ctx,
-		narrowed: len(only) > 0 || len(triageOpts.filter.categories) > 0, partial: partial,
+		narrowed: len(only) > 0, partial: partial, hidden: hidden, minSeverity: triageOpts.filter.minSeverity,
+		snooze: triageSnoozeFor,
 	}
+	t.rawKey = rawKeys(cmd.InOrStdin(), t.in)
 	if triageBaseline {
 		return t.baseline(triageBaselineUntil)
 	}
 	return t.run()
+}
+
+// openTriageConfig opens the config file the answers are written to: the
+// last --config, or .konmon.yaml if there is none. A missing file is created
+// right away (with its header comment only), so the user knows where the
+// answers go even if nothing is answered. It returns the config files to
+// read, which now all exist.
+func openTriageConfig(out io.Writer, configs []string) (*config.Editor, []string, error) {
+	if len(configs) == 0 {
+		configs = []string{defaultConfigFile}
+	}
+	target := configs[len(configs)-1]
+	editor, err := config.OpenEditor(target)
+	if err != nil {
+		return nil, nil, err
+	}
+	if _, err := os.Stat(target); errors.Is(err, os.ErrNotExist) {
+		if err := editor.Save(); err != nil {
+			return nil, nil, err
+		}
+		_, _ = fmt.Fprintf(out, "Created %s: the answers are written to it.\n", editor.Path())
+	}
+	return editor, configs, nil
 }
 
 // triageGroup are findings of one pattern: check, resource type, condition,
@@ -218,7 +256,17 @@ type triageGroup struct {
 	ev                                         evidence // from the history, if known
 }
 
-func (g *triageGroup) category() string { return g.findings[0].Category }
+// severity is the highest severity of the findings of the group (a check
+// may report some of them as info).
+func (g *triageGroup) severity() string {
+	sev := g.findings[0].Severity
+	for _, f := range g.findings[1:] {
+		if checks.SeverityRank(f.Severity) > checks.SeverityRank(sev) {
+			sev = f.Severity
+		}
+	}
+	return sev
+}
 
 func (g *triageGroup) title() string {
 	s := g.check + "  " + g.resource
@@ -238,7 +286,7 @@ func (g *triageGroup) title() string {
 }
 
 // groupFindings groups the findings. hist (may be nil) ranks likely false
-// positives first within a category.
+// positives first within a severity.
 func groupFindings(findings []*checks.Finding, hist *historyData, now time.Time) []*triageGroup {
 	byKey := map[string]*triageGroup{}
 	var groups []*triageGroup
@@ -264,7 +312,7 @@ func groupFindings(findings []*checks.Finding, hist *historyData, now time.Time)
 	}
 	slices.SortFunc(groups, func(a, b *triageGroup) int {
 		return cmp.Or(
-			cmp.Compare(categoryRank(a.category()), categoryRank(b.category())),
+			cmp.Compare(checks.SeverityRank(b.severity()), checks.SeverityRank(a.severity())), // critical first
 			cmp.Compare(verdictRank(a.ev.verdict), verdictRank(b.ev.verdict)),
 			cmp.Compare(len(b.findings), len(a.findings)),
 			cmp.Compare(a.title(), b.title()),
@@ -309,6 +357,17 @@ type triageSession struct {
 	reported map[string]bool // resource types for which the report link was shown
 	hist     *historyData    // nil: no history
 	changes  int
+	// rawKey reads one key from the terminal; nil: the answers are lines.
+	rawKey func() (byte, error)
+	// snooze is the length of a snooze (--snooze-for); "": 7d.
+	snooze string
+	last   *lastAnswer // nil: nothing to undo
+	// original is the config file when the session started: an undo back
+	// to it writes it as it was.
+	original []byte
+	// hidden are the findings --min-severity hid; minSeverity is its value.
+	hidden      int
+	minSeverity string
 }
 
 var errQuit = errors.New("quit")
@@ -329,15 +388,24 @@ func (t *triageSession) ask(prompt string) (string, error) {
 
 func (t *triageSession) run() error {
 	groups := groupFindings(t.all, t.hist, t.now)
+	if t.hidden > 0 {
+		t.printf("%s hidden by --min-severity %s (--min-severity info: also best practice).\n",
+			plural(t.hidden, "finding"), cmp.Or(t.minSeverity, checks.SeverityWarning))
+	}
 	if len(groups) == 0 {
 		t.printf("No findings to triage.\n")
 		return nil
+	}
+	if data, err := os.ReadFile(t.editor.Path()); err == nil {
+		t.original = data
 	}
 	t.printf("%s in %s. Answers are saved to %s after each decision.\n", plural(len(t.all), "finding"), plural(len(groups), "group"), t.editor.Path())
 	if t.hist == nil {
 		t.printf("Tip: with --from-db or --use-db, the condition history ranks likely false positives first.\n")
 	}
-	for i, g := range groups {
+loop:
+	for i := 0; i < len(groups); i++ {
+		g := groups[i]
 		cfg, err := t.editor.Config()
 		if err != nil {
 			return err
@@ -349,10 +417,14 @@ func (t *triageSession) run() error {
 		// An earlier answer may have hidden some of its findings.
 		rest := *g
 		rest.findings = open
-		if err := t.group(i+1, len(groups), &rest); err != nil {
-			if errors.Is(err, errQuit) {
-				break
-			}
+		err = t.group(i, len(groups), &rest)
+		var undo *undoError
+		switch {
+		case errors.As(err, &undo):
+			i = undo.group - 1 // ask about the group of the undone answer again
+		case errors.Is(err, errQuit):
+			break loop
+		case err != nil:
 			return err
 		}
 	}
@@ -362,6 +434,23 @@ func (t *triageSession) run() error {
 		t.printf("Saved %s to %s. Review it (git diff) and deploy it with --config.\n", plural(t.changes, "change"), t.editor.Path())
 	}
 	return nil
+}
+
+// undoError is returned by group after an undo: the group (index) of the undone
+// answer is asked about again.
+type undoError struct{ group int }
+
+func (u *undoError) Error() string { return "undo" }
+
+// lastAnswer is the answer which u undoes and c comments.
+type lastAnswer struct {
+	group  int
+	what   string // e.g. "Ignored only a/w1 [3/9]"
+	before []byte // the content of the config file before it
+	// list and rule: the rule it added to the list ignore or acknowledged;
+	// "" for a taught polarity, which has no comment.
+	list string
+	rule config.IgnoreRule
 }
 
 // open are the findings of the group which the answers so far do not handle.
@@ -406,13 +495,13 @@ func healthyByPolarity(cfg *config.Config, g *triageGroup) bool {
 	return true
 }
 
-// group asks about one group. An ignore rule which hides only part of it
-// ("only this object") leaves the rest open: they are asked about
+// group asks about one group (index i). An ignore rule which hides only
+// part of it ("only this object") leaves the rest open: they are asked about
 // again, so a check whose findings are decided one by one (orphaned) can be
 // walked object by object.
-func (t *triageSession) group(n, total int, g *triageGroup) error {
+func (t *triageSession) group(i, total int, g *triageGroup) error {
 	for {
-		again, err := t.askGroup(n, total, g)
+		again, err := t.askGroup(i, total, g)
 		if err != nil || !again {
 			return err
 		}
@@ -431,9 +520,10 @@ func (t *triageSession) group(n, total int, g *triageGroup) error {
 	}
 }
 
-// askGroup asks what to do with the group; again reports an ignore rule,
-// after which the findings it did not hide are asked about.
-func (t *triageSession) askGroup(n, total int, g *triageGroup) (again bool, err error) {
+// askGroup asks what to do with the group (index i): one key decides. again
+// reports an answer after which the findings it did not hide are asked
+// about.
+func (t *triageSession) askGroup(i, total int, g *triageGroup) (again bool, err error) {
 	namespaces := map[string]bool{}
 	var oldest time.Time
 	for _, f := range g.findings {
@@ -442,7 +532,7 @@ func (t *triageSession) askGroup(n, total int, g *triageGroup) (again bool, err 
 			oldest = f.Since
 		}
 	}
-	t.printf("\n[%d/%d] %s   (%s, %s)\n", n, total, g.title(), g.category(), g.findings[0].Severity)
+	t.printf("\n[%d/%d] %s   (%s)\n", i+1, total, g.title(), g.severity())
 	where := plural(len(g.findings), "finding")
 	if len(namespaces) > 1 || !namespaces[""] {
 		where += " in " + plural(len(namespaces), "namespace")
@@ -451,91 +541,238 @@ func (t *triageSession) askGroup(n, total int, g *triageGroup) (again bool, err 
 		where += ", the oldest for " + roundDuration(t.now.Sub(oldest))
 	}
 	t.printf("      %s\n      e.g. %s: %s\n", where, findingObject(g.findings[0]), g.findings[0].Message)
+	canTeach := g.check == "conditions" && g.condition != ""
 	if g.ev.verdict != "" {
 		hint := map[string]string{
-			verdictFalsePositive: "if that is right for this type, teach the polarity (t)",
-			verdictInformational: "if it is not about health, teach it as informational (t, then b)",
+			verdictFalsePositive: "if that is right for this type, teach the polarity (" + teachKey(g.status) + ")",
+			verdictInformational: "if it is not about health, teach it as informational (b)",
 			verdictReal:          "keep it (k)",
 		}[g.ev.verdict]
 		t.printf("      history: %s: %s. Suggestion: %s.\n", g.ev.verdict, g.ev.reason, hint)
 	}
 
-	canTeach := g.check == "conditions" && g.condition != ""
-	options := "  i) ignore   s) snooze   k) keep (real problem)   ?) details   n) next   q) quit\n> "
-	if canTeach {
-		options = "  t) teach polarity  " + options[2:]
+	rungs := t.ladder(g)
+	menu := func() {
+		if canTeach {
+			t.printf("  Healthy is   t) True   f) False   b) both (informational)        for %s; T F B: for all resources\n", g.resource)
+		}
+		t.printf("  Ignore")
+		switch {
+		case t.narrowed:
+			t.printf(" (counts include only the checks of this run)")
+		case t.partial:
+			t.printf(" (counts may be too low: not everything could be listed)")
+		}
+		t.printf("\n")
+		for i, r := range rungs {
+			extra := ""
+			if r.count > len(g.findings) {
+				extra = fmt.Sprintf("  (+%d more)", r.count-len(g.findings))
+			}
+			t.printf("  %d) %-60s hides %d%s\n", i+1, r.label, r.count, extra)
+		}
+		t.printf("  s) snooze %s   k) keep (real problem)   ?) details   n) next   q) quit\n", t.snoozeFor())
+		if t.last != nil {
+			c := ""
+			if t.last.list != "" {
+				c = "c) comment or "
+			}
+			t.printf("  %su) undo the last answer: %s\n", c, t.last.what)
+		}
 	}
+	menu()
 	for {
-		answer, err := t.ask(options)
+		answer, err := t.key("> ")
 		if err != nil {
 			return false, err
 		}
 		switch answer {
-		case "t":
+		case "t", "f", "b", "T", "F", "B":
 			if !canTeach {
 				t.printf("  Only conditions findings can be taught.\n")
 				continue
 			}
-			done, err := t.teach(g)
-			if err != nil || done {
-				return false, err
+			return false, t.teach(i, total, g, answer)
+		case "1", "2", "3", "4", "5", "6", "7", "8", "9":
+			n, _ := strconv.Atoi(answer)
+			if n > len(rungs) {
+				t.printf("  There is no %d) here.\n", n)
+				continue
 			}
+			rule := rungs[n-1].rule
+			rule.Comment = t.autoComment("ignored")
+			return true, t.addRule(i, total, "ignore", &rule, "Ignored "+rungs[n-1].label)
 		case "i":
-			done, err := t.ignore(g)
-			if err != nil || done {
-				return done, err
-			}
+			t.printf("  Press the number of what to ignore, 1-%d.\n", len(rungs))
 		case "s":
-			done, err := t.snooze(g)
-			if err != nil || done {
-				return false, err
-			}
+			rule := groupRule(g)
+			rule.Until = t.snoozeUntil()
+			rule.Comment = t.autoComment("snoozed")
+			return false, t.addRule(i, total, "ignore", &rule, "Snoozed until "+rule.Until)
 		case "k":
-			done, err := t.keep(g)
-			if err != nil || done {
+			rule := groupRule(g)
+			rule.Comment = t.autoComment("kept, a real problem")
+			return false, t.addRule(i, total, "acknowledged", &rule, "Kept: still reported and alerted, triage does not ask again")
+		case "c":
+			if err := t.commentLast(); err != nil {
 				return false, err
 			}
+		case "u":
+			if t.last == nil {
+				t.printf("  Nothing to undo.\n")
+				continue
+			}
+			return false, t.undo()
 		case "?":
 			t.details(g)
+			menu()
 		case "n", "":
 			return false, nil
 		case "q":
 			return false, errQuit
 		default:
-			t.printf("  Unknown answer %q.\n", answer)
+			t.printf("  Unknown answer %s.\n", shown(answer))
 		}
 	}
 }
 
-func (t *triageSession) teach(g *triageGroup) (bool, error) {
-	types := strings.Split(g.condition, "/")
-	answer, err := t.ask(fmt.Sprintf("  Which status of %s is healthy? t) True  f) False  b) both (informational)  c) cancel\n> ", strings.Join(types, ", ")))
-	if err != nil {
-		return false, err
+// teachKey is the key which teaches that status is healthy.
+func teachKey(status string) string {
+	switch status {
+	case "True":
+		return "t"
+	case "False":
+		return "f"
 	}
-	list := map[string]string{"t": config.HealthyWhenTrue, "f": config.HealthyWhenFalse, "b": config.IgnoreTypes}[answer]
-	if list == "" {
-		if answer != "c" {
-			t.printf("  Unknown answer %q, nothing changed.\n", answer)
+	return "t or f"
+}
+
+// autoComment is the comment of a rule written by triage; c replaces it.
+func (t *triageSession) autoComment(what string) string {
+	return "triage " + t.now.UTC().Format(time.DateOnly) + ": " + what
+}
+
+// snoozeFor is the length of a snooze, as typed: 7d, or until a date.
+func (t *triageSession) snoozeFor() string {
+	s := cmp.Or(t.snooze, "7d")
+	if strings.Contains(s, "-") {
+		return "until " + s
+	}
+	return s
+}
+
+func (t *triageSession) snoozeUntil() string {
+	until, err := parseUntil(cmp.Or(t.snooze, "7d"), t.now)
+	if err != nil { // validated before
+		until, _ = parseUntil("7d", t.now)
+	}
+	return until
+}
+
+// remember keeps the content of the config file, for undo.
+func (t *triageSession) remember(group, total int, what string) (*lastAnswer, error) {
+	before, err := t.editor.Bytes()
+	if err != nil {
+		return nil, err
+	}
+	return &lastAnswer{group: group, before: before, what: fmt.Sprintf("%s [%d/%d]", what, group+1, total)}, nil
+}
+
+// addRule adds a rule to list (ignore or acknowledged) and saves.
+func (t *triageSession) addRule(group, total int, list string, rule *config.IgnoreRule, done string) error {
+	last, err := t.remember(group, total, done)
+	if err != nil {
+		return err
+	}
+	if err := t.add(list, rule); err != nil {
+		return err
+	}
+	if err := t.save(); err != nil {
+		return err
+	}
+	last.list, last.rule = list, *rule
+	t.last = last
+	t.printf("  %s. c) comment  u) undo\n", strings.SplitN(done, ":", 2)[0])
+	return nil
+}
+
+func (t *triageSession) add(list string, rule *config.IgnoreRule) error {
+	if list == "acknowledged" {
+		return t.editor.AddAcknowledged(rule)
+	}
+	return t.editor.AddIgnore(rule)
+}
+
+// commentLast replaces the comment of the rule of the last answer.
+func (t *triageSession) commentLast() error {
+	if t.last == nil || t.last.list == "" {
+		t.printf("  No rule to comment: c comments the ignore, snooze or keep just written.\n")
+		return nil
+	}
+	comment, err := t.ask("  Comment (e.g. why it is fine, a ticket; empty: keep " + strconv.Quote(t.last.rule.Comment) + "): ")
+	if err != nil || comment == "" {
+		return err
+	}
+	rule := t.last.rule
+	rule.Comment = comment
+	if err := t.editor.Restore(t.last.before); err != nil {
+		return err
+	}
+	if err := t.add(t.last.list, &rule); err != nil {
+		return err
+	}
+	if err := t.editor.Save(); err != nil { // the same change: not counted again
+		return err
+	}
+	t.last.rule = rule
+	t.printf("  Comment saved.\n")
+	return nil
+}
+
+// undo restores the config file from before the last answer.
+func (t *triageSession) undo() error {
+	last := t.last
+	t.last = nil
+	t.changes--
+	if t.changes == 0 && t.original != nil {
+		// Back at the start: the file exactly as it was, not formatted.
+		if err := t.editor.Revert(t.original); err != nil {
+			return err
 		}
-		return false, nil
+	} else {
+		if err := t.editor.Restore(last.before); err != nil {
+			return err
+		}
+		if err := t.editor.Save(); err != nil {
+			return err
+		}
 	}
-	answer, err = t.ask(fmt.Sprintf("  For which resources? r) %s (default)  a) all resources\n> ", g.resource))
+	t.printf("  Undone.\n")
+	return &undoError{group: last.group}
+}
+
+// teach teaches the polarity of the condition of the group: key t, f or b
+// for its resource type, T, F or B for all.
+func (t *triageSession) teach(i, total int, g *triageGroup, key string) error {
+	types := strings.Split(g.condition, "/")
+	list := map[string]string{"t": config.HealthyWhenTrue, "f": config.HealthyWhenFalse, "b": config.IgnoreTypes}[strings.ToLower(key)]
+	resource, scope := g.resource, ""
+	if key != strings.ToLower(key) {
+		resource, scope = "*", " (for ALL resources)"
+	}
+	last, err := t.remember(i, total, "Taught "+strings.Join(types, ", ")+" "+list+scope)
 	if err != nil {
-		return false, err
-	}
-	resource := g.resource
-	if answer == "a" {
-		resource = "*"
+		return err
 	}
 	resource, err = t.editor.Teach(resource, list, types)
 	if err != nil {
-		return false, err
+		return err
 	}
 	if err := t.save(); err != nil {
-		return false, err
+		return err
 	}
-	t.printf("  Added to conditions.%s.%s: %s\n", resource, list, strings.Join(types, ", "))
+	t.last = last
+	t.printf("  Added to conditions.%s.%s: %s%s. u) undo\n", resource, list, strings.Join(types, ", "), scope)
 	if (list == config.HealthyWhenTrue && g.status == "False") || (list == config.HealthyWhenFalse && g.status == "True") {
 		t.printf("  Note: the current status %s is unhealthy by this rule, these findings stay.\n", g.status)
 	}
@@ -551,7 +788,7 @@ func (t *triageSession) teach(g *triageGroup) (bool, error) {
 			"  gets this rule (nothing is sent, you edit it before you submit):\n  %s\n",
 			g.resource, falsePositiveURL(g.check, g.resource, g.condition, g.status, g.reason, rule))
 	}
-	return true, nil
+	return nil
 }
 
 // rung is one scope of the ignore ladder.
@@ -638,129 +875,6 @@ func (t *triageSession) ladder(g *triageGroup) []rung {
 func sameRule(a, b *config.IgnoreRule) bool {
 	return a.Check == b.Check && a.Resource == b.Resource && a.Namespace == b.Namespace && a.Name == b.Name &&
 		a.Condition == b.Condition && a.Container == b.Container && a.Key == b.Key && a.Message == b.Message
-}
-
-func (t *triageSession) ignore(g *triageGroup) (bool, error) {
-	rungs := t.ladder(g)
-	t.printf("  Ignore which findings?\n")
-	if t.narrowed {
-		t.printf("  (counts include only the checks of this run)\n")
-	}
-	if t.partial {
-		t.printf("  (counts may be too low: not everything could be listed)\n")
-	}
-	for i, r := range rungs {
-		extra := ""
-		if r.count > len(g.findings) {
-			extra = fmt.Sprintf("  (+%d more)", r.count-len(g.findings))
-		}
-		t.printf("  %d) %-60s hides %d%s\n", i+1, r.label, r.count, extra)
-	}
-	var i int
-	for {
-		answer, err := t.ask(fmt.Sprintf("  1-%d, or c) cancel\n> ", len(rungs)))
-		if err != nil {
-			return false, err
-		}
-		if answer == "c" {
-			return false, nil
-		}
-		if i, err = strconv.Atoi(answer); err == nil && i >= 1 && i <= len(rungs) {
-			break
-		}
-	}
-	var err error
-	rule := rungs[i-1].rule
-	if rule.Comment, err = t.comment("Why are these findings fine", ""); err != nil {
-		return false, err
-	}
-	if rule.Until, err = t.until("Expires (YYYY-MM-DD or 30d, empty: never)", ""); err != nil {
-		return false, err
-	}
-	return t.addIgnore(&rule)
-}
-
-func (t *triageSession) snooze(g *triageGroup) (bool, error) {
-	rule := groupRule(g)
-	var err error
-	if rule.Until, err = t.until("Snooze until (YYYY-MM-DD or 30d)", "7d"); err != nil {
-		return false, err
-	}
-	if rule.Comment, err = t.comment("Comment", "snoozed"); err != nil {
-		return false, err
-	}
-	return t.addIgnore(&rule)
-}
-
-func (t *triageSession) addIgnore(rule *config.IgnoreRule) (bool, error) {
-	if err := t.editor.AddIgnore(rule); err != nil {
-		return false, err
-	}
-	if err := t.save(); err != nil {
-		return false, err
-	}
-	t.printf("  Added an ignore rule.\n")
-	return true, nil
-}
-
-func (t *triageSession) keep(g *triageGroup) (bool, error) {
-	rule := groupRule(g)
-	var err error
-	if rule.Comment, err = t.comment("Comment (e.g. a ticket)", ""); err != nil {
-		return false, err
-	}
-	if err := t.editor.AddAcknowledged(&rule); err != nil {
-		return false, err
-	}
-	if err := t.save(); err != nil {
-		return false, err
-	}
-	t.printf("  Acknowledged: still reported and alerted, triage does not ask again.\n")
-	return true, nil
-}
-
-func (t *triageSession) comment(prompt, def string) (string, error) {
-	for {
-		p := "  " + prompt
-		if def != "" {
-			p += " [" + def + "]"
-		}
-		answer, err := t.ask(p + ": ")
-		if err != nil {
-			return "", err
-		}
-		if answer == "" {
-			answer = def
-		}
-		if answer != "" {
-			return answer, nil
-		}
-		t.printf("  A comment is required.\n")
-	}
-}
-
-func (t *triageSession) until(prompt, def string) (string, error) {
-	for {
-		p := "  " + prompt
-		if def != "" {
-			p += " [" + def + "]"
-		}
-		answer, err := t.ask(p + ": ")
-		if err != nil {
-			return "", err
-		}
-		if answer == "" {
-			answer = def
-		}
-		if answer == "" {
-			return "", nil
-		}
-		date, err := parseUntil(answer, t.now)
-		if err == nil {
-			return date, nil
-		}
-		t.printf("  %s.\n", upperFirst(err.Error()))
-	}
 }
 
 func (t *triageSession) details(g *triageGroup) {
@@ -853,13 +967,6 @@ func parseUntil(s string, now time.Time) (string, error) {
 		return "", errors.New("that day is in the past")
 	}
 	return s, nil
-}
-
-func upperFirst(s string) string {
-	if s == "" {
-		return s
-	}
-	return strings.ToUpper(s[:1]) + s[1:]
 }
 
 // builtinGroups are the API groups of Kubernetes itself: their conditions
