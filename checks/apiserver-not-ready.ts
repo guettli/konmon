@@ -1,36 +1,38 @@
-// Reports API servers which say they are not ready (/readyz?verbose):
-// critical if every read said so, warning if only some did (one of several
-// API servers behind a load balancer). The failing items tell why: etcd
-// (the database is unreachable or has no quorum), informer-sync, a
-// poststarthook which did not finish, shutdown (the API server is
-// stopping). A load balancer which asks /readyz sends no requests to such
-// an API server; one which does not sends them anyway, and they fail.
+// Reports the API server konmon is connected to when it says it is not
+// ready (/readyz?verbose): critical. The failing items tell why: etcd (the
+// database is unreachable or has no quorum), informer-sync, a poststarthook
+// which did not finish. shutdown alone is not reported: the API server is
+// stopping (a restart or an upgrade) and still serves its requests. A load
+// balancer which asks /readyz sends no requests to such an API server; one
+// which does not sends them anyway, and they fail.
 //
-// konmon run reads /readyz three times a minute; konmon check three times.
-// The endpoint is readable by every user by default
-// (system:public-info-viewer); if konmon cannot read it, nothing is
-// reported. The finding is on the Service default/kubernetes, which
-// stands for the API servers.
+// konmon run reads /readyz every minute, konmon check once. With several
+// API servers konmon asks the one its connection goes to: a load balancer
+// pins a connection to one API server, so konmon sees another one only
+// after it reconnects. The endpoint is readable by every user by default
+// (system:public-info-viewer); if konmon cannot read it, or something else
+// answers (a proxy), nothing is reported (konmon run: metric
+// konmon_apiserver_readyz_failed). The finding is on the Namespace default.
 import { defineCheck } from "konmon";
 
 export default defineCheck({
   name: "apiserver-not-ready",
-  match: { resources: ["services"] },
+  match: { resources: ["namespaces"] },
   uses: ["apiserver-readyz"],
-  check(svc, ctx) {
-    if (svc.metadata.namespace !== "default" || svc.metadata.name !== "kubernetes") return [];
-    const r = ctx.apiserverReadyz();
-    if (r.failed.length === 0) return [];
-    const names = r.failed.map((f) => f.name);
-    const all = r.failedReads === r.reads;
-    const of = all ? "" : ` (${r.failedReads} of ${r.reads} reads: one of several API servers?)`;
-    const details: Record<string, string> = { failed: names.join(",") };
-    for (const f of r.failed) if (f.message) details[f.name] = f.message;
+  // A starting API server finishes its poststarthooks within seconds.
+  forSeconds: 180,
+  check(ns, ctx) {
+    if (ns.metadata.name !== "default") return [];
+    const names = ctx
+      .apiserverReadyz()
+      .failed.map((f) => f.name)
+      .filter((n) => n !== "shutdown");
+    if (names.length === 0) return [];
     return [
       {
-        message: `the API server is not ready, failing: ${names.join(", ")}${of}`,
-        severity: all ? "critical" : "warning",
-        details,
+        message: `the API server is not ready, failing: ${names.join(", ")}`,
+        severity: "critical",
+        details: { failed: names.join(",") },
       },
     ];
   },

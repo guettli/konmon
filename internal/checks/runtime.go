@@ -231,8 +231,6 @@ func (rt *jsRuntime) newContextBase(lc *loadedCheck) *goja.Object {
 		rt.freeze(fa)
 		o := vm.NewObject()
 		rt.set(o, "time", rt.newDate(r.Time))
-		rt.set(o, "reads", r.Reads)
-		rt.set(o, "failedReads", r.FailedReads)
 		rt.set(o, "failed", fa)
 		rt.freeze(o)
 		return o

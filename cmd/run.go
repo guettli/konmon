@@ -488,7 +488,11 @@ func run(ctx context.Context) error {
 		if secrets != nil {
 			sf = secrets
 		}
-		srv := healthServer(runOpts.listen, mon, watcher, vf, cf, sf, time.Now(), runOpts.evalInterval)
+		var rf errSource
+		if readyz != nil {
+			rf = readyz
+		}
+		srv := healthServer(runOpts.listen, mon, watcher, vf, cf, sf, rf, time.Now(), runOpts.evalInterval)
 		g.Go(func() error {
 			if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				return fmt.Errorf("listen %s: %w", runOpts.listen, err)
@@ -522,14 +526,14 @@ const startupGrace = 10 * time.Minute
 //     without a startup probe from killing a slow initial sync.
 //   - /metrics: Prometheus metrics, to alert from outside when konmon does
 //     not evaluate (konmon cannot report that about itself).
-func healthServer(addr string, ev evaluations, types watchedTypes, volumes volumeFailures, containers, secrets errSource,
+func healthServer(addr string, ev evaluations, types watchedTypes, volumes volumeFailures, containers, secrets, readyz errSource,
 	started time.Time, evalInterval time.Duration,
 ) *http.Server {
 	lastEvaluation := ev.LastEvaluation
 	mux := http.NewServeMux()
 	mux.HandleFunc("/metrics", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
-		writeMetrics(w, ev, types, volumes, containers, secrets, started, evalInterval)
+		writeMetrics(w, ev, types, volumes, containers, secrets, readyz, started, evalInterval)
 	})
 	mux.HandleFunc("/readyz", func(w http.ResponseWriter, _ *http.Request) {
 		last := lastEvaluation()
@@ -563,15 +567,15 @@ type volumeFailures interface {
 	Failed() map[string]error
 }
 
-// errSource is what the health server needs of the latest container usage
-// and of the credentials in Secrets; nil if no check uses them.
+// errSource is what the health server needs of the latest container usage,
+// of the credentials in Secrets and of /readyz; nil if no check uses them.
 type errSource interface {
 	Err() error
 }
 
 // writeMetrics writes the metrics in the Prometheus text format. A handful
 // of gauges and one counter: no need for a client library.
-func writeMetrics(w io.Writer, ev evaluations, types watchedTypes, volumes volumeFailures, containers, secrets errSource,
+func writeMetrics(w io.Writer, ev evaluations, types watchedTypes, volumes volumeFailures, containers, secrets, readyz errSource,
 	started time.Time, evalInterval time.Duration,
 ) {
 	var lastSeconds float64
@@ -635,6 +639,16 @@ func writeMetrics(w io.Writer, ev evaluations, types watchedTypes, volumes volum
 			"expiring certificates and tokens in Secrets are not checked. 0 if it worked or was not read yet.\n"+
 			"# TYPE konmon_credentials_failed gauge\n"+
 			"konmon_credentials_failed %d\n", failed)
+	}
+	if readyz != nil {
+		failed := 0
+		if readyz.Err() != nil {
+			failed = 1
+		}
+		_, _ = fmt.Fprintf(w, "# HELP konmon_apiserver_readyz_failed 1 if /readyz of the API server could not be read in the last try "+
+			"(forbidden, or not answered by an API server): apiserver-not-ready keeps its findings. 0 if it worked or was not read yet.\n"+
+			"# TYPE konmon_apiserver_readyz_failed gauge\n"+
+			"konmon_apiserver_readyz_failed %d\n", failed)
 	}
 	if volumes == nil {
 		return

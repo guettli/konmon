@@ -1,50 +1,55 @@
 check: apiserver-not-ready
 cases:
   - name: ready
-    resource: services
-    apiserverReadyz: { reads: 3, failedReads: 0, failed: [] }
+    resource: namespaces
+    apiserverReadyz: { failed: [] }
     object:
-      metadata: { name: kubernetes, namespace: default }
+      metadata: { name: default }
     expect: []
 
-  - name: etcd fails on every read
-    resource: services
+  - name: etcd fails
+    resource: namespaces
     apiserverReadyz:
-      reads: 3
-      failedReads: 3
-      failed: [{ name: etcd, message: reason withheld }, { name: etcd-readiness, message: reason withheld }]
+      failed:
+        - { name: etcd, message: reason withheld }
+        - { name: etcd-readiness, message: reason withheld }
+        - { name: shutdown, message: reason withheld }
     object:
-      metadata: { name: kubernetes, namespace: default }
+      metadata: { name: default }
     expect:
       - message: "the API server is not ready, failing: etcd, etcd-readiness"
         severity: critical
-        details: { failed: "etcd,etcd-readiness", etcd: reason withheld, etcd-readiness: reason withheld }
+        details: { failed: "etcd,etcd-readiness" }
 
-  - name: one of several API servers
-    resource: services
+  - name: a poststarthook
+    resource: namespaces
     apiserverReadyz:
-      reads: 3
-      failedReads: 1
-      failed: [{ name: shutdown, message: "" }]
+      failed: [{ name: poststarthook/start-apiextensions-controllers, message: reason withheld }]
     object:
-      metadata: { name: kubernetes, namespace: default }
+      metadata: { name: default }
     expect:
-      - message: "the API server is not ready, failing: shutdown (1 of 3 reads: one of several API servers?)"
-        severity: warning
-        details: { failed: shutdown }
+      - message: "the API server is not ready, failing: poststarthook/start-apiextensions-controllers"
+        severity: critical
+        details: { failed: poststarthook/start-apiextensions-controllers }
 
-  - name: other Services are not checked
-    resource: services
+  - name: shutdown alone is a restart
+    resource: namespaces
     apiserverReadyz:
-      reads: 1
-      failedReads: 1
+      failed: [{ name: shutdown, message: reason withheld }]
+    object:
+      metadata: { name: default }
+    expect: []
+
+  - name: other Namespaces are not checked
+    resource: namespaces
+    apiserverReadyz:
       failed: [{ name: etcd, message: reason withheld }]
     object:
-      metadata: { name: kubernetes, namespace: other }
+      metadata: { name: kube-system }
     expect: []
 
   - name: readiness not known
-    resource: services
+    resource: namespaces
     object:
-      metadata: { name: kubernetes, namespace: default }
+      metadata: { name: default }
     expectError: not known

@@ -294,7 +294,7 @@ func runChecks(ctx context.Context, o *checkOptions, only []string) (*checkRun, 
 		}
 	}
 	if engine.UsesAPIServerReadyz() {
-		if r, err := apihealth.ReadAll(ctx, disc.RESTClient(), time.Now()); err == nil {
+		if r, err := apihealth.Read(ctx, disc.RESTClient(), time.Now()); err == nil {
 			snap.SetAPIServerReadyz(r)
 		} else {
 			log.Warn("cannot read the readiness of the API server (/readyz)", "err", err)
