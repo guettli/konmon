@@ -1,5 +1,5 @@
 // Reports the API server konmon is connected to when it says it is not
-// ready (/readyz?verbose): critical. The failing items tell why: etcd (the
+// ready (/readyz?verbose). The failing items tell why: etcd (the
 // database is unreachable or has no quorum), informer-sync, a poststarthook
 // which did not finish. shutdown alone is not reported: the API server is
 // stopping (a restart or an upgrade) and still serves its requests. A load
@@ -19,6 +19,7 @@ export default defineCheck({
   name: "apiserver-not-ready",
   match: { resources: ["namespaces"] },
   uses: ["apiserver-readyz"],
+  severity: "critical",
   // A starting API server finishes its poststarthooks within seconds.
   forSeconds: 180,
   check(ns, ctx) {
@@ -31,7 +32,6 @@ export default defineCheck({
     return [
       {
         message: `the API server is not ready, failing: ${names.join(", ")}`,
-        severity: "critical",
         details: { failed: names.join(",") },
       },
     ];

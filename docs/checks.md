@@ -8,9 +8,9 @@ Severities are like log levels: `critical` and `warning` findings alert; `info` 
 
 | Check | Severity | Default | Reports | Parameters (`--check-param`) | From |
 |---|---|---|---|---|---|
+| [`apiserver-not-ready`](../checks/apiserver-not-ready.ts) | critical | on | the API server konmon is connected to when it says it is not ready (/readyz?verbose) |  |  |
 | [`webhook-service-unavailable`](../checks/webhook-service-unavailable.ts) | critical | on | admission webhooks whose Service does not exist or has no ready endpoints |  | k8sgpt |
 | [`admission-policy-missing`](../checks/admission-policy-missing.ts) | warning | on | ValidatingAdmissionPolicyBindings whose policy does not exist |  | k8sgpt |
-| [`apiserver-not-ready`](../checks/apiserver-not-ready.ts) | warning | on | the API server konmon is connected to when it says it is not ready (/readyz?verbose): critical |  |  |
 | [`ca-bundle-expires-soon`](../checks/ca-bundle-expires-soon.ts) | warning | on | CA bundles which expire soon: the caBundle of admission webhooks, of aggregated APIs (APIService) and of CRD conversion webhooks | `criticalDays=3` `warningDays=14` |  |
 | [`certificate-expires-soon`](../checks/certificate-expires-soon.ts) | warning | on | cert-manager Certificates which expire soon (status.notAfter) but should have been renewed: warning within 14 days, critical within 3 days or when expired | `criticalDays=3` `warningDays=14` |  |
 | [`conditions`](../checks/conditions.ts) | warning | on | unhealthy entries of status.conditions; a failed Job of a CronJob (and its Pod) only until a newer run succeeded | `podStartGraceSeconds=30` `rules` | check-conditions |
