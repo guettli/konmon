@@ -28,12 +28,12 @@ cases:
           spec: { leaseDurationSeconds: 15, renewTime: "2026-01-01T00:01:00.000000Z" }
     expect:
       - key: kube-controller-manager
-        message: "Lease kube-controller-manager is not renewed: no kube-controller-manager leads, nothing is reconciled (Pods of Deployments, Jobs and DaemonSets, Node lifecycle, garbage collection)"
+        message: "Lease kube-controller-manager was not renewed (last holder cp1_abc): kube-controller-manager runs in no replica or cannot reach the API server; nothing is reconciled (Pods of Deployments, Jobs and DaemonSets, Node lifecycle, garbage collection)"
         severity: critical
         since: "2026-01-01T00:04:00Z"
         details: { lease: kube-controller-manager, holder: cp1_abc }
       - key: kube-scheduler
-        message: "Lease kube-scheduler is not renewed: no kube-scheduler leads, new Pods are not scheduled"
+        message: "Lease kube-scheduler was not renewed (released): kube-scheduler runs in no replica or cannot reach the API server; new Pods are not scheduled"
         severity: critical
         since: "2026-01-01T00:01:00Z"
         details: { lease: kube-scheduler }
@@ -50,7 +50,8 @@ cases:
           spec: { holderIdentity: n1_x, leaseDurationSeconds: 15, renewTime: "2026-01-01T00:00:00Z" }
     expect:
       - key: k3s-cloud-controller-manager
-        message: "Lease k3s-cloud-controller-manager is not renewed: no k3s-cloud-controller-manager leads, new Nodes are not set up"
+        message: "Lease k3s-cloud-controller-manager was not renewed (last holder n1_x): k3s-cloud-controller-manager runs in no replica or cannot reach the API server; new Nodes are not set up"
+        severity: warning
         since: "2026-01-01T00:00:00Z"
         details: { lease: k3s-cloud-controller-manager, holder: n1_x }
 
@@ -113,4 +114,76 @@ cases:
         object:
           metadata: { name: kube-scheduler, namespace: kube-system }
           spec: { leaseDurationSeconds: 15, renewTime: "2026-01-01T00:00:00Z" }
+    expect: []
+
+  - name: left behind for days, cloud-controller-manager
+    resource: namespaces
+    now: 2026-01-05T00:00:00Z
+    object:
+      metadata: { name: kube-system }
+    related:
+      - resource: leases.coordination.k8s.io
+        object:
+          metadata: { name: kube-scheduler, namespace: kube-system }
+          spec: { holderIdentity: cp1_old, leaseDurationSeconds: 15, renewTime: "2026-01-01T00:00:00Z" }
+      - resource: leases.coordination.k8s.io
+        object:
+          metadata: { name: cloud-controller-manager, namespace: kube-system }
+          spec: { leaseDurationSeconds: 15, acquireTime: "2026-01-04T23:50:00Z" }
+    expect:
+      - key: kube-scheduler
+        message: "Lease kube-scheduler was not renewed for over 24h (last holder cp1_old): if kube-scheduler was turned off or replaced, delete the Lease; else new Pods are not scheduled"
+        severity: warning
+        since: "2026-01-01T00:00:00Z"
+        details: { lease: kube-scheduler, holder: cp1_old }
+      - key: cloud-controller-manager
+        message: "Lease cloud-controller-manager was not renewed (released): cloud-controller-manager runs in no replica or cannot reach the API server; new Nodes and LoadBalancer Services are not set up"
+        severity: warning
+        since: "2026-01-04T23:50:00Z"
+        details: { lease: cloud-controller-manager }
+
+  - name: exactly staleSeconds is not stale yet
+    resource: namespaces
+    now: 2026-01-01T00:05:00Z
+    object:
+      metadata: { name: kube-system }
+    related:
+      - resource: leases.coordination.k8s.io
+        object:
+          metadata: { name: kube-scheduler, namespace: kube-system }
+          spec: { leaseDurationSeconds: 15, renewTime: "2026-01-01T00:00:00Z" }
+    expect: []
+
+  - name: without renewTime and acquireTime, or in deletion
+    resource: namespaces
+    now: 2026-01-02T00:00:00Z
+    object:
+      metadata: { name: kube-system }
+    related:
+      - resource: leases.coordination.k8s.io
+        object:
+          metadata: { name: kube-scheduler, namespace: kube-system }
+          spec: { leaseDurationSeconds: 15 }
+      - resource: leases.coordination.k8s.io
+        object:
+          metadata:
+            {
+              name: kube-controller-manager,
+              namespace: kube-system,
+              deletionTimestamp: "2026-01-01T00:00:00Z",
+              finalizers: [x],
+            }
+          spec: { leaseDurationSeconds: 15, renewTime: "2026-01-01T00:00:00Z" }
+    expect: []
+
+  - name: only other Leases (the named ones are absent)
+    resource: namespaces
+    now: 2026-01-02T00:00:00Z
+    object:
+      metadata: { name: kube-system }
+    related:
+      - resource: leases.coordination.k8s.io
+        object:
+          metadata: { name: apiserver-abc, namespace: kube-system }
+          spec: { leaseDurationSeconds: 3600, renewTime: "2026-01-01T00:00:00Z" }
     expect: []
