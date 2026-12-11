@@ -30,8 +30,8 @@ var deprecated = []schema.GroupResource{
 	{Resource: "componentstatuses"}, // v1.19: /livez and /readyz
 }
 
-// Deprecated reports whether "*" leaves out a type which the API server
-// marks as deprecated: v1 Endpoints and ComponentStatuses.
+// Deprecated reports whether "*" leaves out a type because the API server
+// marks it as deprecated (the list above).
 func Deprecated(gr schema.GroupResource) bool {
 	for _, d := range deprecated {
 		if d == gr {

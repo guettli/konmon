@@ -543,6 +543,9 @@ func TestDeprecatedTypesOnlyForChecksWhichNameThem(t *testing.T) {
 		if got := e.Watch(endpoints); got != tc.watch {
 			t.Errorf("%s: Watch(endpoints) = %v", tc.name, got)
 		}
+		if tc.name == "match *" && e.Watch(schema.GroupResource{Resource: "componentstatuses"}) {
+			t.Errorf(`"*" must not include componentstatuses`)
+		}
 		if tc.name == "match *" && !e.Watch(slices) {
 			t.Errorf(`"*" must include endpointslices`)
 		}

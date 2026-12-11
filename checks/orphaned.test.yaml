@@ -592,7 +592,7 @@ cases:
       kind: Addon
       metadata: {name: coredns, namespace: app}
     expect: []
-  - name: kubernetes Endpoints and EndpointSlice
+  - name: kubernetes EndpointSlice
     resource: endpointslices.discovery.k8s.io
     object:
       kind: EndpointSlice

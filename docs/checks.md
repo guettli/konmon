@@ -70,7 +70,6 @@ Severities are like log levels: `critical` and `warning` findings alert; `info` 
 
 ## Writing checks
 
-
 A check is a TypeScript or JavaScript file. konmon bundles it with esbuild and runs it with [goja](https://github.com/dop251/goja), so no Node.js is needed.
 
 ```ts
@@ -78,11 +77,11 @@ import { defineCheck } from "konmon";
 
 export default defineCheck({
   name: "ingress-backend-has-endpoints",
-  severity: "warning",                        // critical | warning alert; info (best practice) never alerts
+  severity: "warning", // critical | warning alert; info (best practice) never alerts
   // enabled: false,                          // off by default: needs --enable-check
   match: { resources: ["ingresses.networking.k8s.io"] },
   reads: ["endpointslices.discovery.k8s.io"], // other types this check reads
-  params: { minEndpoints: 1 },                // --check-param ingress-backend-has-endpoints.minEndpoints=2
+  params: { minEndpoints: 1 }, // --check-param ingress-backend-has-endpoints.minEndpoints=2
   check(ingress, ctx) {
     const findings = [];
     for (const rule of ingress.spec?.rules ?? []) {
@@ -117,6 +116,7 @@ export default defineCheck({
 - `ctx.apiserverReadyz()` returns the readiness of the API server konmon is connected to, from `/readyz?verbose` (needs `uses: ["apiserver-readyz"]`): `{time, failed}`, `failed` its failing items as `{name, message}` (e.g. `{name: "etcd", message: "reason withheld"}`), none if it is ready. With several API servers it is the one konmon's connection goes to (a load balancer pins a connection). `konmon run` reads it every minute, `konmon check` once; every user may read it by default. If it is not known (before the first read, not read for 4 minutes, forbidden, or not answered by an API server), the call throws and the previous findings of the object stay.
 - `ctx.nodeReboots(name)` returns when a Node rebooted, oldest first (needs `uses: ["node-boots"]`): `konmon run` records the boot ID (`status.nodeInfo.bootID`) of every Node in the database, and a new one is a reboot at the time konmon saw it. `[]` if none was seen, `null` if not known (`konmon check` without `--use-db`).
 - Resource names are `resource.group` (`deployments.apps`); a name without a dot is the core group (`pods`).
+- `"*"` does not include deprecated types, whose reads make the API server log a warning: v1 `endpoints` (use `endpointslices.discovery.k8s.io`) and `componentstatuses`. A check which names them in `match` or `reads` gets them.
 - Secrets and the tokens of Rancher are metadata only: `tokens` and `samltokens` of `management.cattle.io` (plain text while the Rancher feature token-hashing is off) and `clusterregistrationtokens` (the token which registers a cluster). A check gets `apiVersion`, `kind` and `metadata`, without `data`, `stringData`, `type` (or `token`) and the annotations which hold a copy of the object: `kubectl.kubernetes.io/last-applied-configuration`, `objectset.rio.cattle.io/applied` (Fleet, Rancher) and `kapp.k14s.io/original`. konmon lists them with the metadata API, so the API server never sends `data`; these annotations do come with the metadata and are dropped before anything sees them. Other annotations are kept as they are. `"*"` does not include them: name `secrets` (or e.g. `tokens.management.cattle.io`) in `match` or `reads`. A database of an older konmon may hold full Rancher tokens: `konmon run` deletes them when it opens the database, and runs VACUUM and a checkpoint which truncates the WAL, so no copy stays in free pages. If a reader of the database blocks the checkpoint, konmon run exits with an error and tries again at the next start. Test cases get these types stripped the same way. A check which needs the certificates and tokens in Secrets uses `ctx.credentials` (below): konmon reads the data in Go and passes on only their expiry times.
 - Objects are read-only views of konmon's cache (writes throw). Each property access returns a new view, so compare objects by `metadata.uid`, not with `===`. `ctx` is frozen and fresh for every call, but this is not isolation: module variables and globals are shared between calls, so don't keep state in them.
 - `parseTime(s)` from `konmon` parses RFC3339 timestamps strictly; `new Date(s)` also accepts timestamps without a zone and reads them as local time.
@@ -137,11 +137,10 @@ cases:
   - name: crash loop
     resource: pods
     object:
-      metadata: {name: p, namespace: default}
+      metadata: { name: p, namespace: default }
       status:
         containerStatuses:
-          - {name: app, restartCount: 7, ready: false, state: {waiting: {reason: CrashLoopBackOff}}}
+          - { name: app, restartCount: 7, ready: false, state: { waiting: { reason: CrashLoopBackOff } } }
     expect:
-      - {container: app, message: "container app restarted 7 times, currently CrashLoopBackOff"}
+      - { container: app, message: "container app restarted 7 times, currently CrashLoopBackOff" }
 ```
-

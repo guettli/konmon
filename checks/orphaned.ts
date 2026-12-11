@@ -7,15 +7,17 @@
 // carries the tracking label or annotation of a GitOps tool which is
 // installed (Flux, Fleet; a stale label of an uninstalled tool does not
 // count) or of Argo CD (installed or not: Argo CD often runs in another
-// cluster and applies to this one, so its marks count anyway); was created by the control plane, the kubelet or the
+// cluster and applies to this one, so its marks count anyway, and a stale
+// one, of a deleted Application or an uninstalled Argo CD, hides an
+// orphan); was created by the control plane, the kubelet or the
 // distribution; or is reconciled by an operator which sets no
 // ownerReference (a label in the domain of an installed operator's API
 // group, cert-manager Secrets, GitOps credentials, kinds on the skip list).
 // A Pod or Job without owner is only reported once it is older than
 // maxDebugPodAge: `kubectl run` for debugging is fine for a while.
 //
-// Unlike korphan: a tool or operator counts as installed if konmon watches
-// one of its types (ctx.resources()), not if discovery lists its group. So
+// Unlike korphan: a tool or operator (except Argo CD) counts as installed
+// if konmon watches one of its types (ctx.resources()), not if discovery lists its group. So
 // with RBAC that hides cert-manager's types, or --exclude-resource of all of
 // them, its TLS Secrets are reported. konmon strips managedFields, so there
 // are no "manager X" hints, and Secrets are metadata only, so a Secret
@@ -70,7 +72,9 @@ const builtinGroups = new Set([
 // objects in these namespaces are recognized by their label first.
 const systemNamespaces = new Set(["kube-system", "kube-public", "kube-node-lease"]);
 
-// How a GitOps tool marks what it applies, and how to tell it is installed.
+// How a GitOps tool marks what it applies, and how to tell it is installed:
+// installed() is always true for a tool whose marks count without its types
+// in the cluster.
 const managers: { name: string; labels: string[]; annotations: string[]; installed(groups: Set<string>): boolean }[] = [
   {
     name: "flux",
