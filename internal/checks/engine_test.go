@@ -525,6 +525,33 @@ func TestSecretsOnlyForChecksWhichNameThem(t *testing.T) {
 	}
 }
 
+func TestDeprecatedTypesOnlyForChecksWhichNameThem(t *testing.T) {
+	endpoints := schema.GroupResource{Resource: "endpoints"}
+	slices := schema.GroupResource{Group: "discovery.k8s.io", Resource: "endpointslices"}
+	for _, tc := range []struct {
+		name, def string
+		watch     bool
+	}{
+		{"match *", `match: { resources: ["*"] }`, false},
+		{"match endpoints", `match: { resources: ["endpoints"] }`, true},
+		{"reads endpoints", `match: { resources: ["pods"] }, reads: ["endpoints"]`, true},
+	} {
+		e, err := Load(nil, []Source{{Path: "x.ts", Code: `export default { name: "x", ` + tc.def + `, check() { return []; } };`}}, Options{})
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if got := e.Watch(endpoints); got != tc.watch {
+			t.Errorf("%s: Watch(endpoints) = %v", tc.name, got)
+		}
+		if tc.name == "match *" && e.Watch(schema.GroupResource{Resource: "componentstatuses"}) {
+			t.Errorf(`"*" must not include componentstatuses`)
+		}
+		if tc.name == "match *" && !e.Watch(slices) {
+			t.Errorf(`"*" must include endpointslices`)
+		}
+	}
+}
+
 func TestCheckOnAllTypesMayNotReadSecrets(t *testing.T) {
 	e := load(t, `
 import { defineCheck } from "konmon";

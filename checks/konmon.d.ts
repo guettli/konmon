@@ -286,8 +286,9 @@ declare module "konmon" {
     match: {
       /**
        * "*", "pods", "deployments.apps", "ingresses.networking.k8s.io", ...
-       * "*" does not include "secrets": name them. Secrets are metadata only
-       * (apiVersion, kind, metadata; no data).
+       * "*" does not include "secrets", nor the deprecated "endpoints" (use
+       * "endpointslices.discovery.k8s.io") and "componentstatuses": name
+       * them. Secrets are metadata only (apiVersion, kind, metadata; no data).
        */
       resources: string[];
       exclude?: string[];

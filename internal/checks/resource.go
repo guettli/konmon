@@ -22,6 +22,25 @@ var metadataOnly = []schema.GroupResource{
 	{Group: "management.cattle.io", Resource: "clusterregistrationtokens"},
 }
 
+// deprecated resource types are never included by "*": reading them makes
+// the API server log a deprecation warning, and a newer type holds the same
+// data. A check which names one still gets it.
+var deprecated = []schema.GroupResource{
+	{Resource: "endpoints"},         // v1.33: discovery.k8s.io/v1 EndpointSlice
+	{Resource: "componentstatuses"}, // v1.19: /livez and /readyz
+}
+
+// Deprecated reports whether "*" leaves out a type because the API server
+// marks it as deprecated (the list above).
+func Deprecated(gr schema.GroupResource) bool {
+	for _, d := range deprecated {
+		if d == gr {
+			return true
+		}
+	}
+	return false
+}
+
 // Denied reports whether a resource type must never be read: subresources.
 func Denied(gr schema.GroupResource) bool {
 	return strings.Contains(gr.Resource, "/")
@@ -65,7 +84,8 @@ func FormatResource(gr schema.GroupResource) string {
 }
 
 // resourceSet matches resource types: all ("*") and a fixed set. "*" does
-// not include the MetadataOnly types: a check has to name them.
+// not include the MetadataOnly and Deprecated types: a check has to name
+// them.
 type resourceSet struct {
 	all bool
 	set map[schema.GroupResource]struct{}
@@ -100,5 +120,5 @@ func (rs resourceSet) contains(gr schema.GroupResource) bool {
 	if _, ok := rs.set[gr]; ok {
 		return true
 	}
-	return rs.all && !MetadataOnly(gr)
+	return rs.all && !MetadataOnly(gr) && !Deprecated(gr)
 }
