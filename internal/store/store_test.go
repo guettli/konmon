@@ -2,8 +2,11 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -384,5 +387,196 @@ func TestNodeBoots(t *testing.T) {
 	// The reboot stays a reboot without the row before it.
 	if boots, err = s.NodeBoots(ctx); err != nil || len(boots["u1"]) != 1 || !boots["u1"][0].Reboot || len(boots["u2"]) != 0 {
 		t.Fatalf("after prune: %+v %v", boots, err)
+	}
+}
+
+func storeRancherTokens(t *testing.T, path, value string) {
+	t.Helper()
+	s, err := Open(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	for i := range 5 {
+		ref := ObjectRef{
+			GVR:  schema.GroupVersionResource{Group: "management.cattle.io", Version: "v3", Resource: "tokens"},
+			Kind: "Token", Name: fmt.Sprintf("token-%d", i), UID: fmt.Sprintf("uid-token-%d", i),
+		}
+		// Rancher updates lastUsedAt often: every update leaves the old
+		// row in a free page.
+		for j := range 20 {
+			update(t, s, func(tx *Tx) error {
+				_, err := tx.UpsertObject(ref, strconv.Itoa(j), "h"+strconv.Itoa(j),
+					[]byte(fmt.Sprintf(`{"token":"%s","lastUsedAt":%d}`, value, j)), j == 0, t0.Add(time.Duration(j)*time.Second))
+				return err
+			})
+		}
+	}
+	update(t, s, func(tx *Tx) error {
+		_, err := tx.UpsertObject(podRef, "1", "h", []byte(`{"kind":"Pod"}`), true, t0)
+		return err
+	})
+}
+
+func fileHolds(t *testing.T, path, value string) bool {
+	t.Helper()
+	for _, f := range []string{path, path + "-wal"} {
+		b, err := os.ReadFile(f)
+		if err == nil && strings.Contains(string(b), value) {
+			return true
+		}
+	}
+	return false
+}
+
+func countRows(t *testing.T, s *Store, query string) int {
+	t.Helper()
+	var n int
+	if err := s.db.QueryRowContext(context.Background(), query).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestOpenPurgesRancherTokens(t *testing.T) {
+	const value = "fixture-plain-rancher-token"
+	path := filepath.Join(t.TempDir(), "konmon.db")
+	storeRancherTokens(t, path, value)
+	if !fileHolds(t, path, value) {
+		t.Fatal("test setup: the file does not hold the token")
+	}
+
+	s, err := Open(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	objects := countRows(t, s, `SELECT count(*) FROM objects WHERE resource = 'tokens'`)
+	revisions := countRows(t, s, `SELECT count(*) FROM revisions WHERE uid LIKE 'uid-token-%'`)
+	pods := countRows(t, s, `SELECT count(*) FROM objects WHERE resource = 'pods'`)
+	done := countRows(t, s, `SELECT count(*) FROM purges`)
+	_ = s.Close()
+	if objects != 0 || revisions != 0 || pods != 1 || done != 1 {
+		t.Fatalf("objects %d, revisions %d, pods %d, purges %d", objects, revisions, pods, done)
+	}
+	if fileHolds(t, path, value) {
+		t.Error("the database still holds a copy of the token")
+	}
+}
+
+func TestOpenPurgeBlockedByReaderRunsAgain(t *testing.T) {
+	const value = "fixture-blocked-rancher-token"
+	path := filepath.Join(t.TempDir(), "konmon.db")
+	storeRancherTokens(t, path, value)
+
+	// A reader with an open snapshot, like konmon query on the running
+	// database, blocks the checkpoint.
+	r, err := OpenExisting(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := r.db.BeginTx(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := tx.QueryRowContext(context.Background(), `SELECT count(*) FROM objects`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := Open(context.Background(), path); err == nil {
+		_ = s.Close()
+		t.Fatal("Open succeeded while a reader blocks the purge")
+	}
+	_ = tx.Rollback()
+	_ = r.Close()
+
+	s, err := Open(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+	if fileHolds(t, path, value) {
+		t.Error("the database still holds a copy of the token")
+	}
+}
+
+func TestOpenPurgeAfterInterruptedPurge(t *testing.T) {
+	const value = "fixture-interrupted-rancher-token"
+	path := filepath.Join(t.TempDir(), "konmon.db")
+	storeRancherTokens(t, path, value)
+
+	// A purge which deleted the rows but was killed before VACUUM: the
+	// copies stay in free pages, and nothing is recorded.
+	s, err := Open(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+	storeRancherTokens(t, path, value)
+	raw, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`DELETE FROM revisions WHERE uid LIKE 'uid-token-%'`,
+		`DELETE FROM objects WHERE resource = 'tokens'`,
+		`INSERT OR REPLACE INTO purges (name, done_at) VALUES ('` + purgeName + `-pending', 0)`,
+	} {
+		if _, err := raw.ExecContext(context.Background(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = raw.Close()
+	if !fileHolds(t, path, value) {
+		t.Fatal("test setup: the file does not hold the token")
+	}
+
+	s, err = Open(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+	if fileHolds(t, path, value) {
+		t.Error("the database still holds a copy of the token")
+	}
+}
+
+func TestOpenWithoutTokensDoesNotVacuum(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "konmon.db")
+	s, err := Open(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	update(t, s, func(tx *Tx) error {
+		_, err := tx.UpsertObject(podRef, "1", "h", []byte(`{"kind":"Pod"}`), true, t0)
+		return err
+	})
+	if _, err := s.db.ExecContext(context.Background(), `DELETE FROM purges`); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+
+	// A reader blocks a checkpoint: Open must not need one.
+	r, err := OpenExisting(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close() }()
+	tx, err := r.db.BeginTx(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var n int
+	if err := tx.QueryRowContext(context.Background(), `SELECT count(*) FROM objects`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err = Open(context.Background(), path)
+	if err != nil {
+		t.Fatalf("Open of a database without tokens: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+	if done := countRows(t, s, `SELECT count(*) FROM purges WHERE name = '`+purgeName+`'`); done != 1 {
+		t.Fatalf("purge not recorded: %d", done)
 	}
 }

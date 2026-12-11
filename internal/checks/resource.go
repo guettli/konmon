@@ -9,10 +9,17 @@ import (
 )
 
 // metadataOnly resource types are only read as metadata (apiVersion, kind
-// and metadata, without the last-applied-configuration annotation), and only
-// for a check which names them: "*" never includes them.
+// and metadata, without the annotations which hold a copy of the object),
+// and only for a check which names them: "*" never includes them. They hold
+// credentials: Secrets, and the tokens of Rancher. Rancher keeps its API
+// tokens (Token, SamlToken) in plain text while its feature token-hashing
+// is off, and a ClusterRegistrationToken holds the token which registers a
+// cluster, also in its commands and manifest URL.
 var metadataOnly = []schema.GroupResource{
 	{Resource: "secrets"},
+	{Group: "management.cattle.io", Resource: "tokens"},
+	{Group: "management.cattle.io", Resource: "samltokens"},
+	{Group: "management.cattle.io", Resource: "clusterregistrationtokens"},
 }
 
 // Denied reports whether a resource type must never be read: subresources.
@@ -21,8 +28,8 @@ func Denied(gr schema.GroupResource) bool {
 }
 
 // MetadataOnly reports whether konmon reads only the metadata of a type:
-// Secrets. The API server never sends their data; the last-applied
-// annotation, which holds a copy of it, is dropped on arrival.
+// Secrets and the tokens of Rancher. The API server never sends their data; the
+// annotations which hold a copy of it are dropped on arrival.
 func MetadataOnly(gr schema.GroupResource) bool {
 	for _, m := range metadataOnly {
 		if m == gr {

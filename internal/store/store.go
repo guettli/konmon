@@ -231,7 +231,130 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("%s: create node_boots table: %w", path, err)
 	}
+	if err := s.purgeCredentials(ctx); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
 	return s, nil
+}
+
+// purgedTypes were stored as full objects by older konmon versions, but
+// hold credentials and are metadata-only now (checks.MetadataOnly): the
+// tokens of Rancher.
+var purgedTypes = []schema.GroupResource{
+	{Group: "management.cattle.io", Resource: "tokens"},
+	{Group: "management.cattle.io", Resource: "samltokens"},
+	{Group: "management.cattle.io", Resource: "clusterregistrationtokens"},
+}
+
+// purgeName names the purge of purgedTypes in the purges table. Change it
+// when purgedTypes gets a new type, so the purge runs again.
+const purgeName = "rancher-tokens-1"
+
+// purgesSQL records which purges are done. Added without a schema version
+// bump, like usage.
+const purgesSQL = `
+CREATE TABLE IF NOT EXISTS purges (
+	name    TEXT PRIMARY KEY,
+	done_at INTEGER NOT NULL
+);
+`
+
+// purgeCredentials deletes the stored objects and revisions of
+// purgedTypes. Deleting is not enough: SQLite leaves deleted rows, and
+// every older version of an updated row, in free pages of the file. So it
+// runs VACUUM, which rewrites the file, and a checkpoint which truncates
+// the WAL; only if there were such rows, or a purge was interrupted after
+// its delete (the pending row in purges). A checkpoint blocked by a reader
+// is an error: konmon run exits and the purge runs again at the next
+// start. A database without such rows is only recorded. Findings stay: a
+// finding holds no object.
+func (s *Store) purgeCredentials(ctx context.Context) error {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err := conn.ExecContext(ctx, purgesSQL); err != nil {
+		return fmt.Errorf("create purges table: %w", err)
+	}
+	pending := purgeName + "-pending"
+	var done, isPending int
+	err = conn.QueryRowContext(ctx, `SELECT
+		(SELECT count(*) FROM purges WHERE name = ?),
+		(SELECT count(*) FROM purges WHERE name = ?)`, purgeName, pending).Scan(&done, &isPending)
+	if err != nil {
+		return fmt.Errorf("read purges: %w", err)
+	}
+	rows := 0
+	for _, gr := range purgedTypes {
+		var n int
+		err := conn.QueryRowContext(ctx,
+			`SELECT count(*) FROM objects WHERE api_group = ? AND resource = ?`, gr.Group, gr.Resource).Scan(&n)
+		if err != nil {
+			return fmt.Errorf("count %s: %w", checks.FormatResource(gr), err)
+		}
+		rows += n
+	}
+	now := time.Now().Unix()
+	if rows == 0 && isPending == 0 {
+		// Nothing was ever deleted: no VACUUM, which rewrites the whole file.
+		if done == 0 {
+			_, err = conn.ExecContext(ctx, `INSERT INTO purges (name, done_at) VALUES (?, ?)`, purgeName, now)
+		}
+		return err
+	}
+	if rows > 0 {
+		// The pending row is written with the delete: a purge interrupted
+		// before VACUUM runs again at the next start.
+		tx, err := conn.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		for _, gr := range purgedTypes {
+			for _, q := range []string{
+				`DELETE FROM revisions WHERE uid IN (SELECT uid FROM objects WHERE api_group = ? AND resource = ?)`,
+				`DELETE FROM objects WHERE api_group = ? AND resource = ?`,
+			} {
+				if _, err := tx.ExecContext(ctx, q, gr.Group, gr.Resource); err != nil {
+					_ = tx.Rollback()
+					return fmt.Errorf("purge %s: %w", checks.FormatResource(gr), err)
+				}
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO purges (name, done_at) VALUES (?, ?)`, pending, now); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("purge Rancher tokens: %w", err)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("purge Rancher tokens: %w", err)
+		}
+	}
+	if _, err := conn.ExecContext(ctx, "VACUUM"); err != nil {
+		return fmt.Errorf("purge Rancher tokens: vacuum (needs free space of about twice the database): %w", err)
+	}
+	var busy, logFrames, checkpointed int
+	err = conn.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &logFrames, &checkpointed)
+	if err != nil {
+		return fmt.Errorf("purge Rancher tokens: checkpoint: %w", err)
+	}
+	if busy != 0 {
+		return errors.New("purge Rancher tokens: the checkpoint is blocked by another reader of the database " +
+			"(konmon query, findings, history or volumes with --db): stop it; the purge runs again at the next start")
+	}
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM purges WHERE name = ?`, pending); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO purges (name, done_at) VALUES (?, ?)`, purgeName, now); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return tx.Commit()
 }
 
 // Close closes the database.

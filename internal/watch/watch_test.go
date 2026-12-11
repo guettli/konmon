@@ -552,12 +552,25 @@ func TestMetadataOnlyTypesAreSkippedWithoutMetadataClient(t *testing.T) {
 func TestStripToMetadata(t *testing.T) {
 	u := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "v1", "kind": "Secret",
-		"metadata": map[string]any{"name": "s", "annotations": map[string]any{lastApplied: "{}"}},
-		"data":     map[string]any{"k": "dg=="},
-		"type":     "Opaque",
+		"metadata": map[string]any{"name": "s", "annotations": map[string]any{
+			lastApplied:                       "{}",
+			"objectset.rio.cattle.io/applied": "H4sI",
+			"kapp.k14s.io/original":           "{}",
+		}},
+		"data": map[string]any{"k": "dg=="},
+		"type": "Opaque",
 	}}
 	got := StripToMetadata(u)
 	if len(got.Object) != 3 || got.GetAnnotations() != nil || got.GetName() != "s" {
+		t.Errorf("got %v", got.Object)
+	}
+	u2 := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "management.cattle.io/v3", "kind": "Token",
+		"metadata": map[string]any{"name": "t", "annotations": map[string]any{"keep": "me"}},
+		"token":    "plain",
+	}}
+	got = StripToMetadata(u2)
+	if got.Object["token"] != nil || got.GetAnnotations()["keep"] != "me" {
 		t.Errorf("got %v", got.Object)
 	}
 	if u.Object["data"] == nil || u.GetAnnotations()[lastApplied] != "{}" {
