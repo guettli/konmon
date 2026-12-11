@@ -16,13 +16,18 @@ cases:
       data: {key: dmFsdWU=}
     expect:
       - {message: not managed by a controller or GitOps tool}
-  - name: Flux label while Flux is not installed (stale)
+  - name: Flux label while Flux runs in another cluster
     resource: configmaps
     object:
       kind: ConfigMap
       metadata: {name: settings, namespace: app, labels: {kustomize.toolkit.fluxcd.io/name: app}}
-    expect:
-      - {message: "not managed by a controller or GitOps tool; likely: flux kustomization app"}
+    expect: []
+  - name: Fleet label while Fleet runs in another cluster
+    resource: configmaps
+    object:
+      kind: ConfigMap
+      metadata: {name: x, namespace: app, labels: {fleet.cattle.io/bundle-name: apps}}
+    expect: []
   - name: plain helm install, with hints
     resource: deployments.apps
     object:
