@@ -4,8 +4,10 @@
 // except Secrets", gets the tokens and can act as their users, admins
 // included. Turn the feature on (Global Settings, Feature Flags, or
 // `kubectl patch features.management.cattle.io token-hashing --type merge
-// -p '{"spec":{"value":true}}'`). It cannot be turned off again, and only
-// tokens created or used afterwards are hashed: rotate the old ones.
+// -p '{"spec":{"value":true}}'`). Rancher then hashes the existing tokens
+// too; it cannot be turned off again. Rotate the tokens which were
+// readable. Rancher turns it on for upgrades from old versions, not for new
+// installations.
 //
 // The value which counts is status.lockedValue (set by Rancher, e.g. with
 // --features at install), else spec.value, else status.default.

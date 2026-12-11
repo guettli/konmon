@@ -240,22 +240,48 @@ func Open(ctx context.Context, path string) (*Store, error) {
 
 // purgedTypes were stored as full objects by older konmon versions, but
 // hold credentials and are metadata-only now (checks.MetadataOnly): the
-// API tokens of Rancher, in plain text while its feature token-hashing is
-// off.
+// tokens of Rancher.
 var purgedTypes = []schema.GroupResource{
 	{Group: "management.cattle.io", Resource: "tokens"},
+	{Group: "management.cattle.io", Resource: "samltokens"},
+	{Group: "management.cattle.io", Resource: "clusterregistrationtokens"},
 }
 
+// purgeName names the purge of purgedTypes in the purges table. Change it
+// when purgedTypes gets a new type, so the purge runs again.
+const purgeName = "rancher-tokens-1"
+
+// purgesSQL records which purges are done. Added without a schema version
+// bump, like usage.
+const purgesSQL = `
+CREATE TABLE IF NOT EXISTS purges (
+	name    TEXT PRIMARY KEY,
+	done_at INTEGER NOT NULL
+);
+`
+
 // purgeCredentials deletes the stored objects and revisions of
-// purgedTypes, with secure_delete, so the freed pages are overwritten with
-// zeros, and a checkpoint which truncates the WAL. Their findings stay: a
-// finding holds no object. konmon run stores them again, metadata only.
+// purgedTypes. Deleting is not enough: SQLite leaves deleted rows, and
+// every older version of an updated row, in free pages of the file. So it
+// runs VACUUM, which rewrites the file, and a checkpoint which truncates
+// the WAL. A checkpoint blocked by a reader is an error: konmon run exits
+// and the purge runs again at the next start. It runs once (recorded in
+// purges), and again whenever such rows exist, e.g. after a rollback to an
+// older konmon. Findings stay: a finding holds no object.
 func (s *Store) purgeCredentials(ctx context.Context) error {
 	conn, err := s.db.Conn(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = conn.Close() }()
+	if _, err := conn.ExecContext(ctx, purgesSQL); err != nil {
+		return fmt.Errorf("create purges table: %w", err)
+	}
+	var done int
+	if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM purges WHERE name = ?`, purgeName).Scan(&done); err != nil {
+		return fmt.Errorf("read purges: %w", err)
+	}
+	rows := 0
 	for _, gr := range purgedTypes {
 		var n int
 		err := conn.QueryRowContext(ctx,
@@ -263,36 +289,44 @@ func (s *Store) purgeCredentials(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("count %s: %w", checks.FormatResource(gr), err)
 		}
-		if n == 0 {
-			continue
-		}
-		if _, err := conn.ExecContext(ctx, "PRAGMA secure_delete = ON"); err != nil {
-			return err
-		}
+		rows += n
+	}
+	if done > 0 && rows == 0 {
+		return nil
+	}
+	if rows > 0 {
 		tx, err := conn.BeginTx(ctx, nil)
 		if err != nil {
 			return err
 		}
-		for _, q := range []string{
-			`DELETE FROM revisions WHERE uid IN (SELECT uid FROM objects WHERE api_group = ? AND resource = ?)`,
-			`DELETE FROM objects WHERE api_group = ? AND resource = ?`,
-		} {
-			if _, err := tx.ExecContext(ctx, q, gr.Group, gr.Resource); err != nil {
-				_ = tx.Rollback()
-				return fmt.Errorf("purge %s: %w", checks.FormatResource(gr), err)
+		for _, gr := range purgedTypes {
+			for _, q := range []string{
+				`DELETE FROM revisions WHERE uid IN (SELECT uid FROM objects WHERE api_group = ? AND resource = ?)`,
+				`DELETE FROM objects WHERE api_group = ? AND resource = ?`,
+			} {
+				if _, err := tx.ExecContext(ctx, q, gr.Group, gr.Resource); err != nil {
+					_ = tx.Rollback()
+					return fmt.Errorf("purge %s: %w", checks.FormatResource(gr), err)
+				}
 			}
 		}
 		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("purge %s: %w", checks.FormatResource(gr), err)
+			return fmt.Errorf("purge Rancher tokens: %w", err)
 		}
-		if _, err := conn.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
-			return err
+		if _, err := conn.ExecContext(ctx, "VACUUM"); err != nil {
+			return fmt.Errorf("purge Rancher tokens: vacuum: %w", err)
 		}
-		if _, err := conn.ExecContext(ctx, "PRAGMA secure_delete = OFF"); err != nil {
-			return err
+		var busy, logFrames, checkpointed int
+		err = conn.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &logFrames, &checkpointed)
+		if err != nil {
+			return fmt.Errorf("purge Rancher tokens: checkpoint: %w", err)
+		}
+		if busy != 0 {
+			return errors.New("purge Rancher tokens: the checkpoint is blocked by a reader of the database; the purge runs again at the next start")
 		}
 	}
-	return nil
+	_, err = conn.ExecContext(ctx, `INSERT OR REPLACE INTO purges (name, done_at) VALUES (?, ?)`, purgeName, time.Now().Unix())
+	return err
 }
 
 // Close closes the database.
