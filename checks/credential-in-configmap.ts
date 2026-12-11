@@ -62,9 +62,10 @@ function isCredentialValue(v: string): boolean {
   if (v === "" || v === "REDACTED" || /^(\$|\/|\{\{|<|\*+$)/.test(v)) return false;
   if (/^(true|false|yes|no|on|off)$/i.test(v) || /^[0-9]+$/.test(v)) return false;
   if (defaultPasswords.has(v)) return true;
-  // One lowercase word, or several joined by - or . (digits allowed then):
+  // One word (None, experimental), or lowercase words joined by - or .
+  // (digits allowed then):
   // a long run of letters and digits without separator (a token) stays.
-  return !/^[a-z]+$/.test(v) && !/^[a-z0-9]+([-.][a-z0-9]+)+$/.test(v);
+  return !/^[A-Za-z][a-z]+$/.test(v) && !/^[a-z0-9]+([-.][a-z0-9]+)+$/.test(v);
 }
 
 const formats: [string, RegExp][] = [

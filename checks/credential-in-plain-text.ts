@@ -78,9 +78,10 @@ function isCredentialValue(v: string): boolean {
   if (v === "" || v === "REDACTED" || /^(\$|\/|\{\{|<|\*+$)/.test(v)) return false;
   if (/^(true|false|yes|no|on|off)$/i.test(v) || /^[0-9]+$/.test(v)) return false;
   if (defaultPasswords.has(v)) return true;
-  // One lowercase word, or several joined by - or . (digits allowed then):
+  // One word (None, experimental), or lowercase words joined by - or .
+  // (digits allowed then):
   // a long run of letters and digits without separator (a token) stays.
-  return !/^[a-z]+$/.test(v) && !/^[a-z0-9]+([-.][a-z0-9]+)+$/.test(v);
+  return !/^[A-Za-z][a-z]+$/.test(v) && !/^[a-z0-9]+([-.][a-z0-9]+)+$/.test(v);
 }
 
 const formats: [string, RegExp][] = [
@@ -198,6 +199,14 @@ function containerFindings(obj: KubeObject, resource: string): Finding[] {
         });
       }
     }
+  }
+  // Two credentials of one kind in one list (two URLs in a script, a
+  // duplicate env name) need distinct keys.
+  const seen = new Map<string, number>();
+  for (const f of findings) {
+    const n = (seen.get(f.key!) ?? 0) + 1;
+    seen.set(f.key!, n);
+    if (n > 1) f.key = `${f.key}#${n}`;
   }
   return findings;
 }
