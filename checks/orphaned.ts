@@ -5,8 +5,9 @@
 //
 // A resource is managed, and not reported, if it has an ownerReference;
 // carries the tracking label or annotation of a GitOps tool which is
-// installed (Flux, Argo CD, Fleet; a stale label of an uninstalled tool does
-// not count); was created by the control plane, the kubelet or the
+// installed (Flux, Fleet; a stale label of an uninstalled tool does not
+// count) or of Argo CD (installed or not: Argo CD often runs in another
+// cluster and applies to this one, so its marks count anyway); was created by the control plane, the kubelet or the
 // distribution; or is reconciled by an operator which sets no
 // ownerReference (a label in the domain of an installed operator's API
 // group, cert-manager Secrets, GitOps credentials, kinds on the skip list).
@@ -81,7 +82,8 @@ const managers: { name: string; labels: string[]; annotations: string[]; install
     name: "argocd",
     labels: ["argocd.argoproj.io/instance"],
     annotations: ["argocd.argoproj.io/tracking-id"],
-    installed: (g) => g.has("argoproj.io"),
+    // Argo CD in another cluster (hub and spoke) leaves no type here.
+    installed: () => true,
   },
   {
     name: "fleet",
@@ -344,7 +346,6 @@ function kubeInternal(obj: KubeObject, group: string): boolean {
     case "ServiceAccount":
       return name === "default";
     case "Service":
-    case "Endpoints":
       return namespace === "default" && name === "kubernetes";
     case "EndpointSlice":
       return namespace === "default" && labels["kubernetes.io/service-name"] === "kubernetes";
@@ -410,13 +411,10 @@ function hints(obj: KubeObject): string[] {
   for (const [key, what] of [
     ["kustomize.toolkit.fluxcd.io/name", "flux kustomization"],
     ["helm.toolkit.fluxcd.io/name", "flux helmrelease"],
-    ["argocd.argoproj.io/instance", "argocd app"],
     ["fleet.cattle.io/bundle-name", "fleet bundle"],
   ]) {
     if (labels[key]) add(`${what} ${labels[key]}`);
   }
-  const tracking = (annotations["argocd.argoproj.io/tracking-id"] ?? "").split(":")[0];
-  if (tracking) add(`argocd app ${tracking}`);
   const rancher = rancherOwned(labels);
   if (rancher) add(rancher);
   if (labels["cattle.io/creator"] === "norman") {
@@ -483,7 +481,7 @@ export default defineCheck<Params>({
   enabled: false,
   match: {
     resources: ["*", "secrets"],
-    exclude: ["events", "events.events.k8s.io", "componentstatuses", "bindings"],
+    exclude: ["events", "events.events.k8s.io", "bindings"],
   },
   params: {
     // A Pod or Job without owner younger than this is not reported.

@@ -544,17 +544,29 @@ cases:
       kind: Secret
       metadata: {name: s, namespace: app}
     expect: []
-  - name: hints of Argo CD and kapp while they are not installed
+  - name: Argo CD tracking-id while Argo CD runs in another cluster
+    resource: namespaces
+    object:
+      kind: Namespace
+      metadata:
+        name: shop
+        annotations:
+          argocd.argoproj.io/tracking-id: "dmz:/Namespace:/shop"
+          kubectl.kubernetes.io/last-applied-configuration: "{}"
+    expect: []
+  - name: Argo CD instance label while Argo CD runs in another cluster
     resource: configmaps
     object:
       kind: ConfigMap
-      metadata:
-        name: x
-        namespace: app
-        labels: {argocd.argoproj.io/instance: shop, kapp.k14s.io/app: "1234"}
-        annotations: {argocd.argoproj.io/tracking-id: "shop:/ConfigMap:app/x"}
+      metadata: {name: x, namespace: app, labels: {argocd.argoproj.io/instance: shop}}
+    expect: []
+  - name: hint of kapp while it is not installed
+    resource: configmaps
+    object:
+      kind: ConfigMap
+      metadata: {name: x, namespace: app, labels: {kapp.k14s.io/app: "1234"}}
     expect:
-      - {message: "not managed by a controller or GitOps tool; likely: argocd app shop, kapp (app id 1234)"}
+      - {message: "not managed by a controller or GitOps tool; likely: kapp (app id 1234)"}
   - name: a control character in a hint is quoted
     resource: configmaps
     object:
