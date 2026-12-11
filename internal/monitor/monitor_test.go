@@ -29,10 +29,12 @@ type fakeSource struct {
 	synced  bool
 	items   []watch.Item
 	pending []watch.PendingType
+	stale   []watch.StaleType
 	extra   []schema.GroupVersionResource // available besides jobs
 }
 
 func (f *fakeSource) Pending() []watch.PendingType { return f.pending }
+func (f *fakeSource) Stale() []watch.StaleType     { return f.stale }
 
 func (f *fakeSource) Synced() bool           { return f.synced }
 func (f *fakeSource) Snapshot() []watch.Item { return f.items }

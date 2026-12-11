@@ -31,6 +31,8 @@ type Source interface {
 	Available() []schema.GroupVersionResource
 	// Pending returns the watched types whose objects are not known yet.
 	Pending() []watch.PendingType
+	// Stale returns the watched types whose list and watch calls fail.
+	Stale() []watch.StaleType
 }
 
 // Notifier receives the state of all findings after each evaluation.
@@ -194,6 +196,12 @@ func (m *Monitor) Run(ctx context.Context, events <-chan any) error {
 			}
 			return nil
 		case ev := <-events:
+			if u, ok := ev.(watch.Upsert); ok && !m.stored(u.GVR) {
+				// Only read by checks (e.g. Leases, which change all the
+				// time): the watcher's cache has it, the database not. No
+				// write transaction for it.
+				continue
+			}
 			batch = append(batch, ev)
 			if len(batch) >= maxBatch {
 				if err := doFlush(); err != nil {
@@ -437,6 +445,9 @@ func (m *Monitor) Evaluate(ctx context.Context, now time.Time) error {
 	snap := checks.NewSnapshot(items, m.source.Available())
 	for gr := range pending {
 		snap.SetPending(gr)
+	}
+	for _, st := range m.source.Stale() {
+		snap.SetStale(st.GroupResource, st.Since)
 	}
 	if m.cfg.VolumeStats != nil {
 		if v, complete := m.cfg.VolumeStats(now); v != nil {

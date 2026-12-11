@@ -29,6 +29,8 @@ type Snapshot struct {
 	partial map[schema.GroupResource][]string
 	// pending types are watched, but their objects are not known yet.
 	pending map[schema.GroupResource]struct{}
+	// stale types: their list and watch calls fail since the time.
+	stale map[schema.GroupResource]time.Time
 	// volumes: see SetVolumeStats; nil if not known.
 	volumes         map[VolumeKey]VolumeStats
 	volumesComplete bool
@@ -116,10 +118,28 @@ func (s *Snapshot) SetPending(gr schema.GroupResource) {
 	s.pending[gr] = struct{}{}
 }
 
-// pendingErr returns an error if the type is pending (see SetPending).
+// SetStale marks a watched type whose list and watch calls have failed
+// since a time: its objects may be out of date. Checks which read it are
+// treated as for a pending type: a check which compares an old object with
+// the clock (e.g. a Lease's renewTime) must not report the outage of
+// konmon's watch as one of the cluster. The objects of the type are still
+// checked themselves.
+func (s *Snapshot) SetStale(gr schema.GroupResource, since time.Time) {
+	if s.stale == nil {
+		s.stale = map[schema.GroupResource]time.Time{}
+	}
+	s.stale[gr] = since
+}
+
+// pendingErr returns an error if the type is pending (see SetPending) or
+// stale (see SetStale).
 func (s *Snapshot) pendingErr(gr schema.GroupResource) error {
 	if _, ok := s.pending[gr]; ok && !s.Available(gr) {
 		return fmt.Errorf("resource %s is not synced yet", FormatResource(gr))
+	}
+	if since, ok := s.stale[gr]; ok && s.Available(gr) {
+		return fmt.Errorf("resource %s may be out of date: listing and watching it fails since %s",
+			FormatResource(gr), since.UTC().Format(time.RFC3339))
 	}
 	return nil
 }

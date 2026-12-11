@@ -772,6 +772,59 @@ export default defineCheck({
 	}
 }
 
+func TestStaleTypes(t *testing.T) {
+	e := load(t, `
+import { defineCheck } from "konmon";
+export default defineCheck({
+  name: "stale",
+  match: { resources: ["pods"] },
+  reads: ["services"],
+  check(obj, ctx) {
+    if (obj.metadata.name === "has") return ctx.has("services") ? [] : [{ message: "no services" }];
+    return ctx.get("services", "default", "s") ? [{ message: "old service" }] : [];
+  },
+});`)
+	since := time.Date(2025, 12, 31, 23, 50, 0, 0, time.UTC)
+	svc := Item{GVR: servicesGVR, Obj: &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "v1", "kind": "Service", "metadata": map[string]any{"namespace": "default", "name": "s", "uid": "s1"},
+	}}}
+	evaluate := func(stale bool) map[string]Failure {
+		t.Helper()
+		snap := NewSnapshot([]Item{pod("has"), pod("get"), svc}, []schema.GroupVersionResource{podsGVR, servicesGVR})
+		if stale {
+			snap.SetStale(servicesGVR.GroupResource(), since)
+		}
+		res, err := e.Evaluate(context.Background(), snap, nil, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+		if err != nil {
+			t.Fatal(err)
+		}
+		failed := map[string]Failure{}
+		for _, f := range res.Failures {
+			failed[f.Object] = f
+		}
+		for _, f := range res.Findings {
+			// ctx.has: false, like for a pending type; the uncovered failure
+			// keeps the previous findings of the object.
+			if stale && f.Name != "has" || !stale && f.Message != "old service" {
+				t.Errorf("stale %v: finding %+v", stale, f)
+			}
+		}
+		return failed
+	}
+	if failed := evaluate(false); len(failed) != 0 {
+		t.Errorf("not stale: failures %v", failed)
+	}
+	// Reads of a stale type throw (or ctx.has is false) and keep the
+	// previous findings, like for a pending type.
+	failed := evaluate(true)
+	want := "resource services may be out of date: listing and watching it fails since 2025-12-31T23:50:00Z"
+	for _, name := range []string{"default/has", "default/get"} {
+		if f := failed[name]; !f.Uncovered || f.Err == nil || !strings.Contains(f.Err.Error(), want) {
+			t.Errorf("%s: %+v", name, f)
+		}
+	}
+}
+
 func TestTestItemStripsSecretsToMetadata(t *testing.T) {
 	it, err := testItem("secrets", "", map[string]any{
 		"apiVersion": "v1", "kind": "Secret",
