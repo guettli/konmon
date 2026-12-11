@@ -231,7 +231,68 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("%s: create node_boots table: %w", path, err)
 	}
+	if err := s.purgeCredentials(ctx); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
 	return s, nil
+}
+
+// purgedTypes were stored as full objects by older konmon versions, but
+// hold credentials and are metadata-only now (checks.MetadataOnly): the
+// API tokens of Rancher, in plain text while its feature token-hashing is
+// off.
+var purgedTypes = []schema.GroupResource{
+	{Group: "management.cattle.io", Resource: "tokens"},
+}
+
+// purgeCredentials deletes the stored objects and revisions of
+// purgedTypes, with secure_delete, so the freed pages are overwritten with
+// zeros, and a checkpoint which truncates the WAL. Their findings stay: a
+// finding holds no object. konmon run stores them again, metadata only.
+func (s *Store) purgeCredentials(ctx context.Context) error {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	for _, gr := range purgedTypes {
+		var n int
+		err := conn.QueryRowContext(ctx,
+			`SELECT count(*) FROM objects WHERE api_group = ? AND resource = ?`, gr.Group, gr.Resource).Scan(&n)
+		if err != nil {
+			return fmt.Errorf("count %s: %w", checks.FormatResource(gr), err)
+		}
+		if n == 0 {
+			continue
+		}
+		if _, err := conn.ExecContext(ctx, "PRAGMA secure_delete = ON"); err != nil {
+			return err
+		}
+		tx, err := conn.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		for _, q := range []string{
+			`DELETE FROM revisions WHERE uid IN (SELECT uid FROM objects WHERE api_group = ? AND resource = ?)`,
+			`DELETE FROM objects WHERE api_group = ? AND resource = ?`,
+		} {
+			if _, err := tx.ExecContext(ctx, q, gr.Group, gr.Resource); err != nil {
+				_ = tx.Rollback()
+				return fmt.Errorf("purge %s: %w", checks.FormatResource(gr), err)
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("purge %s: %w", checks.FormatResource(gr), err)
+		}
+		if _, err := conn.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+			return err
+		}
+		if _, err := conn.ExecContext(ctx, "PRAGMA secure_delete = OFF"); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Close closes the database.

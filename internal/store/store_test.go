@@ -386,3 +386,57 @@ func TestNodeBoots(t *testing.T) {
 		t.Fatalf("after prune: %+v %v", boots, err)
 	}
 }
+
+func TestOpenPurgesRancherTokens(t *testing.T) {
+	const value = "fixture-plain-rancher-token"
+	path := filepath.Join(t.TempDir(), "konmon.db")
+	s, err := Open(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokenRef := ObjectRef{
+		GVR:  schema.GroupVersionResource{Group: "management.cattle.io", Version: "v3", Resource: "tokens"},
+		Kind: "Token", Name: "token-abc", UID: "uid-token",
+	}
+	update(t, s, func(tx *Tx) error {
+		if _, err := tx.UpsertObject(tokenRef, "1", "h1", []byte(`{"token":"`+value+`"}`), true, t0); err != nil {
+			return err
+		}
+		if _, err := tx.UpsertObject(tokenRef, "2", "h2", []byte(`{"token":"`+value+`2"}`), true, t0.Add(time.Second)); err != nil {
+			return err
+		}
+		_, err := tx.UpsertObject(podRef, "1", "h", []byte(`{"kind":"Pod"}`), true, t0)
+		return err
+	})
+	_ = s.Close()
+
+	s, err = Open(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	ctx := context.Background()
+	var objects, revisions, pods int
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM objects WHERE resource = 'tokens'`).Scan(&objects); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM revisions WHERE uid = 'uid-token'`).Scan(&revisions); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM objects WHERE resource = 'pods'`).Scan(&pods); err != nil {
+		t.Fatal(err)
+	}
+	if objects != 0 || revisions != 0 || pods != 1 {
+		t.Fatalf("objects %d, revisions %d, pods %d", objects, revisions, pods)
+	}
+	_ = s.Close()
+	for _, f := range []string{path, path + "-wal"} {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		if strings.Contains(string(b), value) {
+			t.Errorf("%s still holds the token", filepath.Base(f))
+		}
+	}
+}
