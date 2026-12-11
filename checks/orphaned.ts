@@ -13,10 +13,10 @@
 // NetworkPolicies, Calico's defaults, what `argocd cluster add` creates);
 // belongs to a Helm release of a HelmChart (the helm-controller of k3s and
 // RKE2) which is managed itself, not applied by hand (a plain helm install
-// is reported); or is reconciled by an operator
-// which sets no ownerReference (a label in the domain of an installed
-// operator's API group, cert-manager Secrets, GitOps credentials,
-// leader-election ConfigMaps, istiod's state, kinds on the skip list).
+// is reported); or is reconciled by an operator which sets no
+// ownerReference (a label in the domain of an installed operator's API
+// group, cert-manager Secrets, GitOps credentials, leader-election
+// ConfigMaps, istiod's CA, kinds on the skip list).
 // A Pod or Job without owner is only reported once it is older than
 // maxDebugPodAge: `kubectl run` for debugging is fine for a while.
 //
