@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -489,6 +490,47 @@ func TestOpenPurgeBlockedByReaderRunsAgain(t *testing.T) {
 	_ = r.Close()
 
 	s, err := Open(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+	if fileHolds(t, path, value) {
+		t.Error("the database still holds a copy of the token")
+	}
+}
+
+func TestOpenPurgeAfterInterruptedPurge(t *testing.T) {
+	const value = "fixture-interrupted-rancher-token"
+	path := filepath.Join(t.TempDir(), "konmon.db")
+	storeRancherTokens(t, path, value)
+
+	// A purge which deleted the rows but was killed before VACUUM: the
+	// copies stay in free pages, and nothing is recorded.
+	s, err := Open(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+	storeRancherTokens(t, path, value)
+	raw, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`DELETE FROM revisions WHERE uid LIKE 'uid-token-%'`,
+		`DELETE FROM objects WHERE resource = 'tokens'`,
+		`DELETE FROM purges`,
+	} {
+		if _, err := raw.ExecContext(context.Background(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = raw.Close()
+	if !fileHolds(t, path, value) {
+		t.Fatal("test setup: the file does not hold the token")
+	}
+
+	s, err = Open(context.Background(), path)
 	if err != nil {
 		t.Fatal(err)
 	}

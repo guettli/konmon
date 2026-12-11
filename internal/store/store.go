@@ -263,11 +263,13 @@ CREATE TABLE IF NOT EXISTS purges (
 // purgeCredentials deletes the stored objects and revisions of
 // purgedTypes. Deleting is not enough: SQLite leaves deleted rows, and
 // every older version of an updated row, in free pages of the file. So it
-// runs VACUUM, which rewrites the file, and a checkpoint which truncates
-// the WAL. A checkpoint blocked by a reader is an error: konmon run exits
-// and the purge runs again at the next start. It runs once (recorded in
-// purges), and again whenever such rows exist, e.g. after a rollback to an
-// older konmon. Findings stay: a finding holds no object.
+// runs VACUUM, which rewrites the file (once per database, also without
+// such rows: an interrupted purge leaves copies without rows), and a
+// checkpoint which truncates the WAL. A checkpoint blocked by a reader is
+// an error: konmon run exits and the purge runs again at the next start.
+// It runs until it is recorded in purges, and again whenever such rows
+// exist, e.g. after a rollback to an older konmon. Findings stay: a
+// finding holds no object.
 func (s *Store) purgeCredentials(ctx context.Context) error {
 	conn, err := s.db.Conn(ctx)
 	if err != nil {
@@ -313,17 +315,20 @@ func (s *Store) purgeCredentials(ctx context.Context) error {
 		if err := tx.Commit(); err != nil {
 			return fmt.Errorf("purge Rancher tokens: %w", err)
 		}
-		if _, err := conn.ExecContext(ctx, "VACUUM"); err != nil {
-			return fmt.Errorf("purge Rancher tokens: vacuum: %w", err)
-		}
-		var busy, logFrames, checkpointed int
-		err = conn.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &logFrames, &checkpointed)
-		if err != nil {
-			return fmt.Errorf("purge Rancher tokens: checkpoint: %w", err)
-		}
-		if busy != 0 {
-			return errors.New("purge Rancher tokens: the checkpoint is blocked by a reader of the database; the purge runs again at the next start")
-		}
+	}
+	// Always, until the purge is recorded: a purge interrupted after the
+	// delete left the copies in free pages, without rows to count.
+	if _, err := conn.ExecContext(ctx, "VACUUM"); err != nil {
+		return fmt.Errorf("purge Rancher tokens: vacuum (needs free space of about twice the database): %w", err)
+	}
+	var busy, logFrames, checkpointed int
+	err = conn.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &logFrames, &checkpointed)
+	if err != nil {
+		return fmt.Errorf("purge Rancher tokens: checkpoint: %w", err)
+	}
+	if busy != 0 {
+		return errors.New("purge Rancher tokens: the checkpoint is blocked by another reader of the database " +
+			"(konmon query, findings, history or volumes with --db): stop it; the purge runs again at the next start")
 	}
 	_, err = conn.ExecContext(ctx, `INSERT OR REPLACE INTO purges (name, done_at) VALUES (?, ?)`, purgeName, time.Now().Unix())
 	return err
