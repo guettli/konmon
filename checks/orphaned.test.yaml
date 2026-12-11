@@ -707,15 +707,95 @@ cases:
     expect: []
   - name: istiod's leader ConfigMap
     resource: configmaps
-    available: [gateways.networking.istio.io]
     object:
       kind: ConfigMap
-      metadata: {name: istio-leader, namespace: istio-system}
+      metadata:
+        name: istio-leader
+        namespace: istio-system
+        annotations: {control-plane.alpha.kubernetes.io/leader: '{"holderIdentity":"istiod-1"}'}
     expect: []
   - name: istio-ca-secret without Istio
     resource: secrets
     object:
       kind: Secret
       metadata: {name: istio-ca-secret, namespace: istio-system}
+    expect:
+      - {message: not managed by a controller or GitOps tool}
+  - name: HelmChart applied by hand does not make its release managed
+    resource: deployments.apps
+    object:
+      kind: Deployment
+      metadata:
+        name: web
+        namespace: app
+        annotations: {meta.helm.sh/release-name: web, meta.helm.sh/release-namespace: app}
+    related:
+      - resource: helmcharts.helm.cattle.io
+        object:
+          kind: HelmChart
+          metadata: {name: web, namespace: app}
+    expect:
+      - {message: "not managed by a controller or GitOps tool; likely: helm release app/web"}
+  - name: HelmChart from GitOps makes its release managed
+    resource: deployments.apps
+    object:
+      kind: Deployment
+      metadata:
+        name: web
+        namespace: app
+        annotations: {meta.helm.sh/release-name: web, meta.helm.sh/release-namespace: app}
+    related:
+      - resource: helmcharts.helm.cattle.io
+        object:
+          kind: HelmChart
+          metadata: {name: web, namespace: app, annotations: {argocd.argoproj.io/tracking-id: "apps:helm.cattle.io/HelmChart:app/web"}}
+    expect: []
+  - name: unmanaged HelmChart does not make its release managed
+    resource: deployments.apps
+    object:
+      kind: Deployment
+      metadata:
+        name: metallb-controller
+        namespace: metallb
+        annotations: {meta.helm.sh/release-name: metallb, meta.helm.sh/release-namespace: metallb}
+    related:
+      - resource: helmcharts.helm.cattle.io
+        object:
+          kind: HelmChart
+          metadata: {name: metallb, namespace: kube-system, annotations: {helmcharts.helm.cattle.io/unmanaged: "true"}}
+          spec: {targetNamespace: metallb}
+    expect:
+      - {message: "not managed by a controller or GitOps tool; likely: helm release metallb/metallb"}
+  - name: RoleBinding named like RKE2's bootstrap RBAC
+    resource: rolebindings.rbac.authorization.k8s.io
+    object:
+      kind: RoleBinding
+      metadata: {name: rke2-cloud-controller-manager, namespace: app}
+    expect:
+      - {message: not managed by a controller or GitOps tool}
+  - name: RKE2 bootstrapping label
+    resource: clusterroles.rbac.authorization.k8s.io
+    object:
+      kind: ClusterRole
+      metadata: {name: rke2-new-role, labels: {rke2.io/bootstrapping: rbac-defaults}}
+    expect: []
+  - name: Calico default BGPConfiguration
+    resource: bgpconfigurations.crd.projectcalico.org
+    object:
+      kind: BGPConfiguration
+      metadata: {name: default}
+    expect: []
+  - name: Calico IPAM block
+    resource: ipamblocks.crd.projectcalico.org
+    object:
+      kind: IPAMBlock
+      metadata: {name: 10-42-0-0-26}
+    expect: []
+  - name: Istio leader name without the annotation
+    resource: configmaps
+    available: [gateways.networking.istio.io]
+    object:
+      kind: ConfigMap
+      metadata: {name: istio-leader, namespace: app}
     expect:
       - {message: not managed by a controller or GitOps tool}

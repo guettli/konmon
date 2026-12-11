@@ -12,7 +12,8 @@
 // control plane, the kubelet or the distribution (RKE2's bootstrap RBAC and
 // NetworkPolicies, Calico's defaults, what `argocd cluster add` creates);
 // belongs to a Helm release of a HelmChart (the helm-controller of k3s and
-// RKE2; a plain helm install is reported); or is reconciled by an operator
+// RKE2) which is managed itself, not applied by hand (a plain helm install
+// is reported); or is reconciled by an operator
 // which sets no ownerReference (a label in the domain of an installed
 // operator's API group, cert-manager Secrets, GitOps credentials,
 // leader-election ConfigMaps, istiod's state, kinds on the skip list).
@@ -112,8 +113,9 @@ const managers: { name: string; labels: string[]; annotations: string[]; require
 ];
 
 // Custom resources an operator creates without ownerReference or label:
-// liqo's peering state. More with the param skipKinds.
+// liqo's peering state, Calico's IPAM state. More with the param skipKinds.
 const liqo: Record<string, string[]> = {
+  "crd.projectcalico.org": ["IPAMBlock", "BlockAffinity", "IPAMHandle"],
   "core.liqo.io": ["ForeignCluster"],
   "authentication.liqo.io": ["Identity", "Renew", "ResourceSlice", "Tenant"],
   "ipam.liqo.io": ["IP", "Network"],
@@ -306,7 +308,8 @@ function rancherOwned(labels: Labels): string | null {
   return null;
 }
 
-// RBAC objects which RKE2 creates at bootstrap, without label.
+// Cluster RBAC objects which RKE2 creates at bootstrap. Newer RKE2 also
+// labels them rke2.io/bootstrapping=rbac-defaults.
 const rke2RBAC = new Set([
   "kube-apiserver-kubelet-admin",
   "rke2-cloud-controller-manager",
@@ -322,6 +325,9 @@ const rke2NetworkPolicies = new Set(["default-network-policy", "rke2-flannel-hos
 const calicoDefaults = new Set([
   "ClusterInformation/default",
   "FelixConfiguration/default",
+  "BGPConfiguration/default",
+  "IPAMConfig/default",
+  "IPAMConfiguration/default",
   "KubeControllersConfiguration/default",
   "IPPool/default-ipv4-ippool",
   "IPPool/default-ipv6-ippool",
@@ -331,16 +337,9 @@ const calicoDefaults = new Set([
 // ServiceAccount and its token are in kube-system).
 const argocdClusterAdd = new Set(["ClusterRole/argocd-manager-role", "ClusterRoleBinding/argocd-manager-role-binding"]);
 
-// State istiod keeps in its namespace: leader-election ConfigMaps and its
-// self-signed CA.
-const istiodState = new Set([
-  "ConfigMap/istio-leader",
-  "ConfigMap/istio-namespace-controller-election",
-  "ConfigMap/istio-ip-autoallocate",
-  "ConfigMap/istio-gateway-deployment-default",
-  "ConfigMap/istio-gateway-status-leader",
-  "Secret/istio-ca-secret",
-]);
+// The self-signed CA istiod creates (without cacerts). Its leader-election
+// ConfigMaps carry leaderAnnotation.
+const istiodCA = "istio-ca-secret";
 
 // Created by the control plane, the kubelet or the distribution.
 function kubeInternal(obj: KubeObject, group: string): boolean {
@@ -356,7 +355,10 @@ function kubeInternal(obj: KubeObject, group: string): boolean {
   if ((group === "crd.projectcalico.org" || group === "projectcalico.org") && calicoDefaults.has(`${kind}/${name}`)) {
     return true;
   }
-  if (group === "rbac.authorization.k8s.io" && (rke2RBAC.has(name) || argocdClusterAdd.has(`${kind}/${name}`))) {
+  if (
+    group === "rbac.authorization.k8s.io" &&
+    ((kind.startsWith("Cluster") && rke2RBAC.has(name)) || argocdClusterAdd.has(`${kind}/${name}`))
+  ) {
     return true;
   }
   if (kind === "NetworkPolicy" && group === "networking.k8s.io" && namespace === "default") {
@@ -383,6 +385,7 @@ function kubeInternal(obj: KubeObject, group: string): boolean {
     case "RoleBinding":
       return (
         labels["kubernetes.io/bootstrapping"] === "rbac-defaults" ||
+        labels["rke2.io/bootstrapping"] === "rbac-defaults" ||
         name.startsWith("system:") ||
         (kind === "ClusterRole" && obj.aggregationRule != null)
       );
@@ -424,18 +427,58 @@ const leaderAnnotation = "control-plane.alpha.kubernetes.io/leader";
 
 const helmCharts = "helmcharts.helm.cattle.io";
 
+// Whether the object carries the mark of a tool which manages it, or a key
+// of managerLabels or managerAnnotations.
+function marked(obj: KubeObject, cl: Cluster, p: Params): boolean {
+  const labels: Labels = obj.metadata.labels ?? {};
+  const annotations: Labels = obj.metadata.annotations ?? {};
+  for (const m of cl.managers) {
+    if (m.labels.some((k) => k in labels) || m.annotations.some((k) => k in annotations)) return true;
+  }
+  return p.managerLabels.some((k) => k in labels) || p.managerAnnotations.some((k) => k in annotations);
+}
+
+// The release ("namespace/name") a HelmChart installs, if the helm-controller
+// manages it and the HelmChart is managed itself: one of the distribution
+// (kube-system, the k3s/RKE2 manifests directory with its objectset label)
+// or from GitOps. A HelmChart applied by hand does not make its release
+// managed.
+function chartRelease(c: KubeObject, cl: Cluster, p: Params): string | null {
+  const annotations: Labels = c.metadata.annotations ?? {};
+  if ("helmcharts.helm.cattle.io/unmanaged" in annotations) return null;
+  const managed =
+    (c.metadata.ownerReferences ?? []).length > 0 ||
+    systemNamespaces.has(c.metadata.namespace ?? "") ||
+    marked(c, cl, p);
+  if (!managed) return null;
+  return `${c.spec?.targetNamespace || c.metadata.namespace}/${c.metadata.name}`;
+}
+
 // Part of a Helm release which the helm-controller of k3s and RKE2 installs
 // from a HelmChart: same name, installed into spec.targetNamespace or the
 // HelmChart's namespace (the RKE2 system charts, rke2-canal and the like).
 // A plain helm install is not.
-function helmChartRelease(obj: KubeObject, ctx: Context<Params>): boolean {
+function helmChartRelease(obj: KubeObject, ctx: Context<Params>, cl: Cluster): boolean {
   const annotations: Labels = obj.metadata.annotations ?? {};
-  const release = annotations["meta.helm.sh/release-name"];
-  if (!release || !ctx.has(helmCharts)) return false;
-  const releaseNamespace = annotations["meta.helm.sh/release-namespace"] ?? obj.metadata.namespace;
-  return ctx
-    .list(helmCharts)
-    .some((c) => c.metadata.name === release && (c.spec?.targetNamespace || c.metadata.namespace) === releaseNamespace);
+  const name = annotations["meta.helm.sh/release-name"];
+  if (!name || !ctx.has(helmCharts)) return false;
+  const release = `${annotations["meta.helm.sh/release-namespace"] ?? obj.metadata.namespace ?? ""}/${name}`;
+  // Without targetNamespace the HelmChart is in the release's namespace:
+  // with -n, the only HelmCharts konmon may have listed.
+  const [ns] = release.split("/");
+  const own = ns ? ctx.get(helmCharts, ns, name) : null;
+  if (own && chartRelease(own, cl, ctx.params) === release) return true;
+  if (!cl.helmReleases) {
+    // Assigned only once listed: ctx.list throws if not all namespaces are
+    // known.
+    const releases = new Set<string>();
+    for (const c of ctx.list(helmCharts)) {
+      const r = chartRelease(c, cl, ctx.params);
+      if (r) releases.add(r);
+    }
+    cl.helmReleases = releases;
+  }
+  return cl.helmReleases.has(release);
 }
 
 // Reconciled by an operator which sets no ownerReference.
@@ -454,8 +497,8 @@ function operatorOwned(obj: KubeObject, group: string, ctx: Context<Params>, cl:
     return true;
   }
   if (group === "" && kind === "ConfigMap" && leaderAnnotation in (obj.metadata.annotations ?? {})) return true;
-  if (group === "" && cl.istio && istiodState.has(`${kind}/${obj.metadata.name}`)) return true;
-  if (helmChartRelease(obj, ctx)) return true;
+  if (kind === "Secret" && group === "" && cl.istio && obj.metadata.name === istiodCA) return true;
+  if (helmChartRelease(obj, ctx, cl)) return true;
   return operatorLabel(labels, cl) !== null;
 }
 
@@ -497,6 +540,9 @@ type Cluster = {
   managers: typeof managers;
   rancher: boolean;
   istio: boolean;
+  // The releases of managed HelmCharts ("namespace/name"), filled on first
+  // use in an evaluation.
+  helmReleases?: Set<string>;
   // The types of Flux which reference Secrets.
   fluxTypes: string[];
   // Whether a label domain belongs to an installed operator's API group,
@@ -548,7 +594,8 @@ export default defineCheck<Params>({
     resources: ["*", "secrets"],
     exclude: ["events", "events.events.k8s.io", "bindings"],
   },
-  // Re-evaluate when a HelmChart changes (helmChartRelease).
+  // Watched even with --exclude-resource, and findings are held while the
+  // HelmCharts sync (helmChartRelease).
   reads: [helmCharts],
   params: {
     // A Pod or Job without owner younger than this is not reported.
@@ -574,10 +621,7 @@ export default defineCheck<Params>({
     if (maxAge === null)
       throw new Error(`param maxDebugPodAge: want a duration like 2h or 1h30m, got ${p.maxDebugPodAge}`);
 
-    for (const m of cl.managers) {
-      if (m.labels.some((k) => k in labels) || m.annotations.some((k) => k in annotations)) return [];
-    }
-    if (p.managerLabels.some((k) => k in labels) || p.managerAnnotations.some((k) => k in annotations)) return [];
+    if (marked(obj, cl, p)) return [];
     if (kubeInternal(obj, group)) return [];
     if (operatorOwned(obj, group, ctx, cl)) return [];
     if (p.ignoreNames.some((g) => glob(g)?.test(meta.name))) return [];
