@@ -1,6 +1,7 @@
-// Reports ConfigMaps with credentials in plain text: private keys (PEM,
-// PGP, base64-encoded PEM, e.g. client-key-data of a kubeconfig; not
-// certificates), JSON Web Tokens, GitHub, GitLab and Slack tokens, Slack
+// Reports ConfigMaps with credentials in plain text, found by their format.
+//
+// Formats: private keys (PEM, PGP, base64-encoded PEM such as the
+// client-key-data of a kubeconfig; not certificates), JSON Web Tokens, GitHub, GitLab and Slack tokens, Slack
 // webhooks, AWS access key IDs, Rancher tokens, passwords in URLs and
 // command line flags like --password=... in a config file. Everyone who may
 // read ConfigMaps (a read-only role, a dump, a backup) gets the credential.
@@ -36,14 +37,34 @@ function isCredentialName(name: string): boolean {
   return words.length >= 2 && credentialWordPairs.has(words[words.length - 2] + "_" + last);
 }
 
+// Default passwords of images and charts: reported although they look like
+// names.
+const defaultPasswords = new Set([
+  "admin",
+  "changeme",
+  "guest",
+  "minioadmin",
+  "password",
+  "postgres",
+  "prom-operator",
+  "root",
+  "secret",
+]);
+
 // isCredentialValue reports whether a value of a credential name looks
-// like a credential: not a reference, a path, a boolean or a number, and not
-// only lowercase words with hyphens, which names a Secret
-// (--cache-secret my-secret) or a mode (SETUP_TOKEN=experimental). Stricter
-// than kubenorm, which redacts these too: a check must not cry wolf.
+// like a credential: not a reference ($VAR, $(VAR), ${VAR}), a placeholder
+// ({{ ... }}, <...>, ****), a path, a number or a boolean, and not a name:
+// lowercase words with hyphens, dots or digits name a Secret
+// (--cache-secret my-secret-2) or a mode (SETUP_TOKEN=experimental), unless
+// it is a known default password. Stricter than kubenorm, which redacts
+// these too: a check must not cry wolf.
 function isCredentialValue(v: string): boolean {
-  if (v === "" || v === "REDACTED" || v.startsWith("$(") || v.startsWith("${") || v.startsWith("/")) return false;
-  return !/^[0-9]+$/.test(v) && !/^[a-z]+(-[a-z]+)*$/.test(v);
+  if (v === "" || v === "REDACTED" || /^(\$|\/|\{\{|<|\*+$)/.test(v)) return false;
+  if (/^(true|false|yes|no|on|off)$/i.test(v) || /^[0-9]+$/.test(v)) return false;
+  if (defaultPasswords.has(v)) return true;
+  // One lowercase word, or several joined by - or . (digits allowed then):
+  // a long run of letters and digits without separator (a token) stays.
+  return !/^[a-z]+$/.test(v) && !/^[a-z0-9]+([-.][a-z0-9]+)+$/.test(v);
 }
 
 const formats: [string, RegExp][] = [
@@ -58,7 +79,7 @@ const formats: [string, RegExp][] = [
 ];
 
 const urlPassword = /[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^/\s:@"',?#]*:([^/\s"',?#]+)@/g;
-const flagValue = /(?:^|[\s"'[,])--?([A-Za-z][A-Za-z0-9_.-]*)=([^\s"',\]}]+)/g;
+const flagValue = /(?:^|[\s"'[,;])--?([A-Za-z][A-Za-z0-9_.-]*)=(?:"([^"]*)"|'([^']*)'|([^\s"',\]};]+))/g;
 const pemBase64 = /LS0tLS1CRUdJTi[A-Za-z0-9+/=]+/g;
 
 const b64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -95,13 +116,11 @@ function credentialFormat(s: string): string | undefined {
     if (decodeBase64(m[0], 76).includes("PRIVATE KEY")) return "private key (base64)";
   }
   for (const m of matches(urlPassword, s)) {
-    const pw = m[1];
-    if (pw !== "REDACTED" && !pw.startsWith("${") && !pw.startsWith("$(") && !/^[0-9]+$/.test(pw)) {
-      return "password in a URL";
-    }
+    // user:password@ in a URL is a placeholder of documentation.
+    if (m[1] !== "password" && isCredentialValue(m[1])) return "password in a URL";
   }
   for (const m of matches(flagValue, s)) {
-    if (isCredentialName(m[1]) && isCredentialValue(m[2])) return `flag --${m[1]}`;
+    if (isCredentialName(m[1]) && isCredentialValue(m[2] ?? m[3] ?? m[4] ?? "")) return `flag --${m[1]}`;
   }
   return undefined;
 }

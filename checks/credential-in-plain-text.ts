@@ -1,27 +1,31 @@
-// Reports credentials in plain text outside of Secrets: literal values of
-// environment variables with a credential name (CATTLE_TOKEN, DB_PASSWORD,
-// API_KEY) and command line flags like --password=..., in containers of
-// Pods and workloads, and credentials with an unmistakable format in the
-// env, args and command of containers: private keys
-// (PEM, PGP, base64-encoded PEM), JSON Web Tokens, GitHub, GitLab and Slack
-// tokens, Slack webhooks, AWS access key IDs, Rancher tokens and passwords
-// in URLs (credential-in-configmap checks ConfigMaps). Everyone who may
-// read the object (a read-only role, a dump, a
-// backup, konmon's database) gets the credential. Move it into a Secret
+// Reports credentials in plain text in the containers of Pods and
+// workloads: env values and command line flags with a credential name, and
+// credentials with an unmistakable format in env, args and command.
+//
+// Credential names: CATTLE_TOKEN, DB_PASSWORD, dbPassword, API_KEY, and
+// flags like --password=... or --password VALUE. A name ends in TOKEN,
+// PASSWORD, PASSWD, PASS, SECRET, APIKEY, PASSPHRASE, or API_KEY,
+// ACCESS_KEY, PRIVATE_KEY, SECRET_KEY, AUTH_KEY, MASTER_KEY,
+// ENCRYPTION_KEY, SIGNING_KEY. Names which only refer to a credential
+// (TOKEN_FILE, SECRET_NAME, PASSWORD_MIN_LENGTH) are not reported, and
+// neither are values which are references ($VAR, $(VAR), ${VAR}),
+// placeholders ({{ ... }}, <...>, ****), paths, numbers, booleans, or names
+// (lowercase words with hyphens, dots or digits: a Secret's name, a mode
+// like "experimental"; but known default passwords like "admin" are). A
+// credential name whose value comes from a ConfigMap (configMapKeyRef) is
+// reported too.
+//
+// Formats: private keys (PEM, PGP, base64-encoded PEM), JSON Web Tokens,
+// GitHub, GitLab and Slack tokens, Slack webhooks, AWS access key IDs,
+// Rancher tokens and passwords in URLs. credential-in-configmap checks
+// ConfigMaps for them.
+//
+// Everyone who may read the object (a read-only role, a dump, a backup,
+// konmon's database) gets the credential. Move it into a Secret
 // (valueFrom.secretKeyRef, envFrom, a volume) and rotate it. Findings never
-// contain the value.
-//
-// A credential name ends in TOKEN, PASSWORD, PASSWD, PASS, SECRET, APIKEY,
-// PASSPHRASE, or API_KEY, ACCESS_KEY, PRIVATE_KEY, SECRET_KEY, AUTH_KEY,
-// MASTER_KEY, ENCRYPTION_KEY, SIGNING_KEY (camelCase too: dbPassword).
-// Names which only refer to a credential (TOKEN_FILE, SECRET_NAME,
-// PASSWORD_MIN_LENGTH) and values which are references ($(VAR), ${VAR}),
-// paths, numbers or only lowercase words with hyphens (a Secret's name, a
-// mode like "experimental") are not reported. The rules of
-// `kubenorm norm --redact-secrets`, a bit stricter.
-//
-// Pods of a workload, ReplicaSets of a Deployment and Jobs of a CronJob
-// are reported via the workload. The detection is the same in
+// contain the value. The rules of `kubenorm norm --redact-secrets`, a bit
+// stricter. Pods of a workload, ReplicaSets of a Deployment and Jobs of a
+// CronJob are reported via the workload. The detection is the same in
 // credential-in-configmap.ts: change both.
 import { defineCheck, podSpec, Finding, KubeObject } from "konmon";
 
@@ -49,14 +53,34 @@ function isCredentialName(name: string): boolean {
   return words.length >= 2 && credentialWordPairs.has(words[words.length - 2] + "_" + last);
 }
 
+// Default passwords of images and charts: reported although they look like
+// names.
+const defaultPasswords = new Set([
+  "admin",
+  "changeme",
+  "guest",
+  "minioadmin",
+  "password",
+  "postgres",
+  "prom-operator",
+  "root",
+  "secret",
+]);
+
 // isCredentialValue reports whether a value of a credential name looks
-// like a credential: not a reference, a path, a boolean or a number, and not
-// only lowercase words with hyphens, which names a Secret
-// (--cache-secret my-secret) or a mode (SETUP_TOKEN=experimental). Stricter
-// than kubenorm, which redacts these too: a check must not cry wolf.
+// like a credential: not a reference ($VAR, $(VAR), ${VAR}), a placeholder
+// ({{ ... }}, <...>, ****), a path, a number or a boolean, and not a name:
+// lowercase words with hyphens, dots or digits name a Secret
+// (--cache-secret my-secret-2) or a mode (SETUP_TOKEN=experimental), unless
+// it is a known default password. Stricter than kubenorm, which redacts
+// these too: a check must not cry wolf.
 function isCredentialValue(v: string): boolean {
-  if (v === "" || v === "REDACTED" || v.startsWith("$(") || v.startsWith("${") || v.startsWith("/")) return false;
-  return !/^[0-9]+$/.test(v) && !/^[a-z]+(-[a-z]+)*$/.test(v);
+  if (v === "" || v === "REDACTED" || /^(\$|\/|\{\{|<|\*+$)/.test(v)) return false;
+  if (/^(true|false|yes|no|on|off)$/i.test(v) || /^[0-9]+$/.test(v)) return false;
+  if (defaultPasswords.has(v)) return true;
+  // One lowercase word, or several joined by - or . (digits allowed then):
+  // a long run of letters and digits without separator (a token) stays.
+  return !/^[a-z]+$/.test(v) && !/^[a-z0-9]+([-.][a-z0-9]+)+$/.test(v);
 }
 
 const formats: [string, RegExp][] = [
@@ -71,7 +95,7 @@ const formats: [string, RegExp][] = [
 ];
 
 const urlPassword = /[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^/\s:@"',?#]*:([^/\s"',?#]+)@/g;
-const flagValue = /(?:^|[\s"'[,])--?([A-Za-z][A-Za-z0-9_.-]*)=([^\s"',\]}]+)/g;
+const flagValue = /(?:^|[\s"'[,;])--?([A-Za-z][A-Za-z0-9_.-]*)=(?:"([^"]*)"|'([^']*)'|([^\s"',\]};]+))/g;
 const pemBase64 = /LS0tLS1CRUdJTi[A-Za-z0-9+/=]+/g;
 
 const b64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -108,13 +132,11 @@ function credentialFormat(s: string): string | undefined {
     if (decodeBase64(m[0], 76).includes("PRIVATE KEY")) return "private key (base64)";
   }
   for (const m of matches(urlPassword, s)) {
-    const pw = m[1];
-    if (pw !== "REDACTED" && !pw.startsWith("${") && !pw.startsWith("$(") && !/^[0-9]+$/.test(pw)) {
-      return "password in a URL";
-    }
+    // user:password@ in a URL is a placeholder of documentation.
+    if (m[1] !== "password" && isCredentialValue(m[1])) return "password in a URL";
   }
   for (const m of matches(flagValue, s)) {
-    if (isCredentialName(m[1]) && isCredentialValue(m[2])) return `flag --${m[1]}`;
+    if (isCredentialName(m[1]) && isCredentialValue(m[2] ?? m[3] ?? m[4] ?? "")) return `flag --${m[1]}`;
   }
   return undefined;
 }
@@ -140,32 +162,41 @@ function containerFindings(obj: KubeObject, resource: string): Finding[] {
     for (const e of c.env ?? []) {
       const value = typeof e?.value === "string" ? e.value : "";
       const name = String(e?.name ?? "");
+      const cmRef = e?.valueFrom?.configMapKeyRef;
       let what: string | undefined;
       if (isCredentialName(name) && isCredentialValue(value)) what = "a credential name";
+      else if (isCredentialName(name) && cmRef) what = `a credential name, from ConfigMap ${cmRef.name}`;
       else if (value) what = credentialFormat(value);
       if (!what) continue;
       findings.push({
         key: `${c.name}/env/${name}`,
         container: c.name,
         message: `container ${c.name}: env ${name} holds a credential in plain text (${what})`,
-        details: { field: `env ${name}` },
+        details: { field: `env.${name}` },
       });
     }
-    const args = [...(c.command ?? []), ...(c.args ?? [])].map((a: unknown) => String(a));
-    for (let i = 0; i < args.length; i++) {
-      let what = credentialFormat(args[i]);
-      const flag = /^--?([A-Za-z][A-Za-z0-9_.-]*)$/.exec(args[i]);
-      if (!what && flag && i + 1 < args.length && isCredentialName(flag[1])) {
-        const next = args[i + 1];
-        if (!next.startsWith("-") && isCredentialValue(next)) what = `flag ${args[i]}`;
+    // Keyed by the kind of credential, not the position: inserting an
+    // argument does not resolve the finding and open a new one.
+    for (const [field, list] of [
+      ["command", c.command ?? []],
+      ["args", c.args ?? []],
+    ] as [string, unknown[]][]) {
+      const args = list.map((a) => String(a));
+      for (let i = 0; i < args.length; i++) {
+        let what = credentialFormat(args[i]);
+        const flag = /^--?([A-Za-z][A-Za-z0-9_.-]*)$/.exec(args[i]);
+        if (!what && flag && i + 1 < args.length && isCredentialName(flag[1])) {
+          const next = args[i + 1];
+          if (!next.startsWith("-") && isCredentialValue(next)) what = `flag ${args[i]}`;
+        }
+        if (!what) continue;
+        findings.push({
+          key: `${c.name}/${field}/${what}`,
+          container: c.name,
+          message: `container ${c.name}: ${field} holds a credential in plain text (${what})`,
+          details: { field: `${field}[${i}]` },
+        });
       }
-      if (!what) continue;
-      findings.push({
-        key: `${c.name}/args/${i}`,
-        container: c.name,
-        message: `container ${c.name}: an argument holds a credential in plain text (${what})`,
-        details: { field: `command/args[${i}]` },
-      });
     }
   }
   return findings;
