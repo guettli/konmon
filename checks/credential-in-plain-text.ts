@@ -2,7 +2,7 @@
 // workloads: env values and command line flags with a credential name, and
 // credentials with an unmistakable format in env, args and command.
 //
-// Credential names: CATTLE_TOKEN, DB_PASSWORD, dbPassword, API_KEY, and
+// Credential names: API_TOKEN, DB_PASSWORD, dbPassword, API_KEY, and
 // flags like --password=... or --password VALUE. A name ends in TOKEN,
 // PASSWORD, PASSWD, PASS, SECRET, APIKEY, PASSPHRASE, or API_KEY,
 // ACCESS_KEY, PRIVATE_KEY, SECRET_KEY, AUTH_KEY, MASTER_KEY,
