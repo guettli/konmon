@@ -519,7 +519,7 @@ func TestOpenPurgeAfterInterruptedPurge(t *testing.T) {
 	for _, q := range []string{
 		`DELETE FROM revisions WHERE uid LIKE 'uid-token-%'`,
 		`DELETE FROM objects WHERE resource = 'tokens'`,
-		`DELETE FROM purges`,
+		`INSERT OR REPLACE INTO purges (name, done_at) VALUES ('` + purgeName + `-pending', 0)`,
 	} {
 		if _, err := raw.ExecContext(context.Background(), q); err != nil {
 			t.Fatal(err)
@@ -537,5 +537,46 @@ func TestOpenPurgeAfterInterruptedPurge(t *testing.T) {
 	_ = s.Close()
 	if fileHolds(t, path, value) {
 		t.Error("the database still holds a copy of the token")
+	}
+}
+
+func TestOpenWithoutTokensDoesNotVacuum(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "konmon.db")
+	s, err := Open(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	update(t, s, func(tx *Tx) error {
+		_, err := tx.UpsertObject(podRef, "1", "h", []byte(`{"kind":"Pod"}`), true, t0)
+		return err
+	})
+	if _, err := s.db.ExecContext(context.Background(), `DELETE FROM purges`); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+
+	// A reader blocks a checkpoint: Open must not need one.
+	r, err := OpenExisting(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close() }()
+	tx, err := r.db.BeginTx(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var n int
+	if err := tx.QueryRowContext(context.Background(), `SELECT count(*) FROM objects`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err = Open(context.Background(), path)
+	if err != nil {
+		t.Fatalf("Open of a database without tokens: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+	if done := countRows(t, s, `SELECT count(*) FROM purges WHERE name = '`+purgeName+`'`); done != 1 {
+		t.Fatalf("purge not recorded: %d", done)
 	}
 }

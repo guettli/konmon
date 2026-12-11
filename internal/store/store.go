@@ -263,12 +263,11 @@ CREATE TABLE IF NOT EXISTS purges (
 // purgeCredentials deletes the stored objects and revisions of
 // purgedTypes. Deleting is not enough: SQLite leaves deleted rows, and
 // every older version of an updated row, in free pages of the file. So it
-// runs VACUUM, which rewrites the file (once per database, also without
-// such rows: an interrupted purge leaves copies without rows), and a
-// checkpoint which truncates the WAL. A checkpoint blocked by a reader is
-// an error: konmon run exits and the purge runs again at the next start.
-// It runs until it is recorded in purges, and again whenever such rows
-// exist, e.g. after a rollback to an older konmon. Findings stay: a
+// runs VACUUM, which rewrites the file, and a checkpoint which truncates
+// the WAL; only if there were such rows, or a purge was interrupted after
+// its delete (the pending row in purges). A checkpoint blocked by a reader
+// is an error: konmon run exits and the purge runs again at the next
+// start. A database without such rows is only recorded. Findings stay: a
 // finding holds no object.
 func (s *Store) purgeCredentials(ctx context.Context) error {
 	conn, err := s.db.Conn(ctx)
@@ -279,8 +278,12 @@ func (s *Store) purgeCredentials(ctx context.Context) error {
 	if _, err := conn.ExecContext(ctx, purgesSQL); err != nil {
 		return fmt.Errorf("create purges table: %w", err)
 	}
-	var done int
-	if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM purges WHERE name = ?`, purgeName).Scan(&done); err != nil {
+	pending := purgeName + "-pending"
+	var done, isPending int
+	err = conn.QueryRowContext(ctx, `SELECT
+		(SELECT count(*) FROM purges WHERE name = ?),
+		(SELECT count(*) FROM purges WHERE name = ?)`, purgeName, pending).Scan(&done, &isPending)
+	if err != nil {
 		return fmt.Errorf("read purges: %w", err)
 	}
 	rows := 0
@@ -293,10 +296,17 @@ func (s *Store) purgeCredentials(ctx context.Context) error {
 		}
 		rows += n
 	}
-	if done > 0 && rows == 0 {
-		return nil
+	now := time.Now().Unix()
+	if rows == 0 && isPending == 0 {
+		// Nothing was ever deleted: no VACUUM, which rewrites the whole file.
+		if done == 0 {
+			_, err = conn.ExecContext(ctx, `INSERT INTO purges (name, done_at) VALUES (?, ?)`, purgeName, now)
+		}
+		return err
 	}
 	if rows > 0 {
+		// The pending row is written with the delete: a purge interrupted
+		// before VACUUM runs again at the next start.
 		tx, err := conn.BeginTx(ctx, nil)
 		if err != nil {
 			return err
@@ -312,12 +322,14 @@ func (s *Store) purgeCredentials(ctx context.Context) error {
 				}
 			}
 		}
+		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO purges (name, done_at) VALUES (?, ?)`, pending, now); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("purge Rancher tokens: %w", err)
+		}
 		if err := tx.Commit(); err != nil {
 			return fmt.Errorf("purge Rancher tokens: %w", err)
 		}
 	}
-	// Always, until the purge is recorded: a purge interrupted after the
-	// delete left the copies in free pages, without rows to count.
 	if _, err := conn.ExecContext(ctx, "VACUUM"); err != nil {
 		return fmt.Errorf("purge Rancher tokens: vacuum (needs free space of about twice the database): %w", err)
 	}
@@ -330,8 +342,19 @@ func (s *Store) purgeCredentials(ctx context.Context) error {
 		return errors.New("purge Rancher tokens: the checkpoint is blocked by another reader of the database " +
 			"(konmon query, findings, history or volumes with --db): stop it; the purge runs again at the next start")
 	}
-	_, err = conn.ExecContext(ctx, `INSERT OR REPLACE INTO purges (name, done_at) VALUES (?, ?)`, purgeName, time.Now().Unix())
-	return err
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM purges WHERE name = ?`, pending); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO purges (name, done_at) VALUES (?, ?)`, purgeName, now); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return tx.Commit()
 }
 
 // Close closes the database.
