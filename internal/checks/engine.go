@@ -206,6 +206,17 @@ func (e *Engine) UsesNodeBoots() bool {
 	return false
 }
 
+// UsesAPIServerReadyz reports whether a check needs the readiness of the
+// API servers (Snapshot.SetAPIServerReadyz).
+func (e *Engine) UsesAPIServerReadyz() bool {
+	for _, d := range e.defs {
+		if d.uses("apiserver-readyz") {
+			return true
+		}
+	}
+	return false
+}
+
 // UsesServerVersion reports whether a check needs the versions of the API
 // servers (Snapshot.SetServerVersions).
 func (e *Engine) UsesServerVersion() bool {

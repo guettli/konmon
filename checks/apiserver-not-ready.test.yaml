@@ -1,0 +1,50 @@
+check: apiserver-not-ready
+cases:
+  - name: ready
+    resource: services
+    apiserverReadyz: { reads: 3, failedReads: 0, failed: [] }
+    object:
+      metadata: { name: kubernetes, namespace: default }
+    expect: []
+
+  - name: etcd fails on every read
+    resource: services
+    apiserverReadyz:
+      reads: 3
+      failedReads: 3
+      failed: [{ name: etcd, message: reason withheld }, { name: etcd-readiness, message: reason withheld }]
+    object:
+      metadata: { name: kubernetes, namespace: default }
+    expect:
+      - message: "the API server is not ready, failing: etcd, etcd-readiness"
+        severity: critical
+        details: { failed: "etcd,etcd-readiness", etcd: reason withheld, etcd-readiness: reason withheld }
+
+  - name: one of several API servers
+    resource: services
+    apiserverReadyz:
+      reads: 3
+      failedReads: 1
+      failed: [{ name: shutdown, message: "" }]
+    object:
+      metadata: { name: kubernetes, namespace: default }
+    expect:
+      - message: "the API server is not ready, failing: shutdown (1 of 3 reads: one of several API servers?)"
+        severity: warning
+        details: { failed: shutdown }
+
+  - name: other Services are not checked
+    resource: services
+    apiserverReadyz:
+      reads: 1
+      failedReads: 1
+      failed: [{ name: etcd, message: reason withheld }]
+    object:
+      metadata: { name: kubernetes, namespace: other }
+    expect: []
+
+  - name: readiness not known
+    resource: services
+    object:
+      metadata: { name: kubernetes, namespace: default }
+    expectError: not known

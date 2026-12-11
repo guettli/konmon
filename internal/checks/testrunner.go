@@ -103,6 +103,9 @@ type TestCase struct {
 	NodeReboots map[string][]time.Time `json:"nodeReboots"`
 	// NodeRebootsFailed: they could not be read (ctx.nodeReboots throws).
 	NodeRebootsFailed bool `json:"nodeRebootsFailed"`
+	// APIServerReadyz: what ctx.apiserverReadyz returns (time: now);
+	// without it, it throws.
+	APIServerReadyz *APIServerReadyz `json:"apiserverReadyz"`
 	// NodeDisk is what ctx.nodeDisk returns for the object (a Node).
 	// Without it, the stats are not collected yet (ctx.nodeDisk throws);
 	// use {} for "no stats". NodeDiskIncomplete: some kubelet could not be
@@ -258,6 +261,11 @@ func (e *Engine) runCase(def *Definition, tc *TestCase) error {
 	snap.SetServerVersions(tc.ServerVersions)
 	if tc.NodeReboots != nil {
 		snap.SetNodeReboots(tc.NodeReboots)
+	}
+	if tc.APIServerReadyz != nil {
+		r := *tc.APIServerReadyz
+		r.Time = now
+		snap.SetAPIServerReadyz(&r)
 	}
 	if tc.NodeRebootsFailed {
 		snap.SetNodeRebootsFailed()

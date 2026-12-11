@@ -48,6 +48,8 @@ type Snapshot struct {
 	// nodeReboots: see SetNodeReboots; nil if not known.
 	nodeReboots       map[string][]time.Time
 	nodeRebootsFailed bool
+	// apiserverReadyz: see SetAPIServerReadyz; nil if not known.
+	apiserverReadyz *APIServerReadyz
 }
 
 type nameKey struct {

@@ -30,6 +30,7 @@ import (
 	"k8s.io/klog/v2"
 
 	"github.com/guettli/konmon/internal/alertmanager"
+	"github.com/guettli/konmon/internal/apihealth"
 	"github.com/guettli/konmon/internal/checks"
 	"github.com/guettli/konmon/internal/credentials"
 	"github.com/guettli/konmon/internal/monitor"
@@ -375,6 +376,11 @@ func run(ctx context.Context) error {
 		}
 	}
 
+	var readyz *apihealth.Collector
+	if engine.UsesAPIServerReadyz() {
+		readyz = &apihealth.Collector{Client: disc.RESTClient(), MaxAge: 3*readyzInterval + time.Minute}
+	}
+
 	var containers *usage.Latest
 	if engine.UsesContainerUsage() && runOpts.usageInterval > 0 {
 		containers = &usage.Latest{MaxAge: 3*runOpts.usageInterval + time.Minute}
@@ -423,6 +429,7 @@ func run(ctx context.Context) error {
 		ContainerUsage:    containerUsageFunc(containers),
 		Credentials:       credentialsFunc(secrets),
 		ServerVersions:    watcher.ServerVersions,
+		APIServerReadyz:   readyzFunc(readyz),
 		StoreRevisions: func(gr schema.GroupResource) bool {
 			return runOpts.revisions && !noRevisions(gr)
 		},
@@ -464,6 +471,9 @@ func run(ctx context.Context) error {
 	}
 	if secrets != nil {
 		g.Go(func() error { return collectCredentials(ctx, secrets, runOpts.credentialsInterval, log) })
+	}
+	if readyz != nil {
+		g.Go(func() error { return collectReadyz(ctx, readyz, readyzInterval, log) })
 	}
 	if runOpts.listen != "" {
 		var vf volumeFailures

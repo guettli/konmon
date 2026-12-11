@@ -22,6 +22,7 @@ import (
 	"k8s.io/client-go/metadata"
 	"k8s.io/klog/v2"
 
+	"github.com/guettli/konmon/internal/apihealth"
 	"github.com/guettli/konmon/internal/checks"
 	"github.com/guettli/konmon/internal/credentials"
 	"github.com/guettli/konmon/internal/monitor"
@@ -290,6 +291,13 @@ func runChecks(ctx context.Context, o *checkOptions, only []string) (*checkRun, 
 			return nil
 		}(); err != nil {
 			log.Warn("cannot read the reboots of Nodes from the database", "err", err)
+		}
+	}
+	if engine.UsesAPIServerReadyz() {
+		if r, err := apihealth.ReadAll(ctx, disc.RESTClient(), time.Now()); err == nil {
+			snap.SetAPIServerReadyz(r)
+		} else {
+			log.Warn("cannot read the readiness of the API server (/readyz)", "err", err)
 		}
 	}
 	if engine.UsesServerVersion() {
