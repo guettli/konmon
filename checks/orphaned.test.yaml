@@ -608,3 +608,194 @@ cases:
       metadata: {name: kubernetes, namespace: app}
     expect:
       - {message: not managed by a controller or GitOps tool}
+  - name: Helm release of an RKE2 HelmChart, cluster-scoped
+    resource: customresourcedefinitions.apiextensions.k8s.io
+    object:
+      kind: CustomResourceDefinition
+      metadata:
+        name: ippools.crd.projectcalico.org
+        annotations: {meta.helm.sh/release-name: rke2-canal, meta.helm.sh/release-namespace: kube-system}
+    related:
+      - resource: helmcharts.helm.cattle.io
+        object:
+          kind: HelmChart
+          metadata: {name: rke2-canal, namespace: kube-system}
+    expect: []
+  - name: Helm release of a HelmChart with targetNamespace
+    resource: deployments.apps
+    object:
+      kind: Deployment
+      metadata:
+        name: metallb-controller
+        namespace: metallb
+        annotations: {meta.helm.sh/release-name: metallb, meta.helm.sh/release-namespace: metallb}
+    related:
+      - resource: helmcharts.helm.cattle.io
+        object:
+          kind: HelmChart
+          metadata: {name: metallb, namespace: kube-system}
+          spec: {targetNamespace: metallb}
+    expect: []
+  - name: plain helm install while HelmCharts of other releases exist
+    resource: deployments.apps
+    object:
+      kind: Deployment
+      metadata:
+        name: metallb-controller
+        namespace: metallb
+        annotations: {meta.helm.sh/release-name: metallb, meta.helm.sh/release-namespace: metallb}
+    related:
+      - resource: helmcharts.helm.cattle.io
+        object:
+          kind: HelmChart
+          metadata: {name: metallb, namespace: kube-system}
+    expect:
+      - {message: "not managed by a controller or GitOps tool; likely: helm release metallb/metallb"}
+  - name: RKE2 bootstrap ClusterRoleBinding
+    resource: clusterrolebindings.rbac.authorization.k8s.io
+    object:
+      kind: ClusterRoleBinding
+      metadata: {name: kube-apiserver-kubelet-admin}
+    expect: []
+  - name: RKE2 CIS NetworkPolicy in default
+    resource: networkpolicies.networking.k8s.io
+    object:
+      kind: NetworkPolicy
+      metadata: {name: rke2-flannel-host-networking, namespace: default}
+    expect: []
+  - name: NetworkPolicy named like RKE2's in an app namespace
+    resource: networkpolicies.networking.k8s.io
+    object:
+      kind: NetworkPolicy
+      metadata: {name: default-network-policy, namespace: app}
+    expect:
+      - {message: not managed by a controller or GitOps tool}
+  - name: Calico default IPPool
+    resource: ippools.crd.projectcalico.org
+    object:
+      kind: IPPool
+      metadata: {name: default-ipv4-ippool}
+    expect: []
+  - name: Calico IPPool made by hand
+    resource: ippools.crd.projectcalico.org
+    object:
+      kind: IPPool
+      metadata: {name: extra}
+    expect:
+      - {message: not managed by a controller or GitOps tool}
+  - name: ClusterRole of argocd cluster add
+    resource: clusterroles.rbac.authorization.k8s.io
+    object:
+      kind: ClusterRole
+      metadata: {name: argocd-manager-role}
+    expect: []
+  - name: leader-election ConfigMap
+    resource: configmaps
+    object:
+      kind: ConfigMap
+      metadata:
+        name: my-operator-lock
+        namespace: app
+        annotations: {control-plane.alpha.kubernetes.io/leader: '{"holderIdentity":"x"}'}
+    expect: []
+  - name: istiod's CA Secret
+    resource: secrets
+    available: [gateways.networking.istio.io]
+    object:
+      kind: Secret
+      metadata: {name: istio-ca-secret, namespace: istio-system}
+    expect: []
+  - name: istiod's leader ConfigMap
+    resource: configmaps
+    object:
+      kind: ConfigMap
+      metadata:
+        name: istio-leader
+        namespace: istio-system
+        annotations: {control-plane.alpha.kubernetes.io/leader: '{"holderIdentity":"istiod-1"}'}
+    expect: []
+  - name: istio-ca-secret without Istio
+    resource: secrets
+    object:
+      kind: Secret
+      metadata: {name: istio-ca-secret, namespace: istio-system}
+    expect:
+      - {message: not managed by a controller or GitOps tool}
+  - name: HelmChart applied by hand does not make its release managed
+    resource: deployments.apps
+    object:
+      kind: Deployment
+      metadata:
+        name: web
+        namespace: app
+        annotations: {meta.helm.sh/release-name: web, meta.helm.sh/release-namespace: app}
+    related:
+      - resource: helmcharts.helm.cattle.io
+        object:
+          kind: HelmChart
+          metadata: {name: web, namespace: app}
+    expect:
+      - {message: "not managed by a controller or GitOps tool; likely: helm release app/web"}
+  - name: HelmChart from GitOps makes its release managed
+    resource: deployments.apps
+    object:
+      kind: Deployment
+      metadata:
+        name: web
+        namespace: app
+        annotations: {meta.helm.sh/release-name: web, meta.helm.sh/release-namespace: app}
+    related:
+      - resource: helmcharts.helm.cattle.io
+        object:
+          kind: HelmChart
+          metadata: {name: web, namespace: app, annotations: {argocd.argoproj.io/tracking-id: "apps:helm.cattle.io/HelmChart:app/web"}}
+    expect: []
+  - name: unmanaged HelmChart does not make its release managed
+    resource: deployments.apps
+    object:
+      kind: Deployment
+      metadata:
+        name: metallb-controller
+        namespace: metallb
+        annotations: {meta.helm.sh/release-name: metallb, meta.helm.sh/release-namespace: metallb}
+    related:
+      - resource: helmcharts.helm.cattle.io
+        object:
+          kind: HelmChart
+          metadata: {name: metallb, namespace: kube-system, annotations: {helmcharts.helm.cattle.io/unmanaged: "true"}}
+          spec: {targetNamespace: metallb}
+    expect:
+      - {message: "not managed by a controller or GitOps tool; likely: helm release metallb/metallb"}
+  - name: RoleBinding named like RKE2's bootstrap RBAC
+    resource: rolebindings.rbac.authorization.k8s.io
+    object:
+      kind: RoleBinding
+      metadata: {name: rke2-cloud-controller-manager, namespace: app}
+    expect:
+      - {message: not managed by a controller or GitOps tool}
+  - name: RKE2 bootstrapping label
+    resource: clusterroles.rbac.authorization.k8s.io
+    object:
+      kind: ClusterRole
+      metadata: {name: rke2-new-role, labels: {rke2.io/bootstrapping: rbac-defaults}}
+    expect: []
+  - name: Calico default BGPConfiguration
+    resource: bgpconfigurations.crd.projectcalico.org
+    object:
+      kind: BGPConfiguration
+      metadata: {name: default}
+    expect: []
+  - name: Calico IPAM block
+    resource: ipamblocks.crd.projectcalico.org
+    object:
+      kind: IPAMBlock
+      metadata: {name: 10-42-0-0-26}
+    expect: []
+  - name: Istio leader name without the annotation
+    resource: configmaps
+    available: [gateways.networking.istio.io]
+    object:
+      kind: ConfigMap
+      metadata: {name: istio-leader, namespace: app}
+    expect:
+      - {message: not managed by a controller or GitOps tool}
