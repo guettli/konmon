@@ -9,10 +9,13 @@
 // another cluster and apply to this one, and no object shows whether it is
 // still active, so its marks always count (a stale one, of a deleted
 // Application or an uninstalled tool, hides an orphan); was created by the
-// control plane, the kubelet or the distribution; or is reconciled by an
-// operator which sets no ownerReference (a label in the domain of an
-// installed operator's API group, cert-manager Secrets, GitOps
-// credentials, kinds on the skip list).
+// control plane, the kubelet or the distribution (RKE2's bootstrap RBAC and
+// NetworkPolicies, Calico's defaults, what `argocd cluster add` creates);
+// belongs to a Helm release of a HelmChart (the helm-controller of k3s and
+// RKE2; a plain helm install is reported); or is reconciled by an operator
+// which sets no ownerReference (a label in the domain of an installed
+// operator's API group, cert-manager Secrets, GitOps credentials,
+// leader-election ConfigMaps, istiod's state, kinds on the skip list).
 // A Pod or Job without owner is only reported once it is older than
 // maxDebugPodAge: `kubectl run` for debugging is fine for a while.
 //
@@ -303,6 +306,42 @@ function rancherOwned(labels: Labels): string | null {
   return null;
 }
 
+// RBAC objects which RKE2 creates at bootstrap, without label.
+const rke2RBAC = new Set([
+  "kube-apiserver-kubelet-admin",
+  "rke2-cloud-controller-manager",
+  "rke2-cloud-controller-manager-auth-delegator",
+]);
+
+// NetworkPolicies of RKE2's CIS profile, in kube-system, kube-public and
+// default.
+const rke2NetworkPolicies = new Set(["default-network-policy", "rke2-flannel-host-networking"]);
+
+// Objects calico-node and calico-kube-controllers create at start, by
+// "Kind/name".
+const calicoDefaults = new Set([
+  "ClusterInformation/default",
+  "FelixConfiguration/default",
+  "KubeControllersConfiguration/default",
+  "IPPool/default-ipv4-ippool",
+  "IPPool/default-ipv6-ippool",
+]);
+
+// What `argocd cluster add` creates in the cluster Argo CD deploys to (the
+// ServiceAccount and its token are in kube-system).
+const argocdClusterAdd = new Set(["ClusterRole/argocd-manager-role", "ClusterRoleBinding/argocd-manager-role-binding"]);
+
+// State istiod keeps in its namespace: leader-election ConfigMaps and its
+// self-signed CA.
+const istiodState = new Set([
+  "ConfigMap/istio-leader",
+  "ConfigMap/istio-namespace-controller-election",
+  "ConfigMap/istio-ip-autoallocate",
+  "ConfigMap/istio-gateway-deployment-default",
+  "ConfigMap/istio-gateway-status-leader",
+  "Secret/istio-ca-secret",
+]);
+
 // Created by the control plane, the kubelet or the distribution.
 function kubeInternal(obj: KubeObject, group: string): boolean {
   const { name, namespace = "" } = obj.metadata;
@@ -313,6 +352,15 @@ function kubeInternal(obj: KubeObject, group: string): boolean {
   // k3s bootstrap: the roots the deploy controller applies from disk.
   if (group === "flowcontrol.apiserver.k8s.io" || group === "k3s.cattle.io" || group === "helm.cattle.io") {
     return true;
+  }
+  if ((group === "crd.projectcalico.org" || group === "projectcalico.org") && calicoDefaults.has(`${kind}/${name}`)) {
+    return true;
+  }
+  if (group === "rbac.authorization.k8s.io" && (rke2RBAC.has(name) || argocdClusterAdd.has(`${kind}/${name}`))) {
+    return true;
+  }
+  if (kind === "NetworkPolicy" && group === "networking.k8s.io" && namespace === "default") {
+    return rke2NetworkPolicies.has(name);
   }
   switch (kind) {
     case "Node":
@@ -371,6 +419,25 @@ function fluxCredential(secret: KubeObject, ctx: Context<Params>, fluxTypes: str
   return false;
 }
 
+// The lock of client-go's leader election in a ConfigMap.
+const leaderAnnotation = "control-plane.alpha.kubernetes.io/leader";
+
+const helmCharts = "helmcharts.helm.cattle.io";
+
+// Part of a Helm release which the helm-controller of k3s and RKE2 installs
+// from a HelmChart: same name, installed into spec.targetNamespace or the
+// HelmChart's namespace (the RKE2 system charts, rke2-canal and the like).
+// A plain helm install is not.
+function helmChartRelease(obj: KubeObject, ctx: Context<Params>): boolean {
+  const annotations: Labels = obj.metadata.annotations ?? {};
+  const release = annotations["meta.helm.sh/release-name"];
+  if (!release || !ctx.has(helmCharts)) return false;
+  const releaseNamespace = annotations["meta.helm.sh/release-namespace"] ?? obj.metadata.namespace;
+  return ctx
+    .list(helmCharts)
+    .some((c) => c.metadata.name === release && (c.spec?.targetNamespace || c.metadata.namespace) === releaseNamespace);
+}
+
 // Reconciled by an operator which sets no ownerReference.
 function operatorOwned(obj: KubeObject, group: string, ctx: Context<Params>, cl: Cluster): boolean {
   const labels: Labels = obj.metadata.labels ?? {};
@@ -386,6 +453,9 @@ function operatorOwned(obj: KubeObject, group: string, ctx: Context<Params>, cl:
   if (group === "rbac.authorization.k8s.io" && cl.rancher && rancherOwned(labels)) {
     return true;
   }
+  if (group === "" && kind === "ConfigMap" && leaderAnnotation in (obj.metadata.annotations ?? {})) return true;
+  if (group === "" && cl.istio && istiodState.has(`${kind}/${obj.metadata.name}`)) return true;
+  if (helmChartRelease(obj, ctx)) return true;
   return operatorLabel(labels, cl) !== null;
 }
 
@@ -426,6 +496,7 @@ type Cluster = {
   // The tools whose marks count.
   managers: typeof managers;
   rancher: boolean;
+  istio: boolean;
   // The types of Flux which reference Secrets.
   fluxTypes: string[];
   // Whether a label domain belongs to an installed operator's API group,
@@ -444,6 +515,7 @@ function cluster(resources: string[]): Cluster {
       resources,
       managers: managers.filter((m) => !m.requires || groups.has(m.requires)),
       rancher: rancherGroups.some((g) => groups.has(g)),
+      istio: groups.has("networking.istio.io"),
       fluxTypes: resources.filter((r) =>
         ["source.toolkit.fluxcd.io", "kustomize.toolkit.fluxcd.io"].includes(groupOf(r)),
       ),
@@ -476,6 +548,8 @@ export default defineCheck<Params>({
     resources: ["*", "secrets"],
     exclude: ["events", "events.events.k8s.io", "bindings"],
   },
+  // Re-evaluate when a HelmChart changes (helmChartRelease).
+  reads: [helmCharts],
   params: {
     // A Pod or Job without owner younger than this is not reported.
     maxDebugPodAge: "2h",
