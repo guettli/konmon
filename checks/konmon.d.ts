@@ -203,6 +203,14 @@ declare module "konmon" {
      */
     serverVersions(): string[];
     /**
+     * The readiness of the API server konmon is connected to, from
+     * /readyz?verbose: its failing items (e.g. {name: "etcd", message:
+     * "reason withheld"}), none if it is ready. Throws if not known (yet):
+     * the previous findings of the object stay. Needs uses:
+     * ["apiserver-readyz"].
+     */
+    apiserverReadyz(): { time: Date; failed: { name: string; message: string }[] };
+    /**
      * When konmon saw the Node (by name) come back with a new boot ID
      * (status.nodeInfo.bootID): its reboots, oldest first, as far back as
      * the database keeps them; [] if none was seen. null if not known
@@ -289,7 +297,15 @@ declare module "konmon" {
      * are metadata only (apiVersion, kind, metadata; no data).
      */
     reads?: string[];
-    uses?: ("history" | "volume-stats" | "container-usage" | "credentials" | "server-version" | "node-boots")[];
+    uses?: (
+      | "history"
+      | "volume-stats"
+      | "container-usage"
+      | "credentials"
+      | "server-version"
+      | "node-boots"
+      | "apiserver-readyz"
+    )[];
     /**
      * How long a finding must be open before it fires, for this check;
      * default: konmon's --for (2m). For states which are normal for a

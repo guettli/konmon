@@ -211,6 +211,30 @@ func (rt *jsRuntime) newContextBase(lc *loadedCheck) *goja.Object {
 		rt.freeze(a)
 		return a
 	})
+	rt.set(ctx, "apiserverReadyz", func() goja.Value {
+		if !lc.def.uses("apiserver-readyz") {
+			panic(vm.NewTypeError(fmt.Sprintf("check %s uses ctx.apiserverReadyz but does not declare uses: [\"apiserver-readyz\"]", lc.def.Name)))
+		}
+		r := rt.snap.apiserverReadyz
+		if r == nil {
+			rt.throwUncovered(errors.New("the readiness of the API server is not known (yet)"))
+		}
+		failed := make([]any, 0, len(r.Failed))
+		for _, f := range r.Failed {
+			o := vm.NewObject()
+			rt.set(o, "name", f.Name)
+			rt.set(o, "message", f.Message)
+			rt.freeze(o)
+			failed = append(failed, o)
+		}
+		fa := vm.NewArray(failed...)
+		rt.freeze(fa)
+		o := vm.NewObject()
+		rt.set(o, "time", rt.newDate(r.Time))
+		rt.set(o, "failed", fa)
+		rt.freeze(o)
+		return o
+	})
 	rt.set(ctx, "has", func(resource string) bool {
 		gr := rt.resource(lc, resource)
 		if err := rt.snap.pendingErr(gr); err != nil {

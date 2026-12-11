@@ -81,6 +81,9 @@ type Config struct {
 	// ServerVersions returns the versions of the API servers seen recently
 	// (see checks.Snapshot.SetServerVersions); none if not known yet.
 	ServerVersions func() []string
+	// APIServerReadyz returns the readiness of the API servers (see
+	// checks.Snapshot.SetAPIServerReadyz); nil if not known.
+	APIServerReadyz func(now time.Time) *checks.APIServerReadyz
 	// For is how long a finding must be open before it fires.
 	For time.Duration
 	// EvalInterval is the time between two evaluations.
@@ -475,6 +478,9 @@ func (m *Monitor) Evaluate(ctx context.Context, now time.Time) error {
 	}
 	if m.cfg.ServerVersions != nil {
 		snap.SetServerVersions(m.cfg.ServerVersions())
+	}
+	if m.cfg.APIServerReadyz != nil {
+		snap.SetAPIServerReadyz(m.cfg.APIServerReadyz(now))
 	}
 	if m.cfg.Credentials != nil {
 		if c, complete := m.cfg.Credentials(now); c != nil {

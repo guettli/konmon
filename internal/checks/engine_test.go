@@ -1067,3 +1067,22 @@ export default defineCheck({
 		t.Errorf("findings: %+v, want message %q", res.Findings, want)
 	}
 }
+
+func TestAPIServerReadyzNeedsUses(t *testing.T) {
+	e := load(t, `
+import { defineCheck } from "konmon";
+export default defineCheck({
+  name: "readyz",
+  match: { resources: ["pods"] },
+  check(obj, ctx) { return ctx.apiserverReadyz().failed.map((f) => ({ message: f.name })); },
+});`)
+	snap := NewSnapshot([]Item{pod("p")}, []schema.GroupVersionResource{podsGVR})
+	snap.SetAPIServerReadyz(&APIServerReadyz{Failed: []ReadyzFailure{{Name: "etcd"}}})
+	res, err := e.Evaluate(context.Background(), snap, nil, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Failures) != 1 || !strings.Contains(res.Failures[0].Err.Error(), `does not declare uses: ["apiserver-readyz"]`) {
+		t.Errorf("failures: %+v", res.Failures)
+	}
+}
