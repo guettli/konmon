@@ -186,7 +186,7 @@ echo "--- the running konmon recorded it"
 for i in $(seq 1 30); do
   out=$(kubectl --context "$ctx" -n konmon exec deploy/konmon -- /konmon findings --db /data/konmon.db || true)
   missing=""
-  for e in "pod-container-waiting.*broken" "${expected[@]}"; do
+  for e in "e2e pods broken-.*pod-container-waiting" "${expected[@]}"; do
     grep -q "$e" <<<"$out" || missing="$missing; $e"
   done
   if [ -z "$missing" ]; then
