@@ -16,13 +16,6 @@ cases:
       data: {key: dmFsdWU=}
     expect:
       - {message: not managed by a controller or GitOps tool}
-  - name: Flux label while Flux is not installed (stale)
-    resource: configmaps
-    object:
-      kind: ConfigMap
-      metadata: {name: settings, namespace: app, labels: {kustomize.toolkit.fluxcd.io/name: app}}
-    expect:
-      - {message: "not managed by a controller or GitOps tool; likely: flux kustomization app"}
   - name: plain helm install, with hints
     resource: deployments.apps
     object:
@@ -89,16 +82,14 @@ cases:
         namespace: app
         ownerReferences: [{apiVersion: apps/v1, kind: Deployment, name: web, uid: u1}]
     expect: []
-  - name: Flux label while Flux is installed
+  - name: Flux label while Flux runs in another cluster
     resource: configmaps
-    available: [kustomizations.kustomize.toolkit.fluxcd.io]
     object:
       kind: ConfigMap
       metadata: {name: settings, namespace: app, labels: {kustomize.toolkit.fluxcd.io/name: app}}
     expect: []
   - name: Argo CD tracking annotation
     resource: services
-    available: [applications.argoproj.io]
     object:
       kind: Service
       metadata: {name: web, namespace: app, annotations: {argocd.argoproj.io/tracking-id: "web:/Service:app/web"}}
@@ -516,16 +507,14 @@ cases:
         annotations: {field.cattle.io/creatorId: user-1}
     expect:
       - {message: "not managed by a controller or GitOps tool; likely: rancher UI/API (norman) by user-1"}
-  - name: Fleet label while Fleet is installed
+  - name: Fleet label while Fleet runs in another cluster
     resource: configmaps
-    available: [bundles.fleet.cattle.io]
     object:
       kind: ConfigMap
       metadata: {name: x, namespace: app, labels: {fleet.cattle.io/bundle-name: apps}}
     expect: []
-  - name: Flux detected by its helm controller alone
+  - name: Flux helm-controller label
     resource: configmaps
-    available: [helmreleases.helm.toolkit.fluxcd.io]
     object:
       kind: ConfigMap
       metadata: {name: x, namespace: app, labels: {helm.toolkit.fluxcd.io/name: web}}
@@ -560,7 +549,7 @@ cases:
       kind: ConfigMap
       metadata: {name: x, namespace: app, labels: {argocd.argoproj.io/instance: shop}}
     expect: []
-  - name: hint of kapp while it is not installed
+  - name: kapp label is only a hint
     resource: configmaps
     object:
       kind: ConfigMap
