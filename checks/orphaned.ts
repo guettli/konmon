@@ -16,7 +16,8 @@
 // A Pod or Job without owner is only reported once it is older than
 // maxDebugPodAge: `kubectl run` for debugging is fine for a while.
 //
-// Unlike korphan: an operator counts as installed if konmon watches one of
+// Unlike korphan: the marks of GitOps tools count even if the tool is not
+// in the cluster. An operator counts as installed if konmon watches one of
 // its types (ctx.resources()), not if discovery lists its group. So
 // with RBAC that hides cert-manager's types, or --exclude-resource of all of
 // them, its TLS Secrets are reported. konmon strips managedFields, so there
@@ -72,34 +73,31 @@ const builtinGroups = new Set([
 // objects in these namespaces are recognized by their label first.
 const systemNamespaces = new Set(["kube-system", "kube-public", "kube-node-lease"]);
 
-// How a tool marks what it applies, and how to tell it is installed. The
-// marks of GitOps tools count without their types in the cluster (they may
-// run in another cluster).
-const managers: { name: string; labels: string[]; annotations: string[]; installed(groups: Set<string>): boolean }[] = [
+// How a tool marks what it applies. The marks count whether or not the
+// tool's types are in the cluster (a GitOps tool may run in another
+// cluster), unless the tool has requires: the API group it needs here.
+const managers: { name: string; labels: string[]; annotations: string[]; requires?: string }[] = [
   {
     name: "flux",
     labels: ["kustomize.toolkit.fluxcd.io/name", "helm.toolkit.fluxcd.io/name"],
     annotations: [],
-    installed: () => true,
   },
   {
     name: "argocd",
     labels: ["argocd.argoproj.io/instance"],
     annotations: ["argocd.argoproj.io/tracking-id"],
-    installed: () => true,
   },
   {
     name: "fleet",
     labels: ["fleet.cattle.io/bundle-name"],
     annotations: [],
-    installed: () => true,
   },
   {
     // cert-manager sets no ownerReference on the TLS Secret of a Certificate.
     name: "cert-manager",
     labels: [],
     annotations: ["cert-manager.io/certificate-name"],
-    installed: (g) => g.has("cert-manager.io"),
+    requires: "cert-manager.io",
   },
   {
     // Rancher/Wrangler apply controllers (the k3s deploy and helm
@@ -107,7 +105,6 @@ const managers: { name: string; labels: string[]; annotations: string[]; install
     name: "objectset",
     labels: ["objectset.rio.cattle.io/hash"],
     annotations: [],
-    installed: () => true,
   },
 ];
 
@@ -426,7 +423,8 @@ function hints(obj: KubeObject): string[] {
 // for all calls of an evaluation.
 type Cluster = {
   resources: string[];
-  installed: typeof managers;
+  // The tools whose marks count.
+  managers: typeof managers;
   rancher: boolean;
   // The types of Flux which reference Secrets.
   fluxTypes: string[];
@@ -444,7 +442,7 @@ function cluster(resources: string[]): Cluster {
     const domains = new Map<string, boolean>();
     last = {
       resources,
-      installed: managers.filter((m) => m.installed(groups)),
+      managers: managers.filter((m) => !m.requires || groups.has(m.requires)),
       rancher: rancherGroups.some((g) => groups.has(g)),
       fluxTypes: resources.filter((r) =>
         ["source.toolkit.fluxcd.io", "kustomize.toolkit.fluxcd.io"].includes(groupOf(r)),
@@ -502,7 +500,7 @@ export default defineCheck<Params>({
     if (maxAge === null)
       throw new Error(`param maxDebugPodAge: want a duration like 2h or 1h30m, got ${p.maxDebugPodAge}`);
 
-    for (const m of cl.installed) {
+    for (const m of cl.managers) {
       if (m.labels.some((k) => k in labels) || m.annotations.some((k) => k in annotations)) return [];
     }
     if (p.managerLabels.some((k) => k in labels) || p.managerAnnotations.some((k) => k in annotations)) return [];
