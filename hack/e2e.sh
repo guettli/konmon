@@ -30,6 +30,13 @@ images:
   - name: ghcr.io/guettli/konmon
     newName: konmon
     newTag: e2e
+# Short times, so that the scenarios below are reported within the test.
+patches:
+  - target: {kind: Deployment, name: konmon}
+    patch: |
+      - {op: add, path: /spec/template/spec/containers/0/args/-, value: --credentials-interval=15s}
+      - {op: add, path: /spec/template/spec/containers/0/args/-, value: --check-param=csr-pending.olderThanSeconds=1}
+      - {op: add, path: /spec/template/spec/containers/0/args/-, value: --check-param=helm-release-stuck.pendingSeconds=1}
 YAML
 kubectl --context "$ctx" kustomize "$overlay" | kubectl --context "$ctx" apply -f -
 kubectl --context "$ctx" -n konmon rollout status deploy/konmon --timeout=180s
@@ -45,6 +52,7 @@ fi
 
 echo "--- a healthy cluster has no warning or critical findings"
 kubectl --context "$ctx" delete namespace e2e --ignore-not-found --wait # an earlier run
+kubectl --context "$ctx" delete csr e2e-pending e2e-approved --ignore-not-found
 kubectl --context "$ctx" wait --for=condition=Ready pod --all --all-namespaces --timeout=180s
 ./dist/konmon check --context "$ctx"
 
@@ -113,15 +121,80 @@ for i in $(seq 1 10); do
   sleep 3 # the RoleBinding is new
 done
 
+echo "--- scenarios of csr-pending, helm-release-stuck and tls-host-mismatch"
+# A CertificateSigningRequest nobody approves, and one which is approved,
+# but no signer issues a certificate (example.com signers have none).
+csr=$(openssl req -new -newkey rsa:2048 -nodes -keyout /dev/null -subj /CN=e2e -batch 2>/dev/null | base64 -w0)
+for name in e2e-pending e2e-approved; do
+  kubectl --context "$ctx" apply -f - <<YAML
+apiVersion: certificates.k8s.io/v1
+kind: CertificateSigningRequest
+metadata: {name: $name}
+spec:
+  request: $csr
+  signerName: example.com/$name
+  usages: [client auth]
+YAML
+done
+kubectl --context "$ctx" certificate approve e2e-approved
+# Helm release Secrets (the metadata is what helm-release-stuck reads):
+# stuck in pending-upgrade, failed, and failed but fixed by a newer revision.
+helm_revision() { # release revision status
+  kubectl --context "$ctx" -n e2e create secret generic "sh.helm.release.v1.$1.v$2" --type=helm.sh/release.v1 \
+    --from-literal=release=e2e --dry-run=client -o yaml |
+    kubectl --context "$ctx" label --local -f - -o yaml owner=helm name="$1" version="$2" status="$3" |
+    kubectl --context "$ctx" apply -f -
+}
+helm_revision stuck 1 deployed
+helm_revision stuck 2 pending-upgrade
+helm_revision broken 1 failed
+helm_revision fixed 1 failed
+helm_revision fixed 2 deployed
+# An Ingress whose TLS Secret has a certificate for another host.
+openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=other.example.com \
+  -addext subjectAltName=DNS:other.example.com -keyout dist/e2e-tls.key -out dist/e2e-tls.crt 2>/dev/null
+kubectl --context "$ctx" -n e2e create secret tls web-tls --cert=dist/e2e-tls.crt --key=dist/e2e-tls.key \
+  --dry-run=client -o yaml | kubectl --context "$ctx" apply -f -
+kubectl --context "$ctx" -n e2e create ingress web --rule="web.example.com/*=web:80,tls=web-tls" \
+  --dry-run=client -o yaml | kubectl --context "$ctx" apply -f -
+expected=(
+  "e2e-pending.*not approved (signer example.com/e2e-pending)"
+  "e2e-approved.*approved, but no certificate (signer example.com/e2e-approved)"
+  "sh.helm.release.v1.stuck.v2.*Helm release stuck: revision 2 is pending-upgrade"
+  "sh.helm.release.v1.broken.v1.*Helm release broken: revision 1 failed"
+  "web .*host web.example.com is not covered by the certificate in Secret web-tls"
+)
+sleep 2 # older than olderThanSeconds and pendingSeconds
+set +e
+out=$(./dist/konmon check --context "$ctx" --check-param csr-pending.olderThanSeconds=1 \
+  --check-param helm-release-stuck.pendingSeconds=1 csr-pending helm-release-stuck tls-host-mismatch)
+code=$?
+set -e
+echo "$out"
+for e in "${expected[@]}"; do
+  if ! grep -q "$e" <<<"$out"; then
+    echo "konmon check did not report: $e (exit $code)"
+    exit 1
+  fi
+done
+if [ "$code" != 1 ] || grep -q "Helm release fixed" <<<"$out"; then
+  echo "konmon check: exit $code or a finding too many"
+  exit 1
+fi
+
 echo "--- the running konmon recorded it"
 for i in $(seq 1 30); do
-  out=$(kubectl --context "$ctx" -n konmon exec deploy/konmon -- /konmon findings --db /data/konmon.db -n e2e || true)
-  if grep -q "pod-container-waiting" <<<"$out"; then
+  out=$(kubectl --context "$ctx" -n konmon exec deploy/konmon -- /konmon findings --db /data/konmon.db || true)
+  missing=""
+  for e in "e2e pods broken-.*pod-container-waiting" "${expected[@]}"; do
+    grep -q "$e" <<<"$out" || missing="$missing; $e"
+  done
+  if [ -z "$missing" ]; then
     echo "$out"
     break
   fi
   if [ "$i" = 30 ]; then
-    echo "konmon run did not record the finding:"
+    echo "konmon run did not record$missing:"
     echo "$out"
     kubectl --context "$ctx" -n konmon logs deploy/konmon | tail -30
     exit 1
