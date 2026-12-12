@@ -487,7 +487,8 @@ function helmChartRelease(obj: KubeObject, ctx: Context<Params>, cl: Cluster): b
 }
 
 // The Helm releases ("namespace/name") which Rancher installs and upgrades
-// itself (its system charts), in the cluster Rancher runs in.
+// itself (its system charts), in a cluster with Rancher or its agent
+// (downstream clusters get rancher-webhook).
 const rancherSystemCharts = new Set([
   "cattle-fleet-system/fleet",
   "cattle-fleet-system/fleet-crd",
