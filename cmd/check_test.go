@@ -143,8 +143,17 @@ func TestUncoveredNotes(t *testing.T) {
 		{Check: "gateway-references-missing", Object: "other/r3", Err: errors.New("x"), Uncovered: true}, // outside -n
 		{Check: "conditions", Object: "app/p", Err: errors.New("boom")},                                  // a real failure
 	}
-	got := uncoveredNotes(failures, []string{"app"})
-	want := []string{"check gateway-references-missing for 2 objects, e.g. app/r1: resource gateways only listed"}
+	stats := errors.New("stats missing")
+	failures = append(failures,
+		checks.Failure{Check: "pvc-full-soon", Object: "app/v", Err: stats, Uncovered: true},
+		checks.Failure{Check: "node-disk-almost-full", Object: "/n1", Err: stats, Uncovered: true},
+		checks.Failure{Check: "node-disk-almost-full", Object: "/n2", Err: stats, Uncovered: true},
+	)
+	got := uncoveredNotes(failures, []string{"app", ""})
+	want := []string{
+		"resource gateways only listed: gateway-references-missing (2 objects, e.g. app/r1)",
+		"stats missing: node-disk-almost-full (2 objects, e.g. n1), pvc-full-soon (1 object, e.g. app/v)",
+	}
 	if !slices.Equal(got, want) {
 		t.Errorf("got %q", got)
 	}
@@ -171,12 +180,12 @@ func TestListingNotes(t *testing.T) {
 	if !l.partial() {
 		t.Error("not partial")
 	}
-	got := strings.Join(l.notes([]string{"check x for 1 object"}), "\n")
+	got := strings.Join(l.notes([]string{"cause: x (1 object, e.g. a/b)"}), "\n")
 	want := strings.Join([]string{
 		"Not allowed to list in all namespaces, listed in a, b only: jobs.batch, pods",
 		"Not allowed to list in namespace c: jobs.batch, pods",
 		"Not allowed to list: secrets",
-		"Not checked (not allowed to list): check x for 1 object",
+		"Not checked, cause: x (1 object, e.g. a/b)",
 	}, "\n")
 	if got != want {
 		t.Errorf("notes:\n%s\nwant:\n%s", got, want)
