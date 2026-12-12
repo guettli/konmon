@@ -2,6 +2,7 @@ package checks
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -994,10 +995,10 @@ export default defineCheck({
 	if len(res.Findings) != 1 || res.Findings[0].Name != "a" || len(failed) != 2 {
 		t.Fatalf("findings %+v, failures %+v", res.Findings, res.Failures)
 	}
-	if f := failed["default/b"]; !f.Uncovered || !strings.Contains(f.Err.Error(), "some node could not be asked") {
+	if f := failed["default/b"]; !f.Uncovered || !errors.Is(f.Err, errStatsMissing) {
 		t.Errorf("b: %+v", f)
 	}
-	if f := failed["default/c"]; !f.Uncovered || !strings.Contains(f.Err.Error(), "out of date: the kubelet of node n2") {
+	if f := failed["default/c"]; !f.Uncovered || !strings.HasPrefix(f.Err.Error(), "volume stats of default/") {
 		t.Errorf("c: %+v", f)
 	}
 }

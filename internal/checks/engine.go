@@ -280,9 +280,11 @@ type Failure struct {
 	// Object is namespace/name, for messages.
 	Object string
 	Err    error
-	// Uncovered: the check read a type in a namespace whose objects could
-	// not be listed (RBAC, see Snapshot.SetPartial). That is no problem of
-	// the cluster: no ErrorCheck finding.
+	// Uncovered: the check read what konmon could not get: a type in a
+	// namespace whose objects could not be listed (RBAC, see
+	// Snapshot.SetPartial), a type not synced yet, the stats of a kubelet.
+	// That is no problem of the cluster: no ErrorCheck finding. Err is then
+	// the plain error, without "TypeError" and stack.
 	Uncovered bool
 }
 

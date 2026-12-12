@@ -67,6 +67,9 @@ type jsRuntime struct {
 	// which are not known (see mustCover); a failure is uncovered only if
 	// the call ended with it, not if the check caught it.
 	uncovered *goja.Object
+	// uncoveredErr is the error of uncovered, without "TypeError" and the
+	// stack of the exception.
+	uncoveredErr error
 	// pendingHas: the current call asked ctx.has about a pending type and
 	// got false, or caught the error of reading one.
 	pendingHas error
@@ -374,7 +377,7 @@ func (rt *jsRuntime) newContextBase(lc *loadedCheck) *goja.Object {
 		case ok && st.Stale:
 			rt.throwUncovered(fmt.Errorf("volume stats of %s/%s are out of date: the kubelet of node %s could not be asked", key.Namespace, key.PVC, st.Node))
 		case !ok && !rt.snap.volumesComplete:
-			rt.throwUncovered(errors.New("volume stats are not known: the kubelet of some node could not be asked"))
+			rt.throwUncovered(errStatsMissing)
 		case !ok:
 			return goja.Null()
 		}
@@ -414,7 +417,7 @@ func (rt *jsRuntime) newContextBase(lc *loadedCheck) *goja.Object {
 		case ok && d.Stale:
 			rt.throwUncovered(fmt.Errorf("disk stats of node %s are out of date: its kubelet could not be asked", name))
 		case !ok && !rt.snap.nodeDisksComplete:
-			rt.throwUncovered(errors.New("node disk stats are not known: the kubelet of some node could not be asked"))
+			rt.throwUncovered(errStatsMissing)
 		case !ok, d.Root == nil:
 			return goja.Null()
 		}
@@ -571,10 +574,16 @@ func (rt *jsRuntime) mustNotBePending(gr schema.GroupResource) {
 	}
 }
 
-// throwUncovered throws err as a TypeError and remembers it (see uncovered).
+// errStatsMissing: ctx.volumeStats and ctx.nodeDisk of an object on a
+// node whose kubelet could not be asked. One text, so that the checks
+// which need the stats are named in one note.
+var errStatsMissing = errors.New("the kubelet of some node could not be asked for volume and disk stats")
+
+// throwUncovered throws err as a TypeError and remembers it (see uncovered
+// and uncoveredErr).
 func (rt *jsRuntime) throwUncovered(err error) {
 	e := rt.vm.NewTypeError(err.Error())
-	rt.uncovered = e
+	rt.uncovered, rt.uncoveredErr = e, err
 	panic(e)
 }
 
@@ -766,12 +775,15 @@ func (rt *jsRuntime) run(t task) taskResult {
 	rt.freeze(resource)
 	for _, d := range t.defs {
 		lc := rt.byName[d.Name]
-		rt.uncovered, rt.pendingHas = nil, nil
+		rt.uncovered, rt.uncoveredErr, rt.pendingHas = nil, nil, nil
 		findings, err := rt.call(lc, obj, resource, t.item)
 		res.calls++
 		failure := Failure{Check: d.Name, UID: string(t.item.Obj.GetUID()), Object: t.item.Obj.GetNamespace() + "/" + t.item.Obj.GetName()}
 		if err != nil {
 			failure.Err, failure.Uncovered = err, rt.isUncovered(err)
+			if failure.Uncovered {
+				failure.Err = rt.uncoveredErr
+			}
 			res.failures = append(res.failures, failure)
 			continue
 		}
