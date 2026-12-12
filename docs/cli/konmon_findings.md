@@ -23,6 +23,7 @@ konmon findings [flags]
 ```
       --at string             Point in time: a duration ago (2h) or an RFC3339 timestamp. Default: now.
       --config stringArray    Config file with ignore rules: hide the findings they match, to try rules before deploying them. Can be given multiple times.
+      --group                 Show findings which a check groups (e.g. the objects of one Helm release) as one line; --group=false shows each. JSON output is never grouped. (default true)
   -h, --help                  help for findings
       --min-severity string   Only show findings of this severity or higher: critical, warning or info (best practice, never alerts). Findings of a check named as an argument and failing checks are always shown. (default "warning")
   -n, --namespace strings     Only show findings of objects in these namespaces (cluster-scoped objects are left out; failing checks are always shown). Comma-separated, glob patterns allowed.

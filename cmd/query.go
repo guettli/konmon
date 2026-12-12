@@ -93,9 +93,9 @@ func printFindings(w io.Writer, rows []store.FindingRow, at time.Time, filter *f
 	shown := make([]shownFinding, 0, len(rows))
 	for i := range rows {
 		f := &rows[i].Finding
-		shown = append(shown, shownFinding{f, fmt.Sprintf("%s  [since %s]", filter.line(f, at), formatTime(rows[i].FirstSeen))})
+		shown = append(shown, shownFinding{f, fmt.Sprintf("%s  [since %s]", filter.line(f, at), formatTime(rows[i].FirstSeen)), rows[i].FirstSeen})
 	}
-	alerting, info := printFindingLines(w, shown)
+	alerting, info := printFindingLines(w, shown, filter.group, at)
 	_, _ = fmt.Fprintf(w, "%s%s open at %s\n", filter.countText(alerting, info, hidden), ignoredText(ignored), formatTime(at))
 	return nil
 }

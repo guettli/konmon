@@ -30,6 +30,9 @@
 // operator adds to objects it only reads (readMarkerLabels) do not make an
 // object managed; korphan v0.0.15 counts them (#68).
 //
+// The objects of one Helm release share a group: the text output shows
+// them as one line (--group=false lists them).
+//
 // The annotation korphan.guettli.github.io/ignore with a reason exempts a
 // resource; without a reason it does not.
 //
@@ -639,6 +642,20 @@ export default defineCheck<Params>({
     const h = hints(obj);
     if (h.length > 0) message += `; likely: ${h.join(", ")}`;
     if (ignore !== undefined) message += `; ${ignoreAnnotation} is empty, give a reason`;
+    // The objects of one Helm release are one line in the text output: one
+    // decision, to put the release into git or uninstall it.
+    const release = annotations["meta.helm.sh/release-name"];
+    if (release) {
+      const ns = annotations["meta.helm.sh/release-namespace"] ?? meta.namespace ?? "";
+      const title = `helm release ${ns ? ns + "/" : ""}${release} is not managed by a controller or GitOps tool`;
+      return [
+        {
+          message,
+          since: meta.creationTimestamp,
+          group: /[\x00-\x1f\x7f]/.test(title) ? JSON.stringify(title) : title,
+        },
+      ];
+    }
     return [{ message, since: meta.creationTimestamp }];
   },
 });

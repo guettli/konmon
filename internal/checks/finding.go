@@ -56,6 +56,10 @@ type Finding struct {
 	Condition string            `json:"condition,omitempty"`
 	Container string            `json:"container,omitempty"`
 	Details   map[string]string `json:"details,omitempty"`
+	// Group is a one-line title for findings of the check which belong
+	// together, like the objects of one Helm release: the text output shows
+	// them as one line.
+	Group string `json:"group,omitempty"`
 	// For overrides konmon's --for (from the check's forSeconds).
 	For time.Duration `json:"for,omitempty"`
 }

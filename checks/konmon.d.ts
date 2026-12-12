@@ -56,6 +56,14 @@ declare module "konmon" {
     details?: Record<string, string | number | boolean>;
     /** Overrides the severity of the check for this finding. */
     severity?: "critical" | "warning" | "info";
+    /**
+     * A one-line title for findings of this check which belong together,
+     * like the objects of one Helm release ("helm release ns/name is not
+     * managed ..."). The text output of check and findings shows two or more
+     * findings with the same group and severity as one line, unless
+     * --group=false. JSON output and alerts stay one per finding.
+     */
+    group?: string;
   }
 
   /** The resource type of the checked object. */

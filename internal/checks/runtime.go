@@ -856,6 +856,9 @@ func toFindings(d *Definition, item Item, v goja.Value) ([]Finding, error) {
 		if f.Container, err = stringField(m, "container"); err != nil {
 			return nil, fmt.Errorf("finding %d: %w", i, err)
 		}
+		if f.Group, err = stringField(m, "group"); err != nil {
+			return nil, fmt.Errorf("finding %d: %w", i, err)
+		}
 		if sev, err := stringField(m, "severity"); err != nil {
 			return nil, fmt.Errorf("finding %d: %w", i, err)
 		} else if sev != "" {
