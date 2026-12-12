@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -13,6 +15,21 @@ import (
 
 	"github.com/guettli/konmon/internal/certs"
 )
+
+// maxGroupLen is the length a group title is cut to.
+const maxGroupLen = 200
+
+// oneLine makes a title from a check fit on one line: quoted (Go syntax)
+// if it holds a control character, cut to limit runes ("…" at the end).
+func oneLine(s string, limit int) string {
+	if strings.IndexFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
+		s = strconv.Quote(s)
+	}
+	if r := []rune(s); len(r) > limit {
+		s = string(r[:limit-1]) + "…"
+	}
+	return s
+}
 
 // maxFindingsPerCall protects against a check that returns one finding per
 // array element of something large.
@@ -859,6 +876,7 @@ func toFindings(d *Definition, item Item, v goja.Value) ([]Finding, error) {
 		if f.Group, err = stringField(m, "group"); err != nil {
 			return nil, fmt.Errorf("finding %d: %w", i, err)
 		}
+		f.Group = oneLine(f.Group, maxGroupLen)
 		if sev, err := stringField(m, "severity"); err != nil {
 			return nil, fmt.Errorf("finding %d: %w", i, err)
 		} else if sev != "" {

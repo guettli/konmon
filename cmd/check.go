@@ -688,7 +688,7 @@ func checkOnce(ctx context.Context, cmd *cobra.Command, only []string, while *re
 			return false, err
 		}
 	} else {
-		alerting, info := printFindingLines(out, shown, checkOpts.filter.group, now)
+		alerting, info := printFindingLines(out, shown, checkOpts.filter.grouped(), now)
 		notes.print(out, l.notes(run.uncovered))
 		for _, s := range l.notChecked {
 			_, _ = fmt.Fprintf(out, "Not checked: %s\n", s)

@@ -30,7 +30,7 @@ func (o *findingFilter) register(f *pflag.FlagSet) {
 		"Only show findings of this severity or higher: critical, warning or info (best practice, never alerts). Findings of a check named as an argument and failing checks are always shown.")
 	f.StringVarP(&o.output, "output", "o", "text", "Output format: text, wide (text with resource.group, as in ignore rules) or json.")
 	f.BoolVar(&o.group, "group", true,
-		"Show findings which a check groups (e.g. the objects of one Helm release) as one line; --group=false shows each. JSON output is never grouped.")
+		"Show findings which a check groups (e.g. the objects of one Helm release) as one line; --group=false shows each. -o wide and -o json are never grouped.")
 }
 
 func (o *findingFilter) validate() error {
@@ -46,6 +46,12 @@ func (o *findingFilter) validate() error {
 		return fmt.Errorf("--output %q: want text, wide or json", o.output)
 	}
 	return nil
+}
+
+// grouped reports whether the text output groups findings: not with -o
+// wide, which is for writing ignore rules, one per object.
+func (o *findingFilter) grouped() bool {
+	return o.group && o.output != "wide"
 }
 
 // line is the text line of a finding: with resource.group for -o wide.
@@ -116,8 +122,8 @@ type shownFinding struct {
 }
 
 // groupLines replaces two or more findings of one check with the same
-// Group and severity by one line: "  group (n objects; --group=false lists
-// them) (age) [check]", the age from the oldest since, "  [since t]" from
+// Group and severity by one line: "  group (n objects) (age) [check]", the
+// age from the oldest since, "  [since t]" from
 // the oldest firstSeen. The counts are of the findings.
 func groupLines(shown []shownFinding, now time.Time) (lines []shownFinding, counts []int) {
 	type key struct{ check, group, severity string }
@@ -150,7 +156,7 @@ func groupLines(shown []shownFinding, now time.Time) (lines []shownFinding, coun
 				firstSeen = t
 			}
 		}
-		line := fmt.Sprintf("  %s (%d objects; --group=false lists them)", f.Group, len(members))
+		line := fmt.Sprintf("  %s (%d objects)", f.Group, len(members))
 		if !since.IsZero() {
 			line += fmt.Sprintf(" (%s)", now.Sub(since).Round(time.Second))
 		}
@@ -172,8 +178,10 @@ func printFindingLines(w io.Writer, shown []shownFinding, group bool, now time.T
 	for i := range counts {
 		counts[i] = 1
 	}
+	grouped := false
 	if group {
 		shown, counts = groupLines(shown, now)
+		grouped = slices.ContainsFunc(counts, func(n int) bool { return n > 1 })
 	}
 	var alertingLines, infoLines []string
 	for i, s := range shown {
@@ -195,6 +203,9 @@ func printFindingLines(w io.Writer, shown []shownFinding, group bool, now time.T
 		for _, l := range infoLines {
 			_, _ = fmt.Fprintln(w, l)
 		}
+	}
+	if grouped {
+		_, _ = fmt.Fprintln(w, "Lines with \"(n objects)\" stand for several findings: --group=false lists each.")
 	}
 	return alerting, info
 }

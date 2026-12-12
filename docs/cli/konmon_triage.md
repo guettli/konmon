@@ -55,7 +55,6 @@ konmon triage [CHECK...] [flags]
       --exclude-namespace strings          Namespaces to ignore (not stored, not checked). Comma-separated, glob patterns allowed.
       --exclude-resource strings           Resource types not to check or store, as resource.group (core: resource). Comma-separated, glob patterns allowed. A check can still read them if it lists them in reads. Of Secrets and the tokens of Rancher, only the metadata is read, and only for a check which names them. (default [leases.coordination.k8s.io,endpointslices.discovery.k8s.io,events.events.k8s.io])
       --from-db                            Take the open findings from the database of 'konmon run' (--db) instead of listing the cluster.
-      --group                              Show findings which a check groups (e.g. the objects of one Helm release) as one line; --group=false shows each. JSON output is never grouped. (default true)
   -h, --help                               help for triage
       --history-window duration            How much condition history checks can see. (default 24h0m0s)
       --ignore-finding-regex stringArray   Drop findings matching this regex (Go syntax). Matched against: 'check resource namespace/name message'. Can be given multiple times.

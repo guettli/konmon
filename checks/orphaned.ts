@@ -645,16 +645,11 @@ export default defineCheck<Params>({
     // The objects of one Helm release are one line in the text output: one
     // decision, to put the release into git or uninstall it.
     const release = annotations["meta.helm.sh/release-name"];
-    if (release) {
+    // An empty ignore annotation is not hidden in a group.
+    if (release && ignore === undefined) {
       const ns = annotations["meta.helm.sh/release-namespace"] ?? meta.namespace ?? "";
-      const title = `helm release ${ns ? ns + "/" : ""}${release} is not managed by a controller or GitOps tool`;
-      return [
-        {
-          message,
-          since: meta.creationTimestamp,
-          group: /[\x00-\x1f\x7f]/.test(title) ? JSON.stringify(title) : title,
-        },
-      ];
+      const group = `helm release ${ns ? ns + "/" : ""}${release} is not managed by a controller or GitOps tool`;
+      return [{ message, since: meta.creationTimestamp, group }];
     }
     return [{ message, since: meta.creationTimestamp }];
   },

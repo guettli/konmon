@@ -284,12 +284,13 @@ func TestPrintFindingLinesGroups(t *testing.T) {
 		t.Errorf("counts %d %d, want the number of findings", alerting, info)
 	}
 	want := "  app x f\nInfo (best practice, never alerts):\n  app x d\n  app x e\n" +
-		"  helm release app/web is not managed (3 objects; --group=false lists them) (2h0m0s) [orphaned]\n"
+		"  helm release app/web is not managed (3 objects) (2h0m0s) [orphaned]\n" +
+		"Lines with \"(n objects)\" stand for several findings: --group=false lists each.\n"
 	if got := buf.String(); got != want {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
 	buf.Reset()
-	if _, info := printFindingLines(&buf, shown, false, now); info != 5 || strings.Contains(buf.String(), "objects;") {
+	if _, info := printFindingLines(&buf, shown, false, now); info != 5 || strings.Contains(buf.String(), "objects)") {
 		t.Errorf("--group=false must list each finding:\n%s", buf.String())
 	}
 	first := now.Add(-3 * time.Hour)
@@ -299,5 +300,11 @@ func TestPrintFindingLinesGroups(t *testing.T) {
 	printFindingLines(&buf, shown, true, now)
 	if !strings.Contains(buf.String(), "[orphaned]  [since "+formatTime(first)+"]") {
 		t.Errorf("want the oldest firstSeen:\n%s", buf.String())
+	}
+}
+
+func TestWideIsNotGrouped(t *testing.T) {
+	if f := (findingFilter{group: true, output: "wide"}); f.grouped() {
+		t.Error("-o wide must not group")
 	}
 }
