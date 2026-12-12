@@ -1113,3 +1113,15 @@ export default defineCheck({
 		t.Errorf("failures: %+v", res.Failures)
 	}
 }
+
+func TestOneLine(t *testing.T) {
+	if got := oneLine("a\nb", 200); got != `"a\nb"` {
+		t.Errorf("got %q", got)
+	}
+	if got := oneLine("äbcdef", 4); got != "äbc…" {
+		t.Errorf("got %q", got)
+	}
+	if got := oneLine("plain", 200); got != "plain" {
+		t.Errorf("got %q", got)
+	}
+}

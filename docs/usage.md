@@ -21,6 +21,7 @@ konmon check -n 'my-app-*' --min-severity info  # one app, also best practice
 konmon check conditions 'pod-*'                 # only some checks (and the types they need)
 konmon check -o json | jq '.findings[] | select(.severity == "critical")'
 konmon check -o wide                            # resource.group (widgets.example.com), as in ignore rules
+konmon check orphaned --group=false             # each object, not one line per Helm release
 
 # Again and again, like check-conditions forever / while.
 konmon check --repeat --interval 30s

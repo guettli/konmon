@@ -667,7 +667,7 @@ func checkOnce(ctx context.Context, cmd *cobra.Command, only []string, while *re
 			}
 			matched = true
 		}
-		shown = append(shown, shownFinding{f, line})
+		shown = append(shown, shownFinding{finding: f, line: line})
 	}
 	l := describeListing(listed)
 	took := time.Since(start)
@@ -688,7 +688,7 @@ func checkOnce(ctx context.Context, cmd *cobra.Command, only []string, while *re
 			return false, err
 		}
 	} else {
-		alerting, info := printFindingLines(out, shown)
+		alerting, info := printFindingLines(out, shown, checkOpts.filter.grouped(), now)
 		notes.print(out, l.notes(run.uncovered))
 		for _, s := range l.notChecked {
 			_, _ = fmt.Fprintf(out, "Not checked: %s\n", s)

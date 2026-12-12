@@ -71,7 +71,7 @@ func TestPrintFindingLines(t *testing.T) {
 	b := testFinding("conditions", "warning", "a", "x")
 	c := testFinding("container-image-tag", "info", "a", "y")
 	var buf bytes.Buffer
-	alerting, info := printFindingLines(&buf, []shownFinding{{&c, "  c"}, {&a, "  b"}, {&b, "  a"}})
+	alerting, info := printFindingLines(&buf, []shownFinding{{finding: &c, line: "  c"}, {finding: &a, line: "  b"}, {finding: &b, line: "  a"}}, true, time.Now())
 	if alerting != 2 || info != 1 {
 		t.Errorf("counts %d %d", alerting, info)
 	}
@@ -79,7 +79,7 @@ func TestPrintFindingLines(t *testing.T) {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
 	buf.Reset()
-	printFindingLines(&buf, []shownFinding{{&a, "  b"}})
+	printFindingLines(&buf, []shownFinding{{finding: &a, line: "  b"}}, true, time.Now())
 	if strings.Contains(buf.String(), "Info") {
 		t.Errorf("no info header without info findings: %q", buf.String())
 	}
@@ -258,5 +258,53 @@ func TestConfigConditionsWithOwnConditionsCheck(t *testing.T) {
 	c := checkFlags{configs: []string{path}, dirs: []string{own}, timeout: time.Second}
 	if _, _, err := c.engine(slog.New(slog.DiscardHandler), nil); err == nil || !strings.Contains(err.Error(), "conditions section") {
 		t.Errorf("want a hint about the conditions section, got %v", err)
+	}
+}
+
+func TestPrintFindingLinesGroups(t *testing.T) {
+	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	mk := func(name, group, severity string, age time.Duration) shownFinding {
+		f := testFinding("orphaned", severity, "app", name)
+		f.Group = group
+		f.Since = now.Add(-age)
+		return shownFinding{finding: &f, line: "  app x " + name}
+	}
+	rel := "helm release app/web is not managed"
+	shown := []shownFinding{
+		mk("a", rel, "info", time.Hour),
+		mk("b", rel, "info", 2*time.Hour),
+		mk("c", rel, "info", 30*time.Minute),
+		mk("d", "helm release app/lonely is not managed", "info", time.Hour), // alone: its own line
+		mk("e", "", "info", time.Hour),
+		mk("f", rel, "warning", time.Hour), // other severity: not grouped with a, b, c
+	}
+	var buf bytes.Buffer
+	alerting, info := printFindingLines(&buf, shown, true, now)
+	if alerting != 1 || info != 5 {
+		t.Errorf("counts %d %d, want the number of findings", alerting, info)
+	}
+	want := "  app x f\nInfo (best practice, never alerts):\n  app x d\n  app x e\n" +
+		"  helm release app/web is not managed (3 objects) (2h0m0s) [orphaned]\n" +
+		"Lines with \"(n objects)\" stand for several findings: --group=false lists each.\n"
+	if got := buf.String(); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+	buf.Reset()
+	if _, info := printFindingLines(&buf, shown, false, now); info != 5 || strings.Contains(buf.String(), "objects)") {
+		t.Errorf("--group=false must list each finding:\n%s", buf.String())
+	}
+	first := now.Add(-3 * time.Hour)
+	shown[1].firstSeen = first
+	shown[0].firstSeen = now
+	buf.Reset()
+	printFindingLines(&buf, shown, true, now)
+	if !strings.Contains(buf.String(), "[orphaned]  [since "+formatTime(first)+"]") {
+		t.Errorf("want the oldest firstSeen:\n%s", buf.String())
+	}
+}
+
+func TestWideIsNotGrouped(t *testing.T) {
+	if f := (findingFilter{group: true, output: "wide"}); f.grouped() {
+		t.Error("-o wide must not group")
 	}
 }

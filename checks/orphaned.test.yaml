@@ -7,7 +7,7 @@ cases:
       kind: ConfigMap
       metadata: {name: settings, namespace: app, creationTimestamp: "2025-12-01T00:00:00Z"}
     expect:
-      - {message: not managed by a controller or GitOps tool, since: "2025-12-01T00:00:00Z"}
+      - {message: not managed by a controller or GitOps tool, since: "2025-12-01T00:00:00Z", group: ""}
   - name: hand-made Secret with a kubernetes.io label only
     resource: secrets
     object:
@@ -26,7 +26,7 @@ cases:
         labels: {app.kubernetes.io/managed-by: Helm}
         annotations: {meta.helm.sh/release-name: web, meta.helm.sh/release-namespace: app}
     expect:
-      - {message: "not managed by a controller or GitOps tool; likely: helm release app/web"}
+      - {message: "not managed by a controller or GitOps tool; likely: helm release app/web", group: "helm release app/web is not managed by a controller or GitOps tool"}
   - name: kubectl apply hint (Secrets lose this annotation, other kinds keep it)
     resource: services
     object:
@@ -799,3 +799,14 @@ cases:
       metadata: {name: istio-leader, namespace: app}
     expect:
       - {message: not managed by a controller or GitOps tool}
+  - name: Helm object with an empty ignore annotation is not grouped
+    resource: deployments.apps
+    object:
+      kind: Deployment
+      metadata:
+        name: web
+        namespace: app
+        annotations: {meta.helm.sh/release-name: web, korphan.guettli.github.io/ignore: ""}
+    expect:
+      - message: "not managed by a controller or GitOps tool; likely: helm release web; korphan.guettli.github.io/ignore is empty, give a reason"
+        group: ""

@@ -77,6 +77,7 @@ Examples:
 func init() {
 	triageOpts.register(triageCmd.Flags())
 	_ = triageCmd.Flags().MarkHidden("output") // interactive: text only
+	_ = triageCmd.Flags().MarkHidden("group")  // triage groups on its own
 	triageCmd.Flags().Lookup("config").Usage += " Default: " + defaultConfigFile + " in the current directory, created if missing."
 	triageCmd.Flags().BoolVar(&triageFromDB, "from-db", false, "Take the open findings from the database of 'konmon run' (--db) instead of listing the cluster.")
 	triageCmd.Flags().BoolVar(&triageBaseline, "baseline", false,
