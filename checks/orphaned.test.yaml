@@ -810,3 +810,66 @@ cases:
     expect:
       - message: "not managed by a controller or GitOps tool; likely: helm release web; korphan.guettli.github.io/ignore is empty, give a reason"
         group: ""
+  - name: Rancher system chart
+    resource: deployments.apps
+    available: [clusters.management.cattle.io]
+    object:
+      kind: Deployment
+      metadata:
+        name: rancher-webhook
+        namespace: cattle-system
+        labels: {app.kubernetes.io/managed-by: Helm}
+        annotations: {meta.helm.sh/release-name: rancher-webhook, meta.helm.sh/release-namespace: cattle-system}
+    expect: []
+  - name: Rancher system chart name without Rancher
+    resource: deployments.apps
+    object:
+      kind: Deployment
+      metadata:
+        name: rancher-webhook
+        namespace: cattle-system
+        annotations: {meta.helm.sh/release-name: rancher-webhook, meta.helm.sh/release-namespace: cattle-system}
+    expect:
+      - {message: "not managed by a controller or GitOps tool; likely: helm release cattle-system/rancher-webhook"}
+  - name: Rancher system chart name in another namespace
+    resource: deployments.apps
+    available: [clusters.management.cattle.io]
+    object:
+      kind: Deployment
+      metadata:
+        name: fleet
+        namespace: app
+        annotations: {meta.helm.sh/release-name: fleet, meta.helm.sh/release-namespace: app}
+    expect:
+      - {message: "not managed by a controller or GitOps tool; likely: helm release app/fleet"}
+  - name: Rancher itself is installed with helm
+    resource: deployments.apps
+    available: [clusters.management.cattle.io]
+    object:
+      kind: Deployment
+      metadata:
+        name: rancher
+        namespace: cattle-system
+        annotations: {meta.helm.sh/release-name: rancher, meta.helm.sh/release-namespace: cattle-system}
+    expect:
+      - {message: "not managed by a controller or GitOps tool; likely: helm release cattle-system/rancher", group: "helm release cattle-system/rancher is not managed by a controller or GitOps tool"}
+  - name: Rancher system chart on a downstream cluster
+    resource: deployments.apps
+    available: [clusterauthtokens.cluster.cattle.io]
+    object:
+      kind: Deployment
+      metadata:
+        name: rancher-webhook
+        namespace: cattle-system
+        annotations: {meta.helm.sh/release-name: rancher-webhook, meta.helm.sh/release-namespace: cattle-system}
+    expect: []
+  - name: Rancher system chart without release-namespace annotation
+    resource: deployments.apps
+    available: [clusters.management.cattle.io]
+    object:
+      kind: Deployment
+      metadata:
+        name: fleet-controller
+        namespace: cattle-fleet-system
+        annotations: {meta.helm.sh/release-name: fleet}
+    expect: []
