@@ -100,7 +100,7 @@ cases:
       metadata: {name: data, namespace: default}
     volumeStats: []
     volumeStatsIncomplete: true
-    expectError: its kubelet could not be asked
+    expectError: some node could not be asked
   - name: stale stats
     resource: persistentvolumeclaims
     available: [pods]

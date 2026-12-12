@@ -577,7 +577,7 @@ func (rt *jsRuntime) mustNotBePending(gr schema.GroupResource) {
 // errStatsMissing: ctx.volumeStats and ctx.nodeDisk of an object on a
 // node whose kubelet could not be asked. One text, so that the checks
 // which need the stats are named in one note.
-var errStatsMissing = errors.New("volume and disk stats of some node are missing: its kubelet could not be asked")
+var errStatsMissing = errors.New("the kubelet of some node could not be asked for volume and disk stats")
 
 // throwUncovered throws err as a TypeError and remembers it (see uncovered
 // and uncoveredErr).

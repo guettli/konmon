@@ -137,25 +137,34 @@ func TestCheckNotesArePrintedWhenTheyChange(t *testing.T) {
 }
 
 func TestUncoveredNotes(t *testing.T) {
+	stats := errors.New("stats missing")
 	failures := []checks.Failure{
 		{Check: "gateway-references-missing", Object: "app/r1", Err: errors.New("resource gateways only listed"), Uncovered: true},
 		{Check: "gateway-references-missing", Object: "app/r2", Err: errors.New("resource gateways only listed"), Uncovered: true},
-		{Check: "gateway-references-missing", Object: "other/r3", Err: errors.New("x"), Uncovered: true}, // outside -n
+		{Check: "gateway-references-missing", Object: "other/r3", Err: errors.New("x"), Uncovered: true}, // outside -n app
 		{Check: "conditions", Object: "app/p", Err: errors.New("boom")},                                  // a real failure
+		{Check: "pvc-full-soon", Object: "app/v", Err: stats, Uncovered: true},
+		{Check: "node-disk-almost-full", Object: "/n1", Err: stats, Uncovered: true},
+		{Check: "node-disk-almost-full", Object: "/n2", Err: stats, Uncovered: true},
 	}
-	stats := errors.New("stats missing")
-	failures = append(failures,
-		checks.Failure{Check: "pvc-full-soon", Object: "app/v", Err: stats, Uncovered: true},
-		checks.Failure{Check: "node-disk-almost-full", Object: "/n1", Err: stats, Uncovered: true},
-		checks.Failure{Check: "node-disk-almost-full", Object: "/n2", Err: stats, Uncovered: true},
-	)
-	got := uncoveredNotes(failures, []string{"app", ""})
+	// Without -n: cluster-scoped objects (Nodes) are named too.
+	got := uncoveredNotes(failures, nil)
 	want := []string{
 		"resource gateways only listed: gateway-references-missing (2 objects, e.g. app/r1)",
 		"stats missing: node-disk-almost-full (2 objects, e.g. n1), pvc-full-soon (1 object, e.g. app/v)",
+		"x: gateway-references-missing (1 object, e.g. other/r3)",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("got %q", got)
+	}
+	// -n app: only objects in app.
+	got = uncoveredNotes(failures, []string{"app"})
+	want = []string{
+		"resource gateways only listed: gateway-references-missing (2 objects, e.g. app/r1)",
+		"stats missing: pvc-full-soon (1 object, e.g. app/v)",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("-n app: got %q", got)
 	}
 }
 
@@ -185,7 +194,7 @@ func TestListingNotes(t *testing.T) {
 		"Not allowed to list in all namespaces, listed in a, b only: jobs.batch, pods",
 		"Not allowed to list in namespace c: jobs.batch, pods",
 		"Not allowed to list: secrets",
-		"Not checked, cause: x (1 object, e.g. a/b)",
+		"Not checked because cause: x (1 object, e.g. a/b)",
 	}, "\n")
 	if got != want {
 		t.Errorf("notes:\n%s\nwant:\n%s", got, want)

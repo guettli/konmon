@@ -636,7 +636,7 @@ func (l listing) notes(uncovered []string) []string {
 		lines = append(lines, fmt.Sprintf("Not allowed to list in namespace %s: %s", ns, strings.Join(types, ", ")))
 	}
 	for _, s := range uncovered {
-		lines = append(lines, "Not checked, "+s)
+		lines = append(lines, "Not checked because "+s)
 	}
 	slices.Sort(lines)
 	return lines
