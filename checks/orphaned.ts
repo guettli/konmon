@@ -13,7 +13,9 @@
 // NetworkPolicies, Calico's defaults, what `argocd cluster add` creates);
 // belongs to a Helm release of a HelmChart (the helm-controller of k3s and
 // RKE2) which is managed itself, not applied by hand (a plain helm install
-// is reported); or is reconciled by an operator which sets no
+// is reported), or to a system chart Rancher installs itself (fleet,
+// rancher-webhook, in their cattle-* namespace; Rancher itself and apps of
+// the Rancher UI are reported); or is reconciled by an operator which sets no
 // ownerReference (a label in the domain of an installed operator's API
 // group, cert-manager Secrets, GitOps credentials, leader-election
 // ConfigMaps, istiod's CA, kinds on the skip list).
@@ -484,6 +486,36 @@ function helmChartRelease(obj: KubeObject, ctx: Context<Params>, cl: Cluster): b
   return cl.helmReleases.has(release);
 }
 
+// The Helm releases ("namespace/name") which Rancher installs and upgrades
+// itself (its system charts), in the cluster Rancher runs in.
+const rancherSystemCharts = new Set([
+  "cattle-fleet-system/fleet",
+  "cattle-fleet-system/fleet-crd",
+  "cattle-system/rancher-webhook",
+  "cattle-system/remotedialer-proxy",
+  "cattle-system/system-upgrade-controller",
+  "cattle-system/rancher-aks-operator",
+  "cattle-system/rancher-aks-operator-crd",
+  "cattle-system/rancher-ali-operator",
+  "cattle-system/rancher-ali-operator-crd",
+  "cattle-system/rancher-eks-operator",
+  "cattle-system/rancher-eks-operator-crd",
+  "cattle-system/rancher-gke-operator",
+  "cattle-system/rancher-gke-operator-crd",
+  "cattle-turtles-system/rancher-turtles",
+  "cattle-provisioning-capi-system/rancher-provisioning-capi",
+]);
+
+// Part of a system chart of Rancher. Rancher itself and what is installed
+// with helm or the Rancher UI are not.
+function rancherSystemChart(obj: KubeObject, cl: Cluster): boolean {
+  const annotations: Labels = obj.metadata.annotations ?? {};
+  const name = annotations["meta.helm.sh/release-name"];
+  if (!name || !cl.rancher) return false;
+  const ns = annotations["meta.helm.sh/release-namespace"] ?? obj.metadata.namespace ?? "";
+  return rancherSystemCharts.has(`${ns}/${name}`);
+}
+
 // Reconciled by an operator which sets no ownerReference.
 function operatorOwned(obj: KubeObject, group: string, ctx: Context<Params>, cl: Cluster): boolean {
   const labels: Labels = obj.metadata.labels ?? {};
@@ -501,7 +533,7 @@ function operatorOwned(obj: KubeObject, group: string, ctx: Context<Params>, cl:
   }
   if (group === "" && kind === "ConfigMap" && leaderAnnotation in (obj.metadata.annotations ?? {})) return true;
   if (kind === "Secret" && group === "" && cl.istio && obj.metadata.name === istiodCA) return true;
-  if (helmChartRelease(obj, ctx, cl)) return true;
+  if (rancherSystemChart(obj, cl) || helmChartRelease(obj, ctx, cl)) return true;
   return operatorLabel(labels, cl) !== null;
 }
 
