@@ -11,14 +11,18 @@
 // A real shortage (no Node has room by use either) is not reported here:
 // the check conditions reports the Pod as PodScheduled=False anyway.
 //
-// The use is what the metrics API (metrics-server) reports for the
-// containers; a Pod without a measurement counts with its requests.
+// Pods which also lack another resource ("Insufficient nvidia.com/gpu",
+// "Insufficient ephemeral-storage") are skipped. The use is what the
+// metrics API (metrics-server) reports for the containers, plus the Pod
+// overhead; a Pod without a measurement counts with its requests.
 // Without metrics-server the use equals the requests, so nothing is
 // reported. Nodes are candidates if they are Ready, not cordoned, their
 // NoSchedule and NoExecute taints are tolerated, and they match the
 // nodeSelector and the required node affinity of the Pod; other
-// constraints (Pod affinity, topology spread, ports, volumes) are not
-// considered.
+// constraints (Pod affinity, topology spread, ports, the zone of volumes)
+// are not considered, so the Node named is a likely one, not a sure one.
+// Also left out: Nodes at their Pod limit (allocatable pods), and Nodes
+// without an extended resource the Pod requests.
 import { defineCheck, parseQuantity, podRequests, KubeObject } from "konmon";
 
 type Res = "cpu" | "memory";
@@ -87,6 +91,17 @@ function candidate(pod: KubeObject, node: KubeObject): boolean {
   return true;
 }
 
+// Extended resources the Pod requests (nvidia.com/gpu, ...).
+function extended(pod: KubeObject): string[] {
+  const names = new Set<string>();
+  for (const c of [...(pod.spec?.initContainers ?? []), ...(pod.spec?.containers ?? [])]) {
+    for (const k of Object.keys({ ...c.resources?.requests, ...c.resources?.limits })) {
+      if (k !== "cpu" && k !== "memory" && k !== "ephemeral-storage" && !k.startsWith("hugepages-")) names.add(k);
+    }
+  }
+  return [...names];
+}
+
 function active(pod: KubeObject): boolean {
   const phase = pod.status?.phase;
   return phase !== "Succeeded" && phase !== "Failed";
@@ -108,12 +123,32 @@ function load(pod: KubeObject, ctx: any): PodLoad {
     // Out of date for this Pod: count its requests.
   }
   if (!u) return { pod, requests, used: { ...requests } };
-  const used = { cpu: 0, memory: 0 };
+  const overhead = podRequests({ overhead: pod.spec?.overhead });
+  const used = { cpu: overhead.cpu, memory: overhead.memory };
   for (const c of Object.values(u.containers) as any[]) {
     used.cpu += c.cpuCores;
     used.memory += c.memoryBytes;
   }
   return { pod, requests, used };
+}
+
+// The loads of the Pods on each Node, computed once per evaluation
+// (ctx.resources() is the same array for all calls of one evaluation).
+let cache: { key: unknown; byNode: Map<string, PodLoad[]> } | undefined;
+
+function loadsByNode(ctx: any): Map<string, PodLoad[]> {
+  const key = ctx.resources();
+  if (cache && cache.key === key) return cache.byNode;
+  const byNode = new Map<string, PodLoad[]>();
+  for (const p of ctx.list("pods")) {
+    const node = p.spec?.nodeName;
+    if (!node || !active(p)) continue;
+    const loads = byNode.get(node) ?? [];
+    loads.push(load(p, ctx));
+    byNode.set(node, loads);
+  }
+  cache = { key, byNode };
+  return byNode;
 }
 
 export default defineCheck({
@@ -139,18 +174,20 @@ export default defineCheck({
     if (/Insufficient cpu\b/.test(cond.message)) short.push("cpu");
     if (/Insufficient memory\b/.test(cond.message)) short.push("memory");
     if (short.length === 0 || !ctx.has("nodes")) return [];
+    // Also short of another resource: lower CPU or memory requests do not help.
+    for (const m of cond.message.matchAll(/Insufficient ([^\s,.]+)/g)) {
+      if (m[1] !== "cpu" && m[1] !== "memory") return [];
+    }
     // Throws if the use is not known at all: the previous findings stay.
     ctx.containerUsage(pod);
 
     const need = podRequests(pod.spec);
-    const nodes = ctx.list("nodes").filter((n) => candidate(pod, n));
+    const wants = extended(pod);
+    const nodes = ctx
+      .list("nodes")
+      .filter((n) => candidate(pod, n) && wants.every((k) => (parseQuantity(n.status?.allocatable?.[k]) ?? 0) > 0));
     if (nodes.length === 0) return [];
-    const byNode = new Map<string, PodLoad[]>();
-    for (const n of nodes) byNode.set(n.metadata.name, []);
-    for (const p of ctx.list("pods")) {
-      const loads = byNode.get(p.spec?.nodeName ?? "");
-      if (loads && active(p)) loads.push(load(p, ctx));
-    }
+    const byNode = loadsByNode(ctx);
 
     interface Fit {
       node: KubeObject;
@@ -162,6 +199,8 @@ export default defineCheck({
     const fits: Fit[] = [];
     for (const node of nodes) {
       const loads = byNode.get(node.metadata.name) ?? [];
+      const maxPods = parseQuantity(node.status?.allocatable?.pods);
+      if (maxPods !== undefined && loads.length >= maxPods) continue;
       const alloc = {
         cpu: parseQuantity(node.status?.allocatable?.cpu) ?? 0,
         memory: parseQuantity(node.status?.allocatable?.memory) ?? 0,

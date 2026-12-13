@@ -989,6 +989,9 @@ func (tx *Tx) AddUsage(bucket time.Time, samples []usage.Sample) error {
 	return nil
 }
 
+// ErrNoUsage: the database is older than the usage table.
+var ErrNoUsage = errors.New("this database has no usage data: it is recorded by konmon run since the release which added suggest-requests")
+
 // Usage returns the usage buckets which start at or after since. An empty
 // namespace matches all namespaces.
 func (s *Store) Usage(ctx context.Context, since time.Time, namespace string) ([]usage.Bucket, error) {
@@ -1002,7 +1005,7 @@ func (s *Store) Usage(ctx context.Context, since time.Time, namespace string) ([
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		if strings.Contains(err.Error(), "no such table") {
-			return nil, errors.New("this database has no usage data: it is recorded by konmon run since the release which added suggest-requests")
+			return nil, ErrNoUsage
 		}
 		return nil, fmt.Errorf("read usage: %w", err)
 	}

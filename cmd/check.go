@@ -302,6 +302,10 @@ func runChecks(ctx context.Context, o *checkOptions, only []string) (*checkRun, 
 			}
 			defer func() { _ = st.Close() }()
 			buckets, err := st.Usage(ctx, time.Now().Add(-checks.UsageHistoryWindow), "")
+			if errors.Is(err, store.ErrNoUsage) {
+				// An old database: no history, ctx.usageHistory returns null.
+				return nil
+			}
 			if err != nil {
 				return err
 			}

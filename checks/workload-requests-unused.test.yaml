@@ -17,7 +17,7 @@ cases:
       app/Deployment/api:
         since: "2025-12-25T00:00:00Z"
         containers:
-          api: {hours: 168, cpuCores: 0.12, cpuMaxCores: 1.5, memoryPeakBytes: 3221225472}
+          api: {hours: 168, cpuCores: 0.12, cpuMaxCores: 0.4, memoryPeakBytes: 3221225472}
           small: {hours: 168, cpuCores: 0.01, memoryPeakBytes: 10485760}
           proxy: {hours: 168, cpuCores: 0.001, memoryPeakBytes: 10485760}
     related: &cluster
@@ -62,14 +62,14 @@ cases:
     expect:
       - key: api cpu
         container: api
-        message: "container api requests 2000m cpu per Pod, but used 120m (95th percentile of the hourly averages) in the last 168h, while Nodes it runs on have most of their cpu requested (w1 93%): the unused requests keep other Pods off them; lower the request (konmon suggest-requests)"
+        message: "container api requests 2000m cpu per Pod, but used 120m (95th percentile of the hourly averages) over 168 sampled hours, while Nodes it runs on have most of their cpu requested (w1 93%): the unused requests keep other Pods off them; lower the request (konmon suggest-requests)"
         details: {resource: cpu, request: 2000m, used: 120m, hours: 168}
       - key: small cpu
         container: small
-        message: "container small requests 150m cpu per Pod, but used 10m (95th percentile of the hourly averages) in the last 168h, while Nodes it runs on have most of their cpu requested (w1 93%): the unused requests keep other Pods off them; lower the request (konmon suggest-requests)"
+        message: "container small requests 150m cpu per Pod, but used 10m (95th percentile of the hourly averages) over 168 sampled hours, while Nodes it runs on have most of their cpu requested (w1 93%): the unused requests keep other Pods off them; lower the request (konmon suggest-requests)"
       - key: small memory
         container: small
-        message: "container small requests 200.0 MiB memory per Pod, but its working set peaked at 10.0 MiB in the last 168h, while Nodes it runs on have most of their memory requested (w1 91%): the unused requests keep other Pods off them; lower the request (konmon suggest-requests)"
+        message: "container small requests 200.0 MiB memory per Pod, but its working set peaked at 10.0 MiB over 168 sampled hours, while Nodes it runs on have most of their memory requested (w1 91%): the unused requests keep other Pods off them; lower the request (konmon suggest-requests)"
 
   - name: no tight Node
     resource: deployments.apps
@@ -148,4 +148,71 @@ cases:
           status: {phase: Running}
     expect:
       - key: db memory
-        message: "container db requests 6.0 GiB memory per Pod, but its working set peaked at 1.0 GiB in the last 100h, while Nodes it runs on have most of their memory requested (w1 75%): the unused requests keep other Pods off them; lower the request (konmon suggest-requests)"
+        message: "container db requests 6.0 GiB memory per Pod, but its working set peaked at 1.0 GiB over 100 sampled hours, while Nodes it runs on have most of their memory requested (w1 75%): the unused requests keep other Pods off them; lower the request (konmon suggest-requests)"
+
+  - name: a busy Pod among idle replicas keeps its CPU request
+    resource: deployments.apps
+    object: *deploy
+    usageHistory:
+      app/Deployment/api:
+        since: "2025-12-25T00:00:00Z"
+        containers:
+          api: {hours: 168, cpuCores: 0.12, cpuMaxCores: 1.5, memoryPeakBytes: 3221225472}
+    related: *cluster
+    expect: []
+
+  - name: the requests of the running Pods count, not the template (VPA), ended Pods do not
+    resource: daemonsets.apps
+    object:
+      metadata: {name: agent, namespace: kube-system, uid: u-agent}
+      spec:
+        selector: {matchLabels: {app: agent}}
+        template:
+          spec:
+            containers: [{name: agent, resources: {requests: {cpu: "1", memory: 1Gi}}}]
+    usageHistory:
+      kube-system/DaemonSet/agent:
+        since: "2025-12-25T00:00:00Z"
+        containers:
+          agent: {hours: 168, cpuCores: 0.05, cpuMaxCores: 0.1, memoryPeakBytes: 52428800}
+    related:
+      - resource: nodes
+        object:
+          metadata: {name: w1}
+          status: {allocatable: {cpu: "1", memory: 2Gi}}
+      - resource: nodes
+        object:
+          metadata: {name: w2}
+          status: {allocatable: {cpu: "1", memory: 2Gi}}
+      - resource: pods
+        object:
+          metadata:
+            name: agent-a
+            namespace: kube-system
+            labels: {app: agent}
+            ownerReferences: [{apiVersion: apps/v1, kind: DaemonSet, name: agent, uid: u-agent, controller: true}]
+          spec:
+            nodeName: w1
+            containers: [{name: agent, resources: {requests: {cpu: 900m, memory: 100Mi}}}]
+          status: {phase: Running}
+      - resource: pods
+        object:
+          metadata:
+            name: agent-old
+            namespace: kube-system
+            labels: {app: agent}
+            ownerReferences: [{apiVersion: apps/v1, kind: DaemonSet, name: agent, uid: u-agent, controller: true}]
+          spec:
+            nodeName: w2
+            containers: [{name: agent, resources: {requests: {cpu: "1", memory: 2Gi}}}]
+          status: {phase: Failed}
+      - resource: pods
+        object:
+          metadata: {name: big, namespace: other}
+          spec:
+            nodeName: w2
+            containers: [{name: big, resources: {requests: {cpu: "1", memory: 2Gi}}}]
+          status: {phase: Running}
+    expect:
+      - key: agent cpu
+        message: "container agent requests 900m cpu per Pod, but used 50m (95th percentile of the hourly averages) over 168 sampled hours, while Nodes it runs on have most of their cpu requested (w1 90%): the unused requests keep other Pods off them; lower the request (konmon suggest-requests)"

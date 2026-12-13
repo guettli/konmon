@@ -1,6 +1,6 @@
 // Reports containers of Deployments, StatefulSets and DaemonSets which
-// request far more CPU or memory than they used in the last 7 days, but
-// only while a Node they run on is tight: its Pods request at least
+// request far more CPU or memory than they used in the last 7 days (from
+// the database of konmon run), but only while a Node they run on is tight: its Pods request at least
 // tightPercent of its allocatable CPU or memory. The scheduler counts
 // requests, not use, so such requests keep other Pods off the Node
 // although it has room. In a cluster with room to spare, generous requests
@@ -8,9 +8,13 @@
 //
 // The use comes from the hourly samples which konmon run records from the
 // metrics API (metrics-server): CPU is the 95th percentile of the hourly
-// averages, memory the highest working set. A container is reported if its
-// request is at least factor times that use, and the difference is at
-// least minCPUMillis or minMemoryMiB. Workloads with less than minHours
+// averages over all Pods of the workload, memory the highest working set.
+// A container is reported if its request is at least factor times that
+// use, and the difference is at least minCPUMillis or minMemoryMiB; for
+// CPU also the highest single sample (of any Pod: a busy primary among idle
+// replicas) must stay below request / factor. The request is the largest
+// one of the running Pods (after VPA, a LimitRange or an in-place resize),
+// else the one of the template. Workloads with less than minHours
 // of samples are not judged. Needs the database: konmon check reports
 // nothing without --use-db. A container which needs its request rarely
 // (a nightly peak older than 7 days, a JVM at start) may look idle: raise
@@ -82,6 +86,11 @@ function request(c: any, r: Res): number {
   return parseQuantity(c.resources?.requests?.[r]) ?? parseQuantity(c.resources?.limits?.[r]) ?? 0;
 }
 
+function ended(pod: KubeObject): boolean {
+  const phase = pod.status?.phase;
+  return phase === "Succeeded" || phase === "Failed";
+}
+
 export default defineCheck({
   name: "workload-requests-unused",
   match: { resources: ["deployments.apps", "statefulsets.apps", "daemonsets.apps"] },
@@ -110,9 +119,19 @@ export default defineCheck({
 
     const shares = nodeShares(ctx);
     const tight: Record<Res, Map<string, number>> = { cpu: new Map(), memory: new Map() };
-    for (const p of ctx.list("pods", { namespace: ns })) {
+    // The largest request of each container in the running Pods.
+    const podRequest = new Map<string, Record<Res, number>>();
+    const labels = obj.spec?.selector?.matchLabels;
+    for (const p of ctx.list("pods", labels ? { namespace: ns, labels } : { namespace: ns })) {
       const node = p.spec?.nodeName;
-      if (!node || !owned(p, obj, kind)) continue;
+      if (!node || ended(p) || !owned(p, obj, kind)) continue;
+      for (const c of [...(p.spec?.initContainers ?? []), ...(p.spec?.containers ?? [])]) {
+        const prev = podRequest.get(c.name) ?? { cpu: 0, memory: 0 };
+        podRequest.set(c.name, {
+          cpu: Math.max(prev.cpu, request(c, "cpu")),
+          memory: Math.max(prev.memory, request(c, "memory")),
+        });
+      }
       const share = shares.get(node);
       if (!share) continue;
       for (const r of ["cpu", "memory"] as Res[]) {
@@ -133,9 +152,10 @@ export default defineCheck({
       if (!h || h.hours < minHours) continue;
       for (const r of ["cpu", "memory"] as Res[]) {
         if (tight[r].size === 0) continue;
-        const req = request(c, r);
+        const req = podRequest.get(c.name)?.[r] || request(c, r);
         const use = r === "cpu" ? h.cpuCores : h.memoryPeakBytes;
         if (req <= 0 || req < factor * use || req - use < minGap[r]) continue;
+        if (r === "cpu" && h.cpuMaxCores * factor > req) continue;
         const nodes = [...tight[r].entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
         const shown = nodes
           .slice(0, 3)
@@ -150,7 +170,7 @@ export default defineCheck({
           key: `${c.name} ${r}`,
           container: c.name,
           message:
-            `container ${c.name} requests ${fmt(r, req)} ${r} per Pod, but ${used} in the last ${h.hours}h, ` +
+            `container ${c.name} requests ${fmt(r, req)} ${r} per Pod, but ${used} over ${h.hours} sampled hours, ` +
             `while Nodes it runs on have most of their ${r} requested (${shown}${more}): ` +
             `the unused requests keep other Pods off them; lower the request (konmon suggest-requests)`,
           details: {

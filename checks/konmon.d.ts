@@ -403,11 +403,14 @@ declare module "konmon" {
   export function parseQuantity(v: unknown): number | undefined;
 
   /**
-   * The CPU (cores) and memory (bytes) a Pod requests as the scheduler
-   * counts it: the larger of its containers plus sidecars (init containers
-   * with restartPolicy Always) and of each init container plus the
-   * sidecars started before it, plus the Pod overhead. A container without
-   * a request counts its limit (the API server sets the request so).
+   * The CPU (cores) and memory (bytes) a Pod spec requests, like the
+   * scheduler counts it: the pod-level request (spec.resources) if set,
+   * else the larger of its containers plus sidecars (init containers with
+   * restartPolicy Always) and of each init container plus the sidecars
+   * started before it; plus the Pod overhead. A container without a
+   * request counts its limit (the API server sets the request so). Not
+   * covered: the status of an in-place resize, which the scheduler counts
+   * too while it is in progress.
    */
   export function podRequests(spec: any): { cpu: number; memory: number };
 

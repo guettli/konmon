@@ -98,7 +98,8 @@ export function podRequests(spec) {
       else init = Math.max(init, v + sidecars);
     }
     for (const c of spec.containers || []) app += containerRequest(c, r);
-    result[r] = Math.max(app + sidecars, init) + (parseQuantity((spec.overhead || {})[r]) || 0);
+    const podLevel = parseQuantity(((spec.resources || {}).requests || {})[r]);
+    result[r] = (podLevel !== undefined ? podLevel : Math.max(app + sidecars, init)) + (parseQuantity((spec.overhead || {})[r]) || 0);
   }
   return result;
 }

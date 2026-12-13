@@ -226,3 +226,77 @@ cases:
           metadata: {name: w1}
           status: {allocatable: {cpu: "4", memory: 1Gi}, conditions: [{type: Ready, status: "True"}]}
     expectError: not collected yet
+
+  - name: also short of a GPU
+    resource: pods
+    object:
+      metadata: {name: train, namespace: ml}
+      spec:
+        containers: [{name: t, resources: {requests: {cpu: "1"}, limits: {nvidia.com/gpu: "1"}}}]
+      status:
+        phase: Pending
+        conditions:
+          - {type: PodScheduled, status: "False", reason: Unschedulable, message: "0/2 nodes are available: 2 Insufficient cpu, 1 Insufficient nvidia.com/gpu."}
+    containerUsage: {}
+    related: *nodes
+    expect: []
+
+  - name: Nodes without the extended resource or at their Pod limit are no candidates; pod-level requests; the roomiest Node wins
+    resource: pods
+    object:
+      metadata: {name: train, namespace: ml}
+      spec:
+        resources: {requests: {cpu: "1"}}
+        tolerations: [{operator: Exists}]
+        containers: [{name: t, resources: {limits: {nvidia.com/gpu: "1"}}}]
+      status:
+        phase: Pending
+        conditions:
+          - {type: PodScheduled, status: "False", reason: Unschedulable, message: "0/4 nodes are available: 4 Insufficient cpu."}
+    containerUsage: {}
+    related:
+      - resource: nodes
+        object:
+          metadata: {name: cpu-only}
+          status: {allocatable: {cpu: "2", memory: 8Gi}, conditions: [{type: Ready, status: "True"}]}
+      - resource: nodes
+        object:
+          metadata: {name: full}
+          spec: {taints: [{key: gpu, effect: NoSchedule}]}
+          status: {allocatable: {cpu: "2", memory: 8Gi, pods: "1", nvidia.com/gpu: "1"}, conditions: [{type: Ready, status: "True"}]}
+      - resource: nodes
+        object:
+          metadata: {name: gpu-a}
+          spec: {taints: [{key: gpu, effect: NoSchedule}]}
+          status: {allocatable: {cpu: "2", memory: 8Gi, nvidia.com/gpu: "1"}, conditions: [{type: Ready, status: "True"}]}
+      - resource: nodes
+        object:
+          metadata: {name: gpu-b}
+          status: {allocatable: {cpu: "2", memory: 8Gi, nvidia.com/gpu: "1"}, conditions: [{type: Ready, status: "True"}]}
+      - resource: pods
+        object:
+          metadata: {name: idle-cpu, namespace: x}
+          spec: {nodeName: cpu-only, containers: [{name: c, resources: {requests: {cpu: "2"}}}]}
+          status: {phase: Running}
+        containerUsage: {c: {cpuCores: 0}}
+      - resource: pods
+        object:
+          metadata: {name: idle-full, namespace: x}
+          spec: {nodeName: full, containers: [{name: c, resources: {requests: {cpu: "2"}}}]}
+          status: {phase: Running}
+        containerUsage: {c: {cpuCores: 0}}
+      - resource: pods
+        object:
+          metadata: {name: a, namespace: x}
+          spec: {nodeName: gpu-a, containers: [{name: c, resources: {requests: {cpu: 1500m}}}]}
+          status: {phase: Running}
+        containerUsage: {c: {cpuCores: 0.5}}
+      - resource: pods
+        object:
+          metadata: {name: b, namespace: x}
+          spec: {nodeName: gpu-b, containers: [{name: c, resources: {requests: {cpu: 1500m}}}]}
+          status: {phase: Running}
+        containerUsage: {c: {cpuCores: 0.1}}
+    expect:
+      - message: "not scheduled for lack of requested cpu, but it fits by real use: Node gpu-b has 500m cpu unrequested but 1900m unused, the Pod requests 1000m; largest cpu requests above use there: x/b (1500m requested, 100m used): lower the requests which are above the use (konmon suggest-requests)"
+        details: {node: gpu-b, nodes: "2"}
