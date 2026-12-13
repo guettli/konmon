@@ -479,6 +479,37 @@ func (rt *jsRuntime) newContextBase(lc *loadedCheck) *goja.Object {
 		rt.freeze(o)
 		return o
 	})
+	rt.set(ctx, "usageHistory", func(namespace, kind, name string) goja.Value {
+		if !lc.def.uses("usage-history") {
+			panic(vm.NewTypeError(fmt.Sprintf("check %s uses ctx.usageHistory but does not declare uses: [\"usage-history\"]", lc.def.Name)))
+		}
+		if rt.snap.usageHistoryFailed {
+			rt.throwUncovered(errors.New("the usage history could not be read from the database"))
+		}
+		if rt.snap.usageHistory == nil {
+			return goja.Null()
+		}
+		wu, ok := rt.snap.usageHistory[WorkloadKey{Namespace: namespace, Kind: kind, Name: name}]
+		if !ok {
+			return goja.Null()
+		}
+		containers := vm.NewObject()
+		for cname, ch := range wu.Containers {
+			c := vm.NewObject()
+			must(c.Set("hours", ch.Hours))
+			must(c.Set("cpuCores", ch.CPU))
+			must(c.Set("cpuMaxCores", ch.CPUMax))
+			must(c.Set("memoryPeakBytes", float64(ch.MemoryPeak)))
+			rt.freeze(c)
+			must(containers.Set(cname, c))
+		}
+		rt.freeze(containers)
+		o := vm.NewObject()
+		must(o.Set("since", rt.newDate(wu.Since)))
+		must(o.Set("containers", containers))
+		rt.freeze(o)
+		return o
+	})
 	rt.set(ctx, "certificates", func(data goja.Value) goja.Value {
 		if data == nil || goja.IsUndefined(data) || goja.IsNull(data) {
 			return rt.certArray(nil)

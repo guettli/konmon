@@ -106,6 +106,11 @@ type Monitor struct {
 	// from the store at the first evaluation.
 	boots map[string][]store.NodeBoot
 
+	// usageHistory: the use of the workloads for checks which use
+	// "usage-history", read from the store at usageHistoryAt.
+	usageHistory   map[checks.WorkloadKey]checks.WorkloadUsage
+	usageHistoryAt time.Time
+
 	lastEval    atomic.Int64  // unix ms of the last successful evaluation
 	evaluations atomic.Uint64 // successful evaluations
 	// notifyFailing: the last evaluation could not send its alerts (Run
@@ -474,6 +479,15 @@ func (m *Monitor) Evaluate(ctx context.Context, now time.Time) error {
 			snap.SetNodeRebootsFailed()
 		} else {
 			snap.SetNodeReboots(r)
+		}
+	}
+	if m.cfg.Checks.UsesUsageHistory() {
+		if h, err := m.readUsageHistory(ctx, now); err != nil {
+			// ctx.usageHistory throws: the previous findings stay.
+			m.cfg.Log.Warn("cannot read the usage history", "err", err)
+			snap.SetUsageHistoryFailed()
+		} else {
+			snap.SetUsageHistory(h)
 		}
 	}
 	if m.cfg.ServerVersions != nil {

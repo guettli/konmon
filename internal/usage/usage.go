@@ -291,3 +291,23 @@ func MemoryRequest(bytes float64) resource.Quantity {
 	n := int64(math.Ceil(bytes / mi))
 	return *resource.NewQuantity(max(n, 4)*mi, resource.BinarySI)
 }
+
+// History turns buckets into the use of the containers of each workload, as
+// ctx.usageHistory returns it: the 95th percentile of the hourly averages
+// of CPU, the highest CPU sample and the highest memory.
+func History(buckets []Bucket) map[checks.WorkloadKey]checks.WorkloadUsage {
+	result := map[checks.WorkloadKey]checks.WorkloadUsage{}
+	for _, st := range Summarize(buckets, Rule{CPUPercentile: 95}) {
+		k := checks.WorkloadKey{Namespace: st.Namespace, Kind: st.Kind, Name: st.Workload}
+		wu, ok := result[k]
+		if !ok {
+			wu = checks.WorkloadUsage{Since: st.First, Containers: map[string]checks.ContainerHistory{}}
+		}
+		if st.First.Before(wu.Since) {
+			wu.Since = st.First
+		}
+		wu.Containers[st.Container] = checks.ContainerHistory{Hours: st.Buckets, CPU: st.CPUPct, CPUMax: st.CPUMax, MemoryPeak: st.MemPeak}
+		result[k] = wu
+	}
+	return result
+}

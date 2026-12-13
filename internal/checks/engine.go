@@ -271,6 +271,17 @@ func (e *Engine) UsesContainerUsage() bool {
 	return false
 }
 
+// UsesUsageHistory reports whether a check needs the use of the
+// containers of workloads over time (Snapshot.SetUsageHistory).
+func (e *Engine) UsesUsageHistory() bool {
+	for _, d := range e.defs {
+		if d.uses("usage-history") {
+			return true
+		}
+	}
+	return false
+}
+
 // Failure is a check which threw (or returned invalid findings) for one
 // object. The previous findings of that check for that object should stay
 // as they are: the check did not say they are resolved.

@@ -67,6 +67,42 @@ export function podSpec(obj, resource) {
   for (const k of p) { if (v == null) return undefined; v = v[k]; }
   return v == null ? undefined : v;
 }
+const quantityRe = /^([+-]?(?:\d+\.?\d*|\.\d+))(?:(Ki|Mi|Gi|Ti|Pi|Ei|n|u|m|k|M|G|T|P|E)|([eE][+-]?\d+))?$/;
+const binarySuffix = { Ki: 2 ** 10, Mi: 2 ** 20, Gi: 2 ** 30, Ti: 2 ** 40, Pi: 2 ** 50, Ei: 2 ** 60 };
+const decimalSuffix = { n: -9, u: -6, m: -3, k: 3, M: 6, G: 9, T: 12, P: 15, E: 18 };
+export function parseQuantity(v) {
+  if (typeof v === "number") return isFinite(v) ? v : undefined;
+  if (typeof v !== "string") return undefined;
+  const m = quantityRe.exec(v.trim());
+  if (!m) return undefined;
+  if (m[3]) return Number(v.trim());
+  const n = Number(m[1]);
+  if (!m[2]) return n;
+  if (binarySuffix[m[2]]) return n * binarySuffix[m[2]];
+  return n * Math.pow(10, decimalSuffix[m[2]]);
+}
+function containerRequest(c, r) {
+  const res = (c && c.resources) || {};
+  const v = parseQuantity((res.requests || {})[r]);
+  if (v !== undefined) return v;
+  return parseQuantity((res.limits || {})[r]) || 0;
+}
+export function podRequests(spec) {
+  const result = { cpu: 0, memory: 0 };
+  if (spec == null) return result;
+  for (const r of ["cpu", "memory"]) {
+    let app = 0, sidecars = 0, init = 0;
+    for (const c of spec.initContainers || []) {
+      const v = containerRequest(c, r);
+      if (c.restartPolicy === "Always") sidecars += v;
+      else init = Math.max(init, v + sidecars);
+    }
+    for (const c of spec.containers || []) app += containerRequest(c, r);
+    const podLevel = parseQuantity(((spec.resources || {}).requests || {})[r]);
+    result[r] = (podLevel !== undefined ? podLevel : Math.max(app + sidecars, init)) + (parseQuantity((spec.overhead || {})[r]) || 0);
+  }
+  return result;
+}
 export function podLabels(obj, resource) {
   if (resource === "pods") return (obj.metadata && obj.metadata.labels) || {};
   if (resource === "cronjobs") return (((obj.spec || {}).jobTemplate || {}).spec || {}).template?.metadata?.labels || {};
