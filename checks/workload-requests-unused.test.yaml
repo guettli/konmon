@@ -1,0 +1,151 @@
+check: workload-requests-unused
+cases:
+  - name: requests far above use on a tight Node
+    resource: deployments.apps
+    object: &deploy
+      metadata: {name: api, namespace: app, uid: u-api}
+      spec:
+        template:
+          spec:
+            initContainers:
+              - {name: migrate, resources: {requests: {memory: 4Gi}}}
+              - {name: proxy, restartPolicy: Always, resources: {requests: {cpu: 50m, memory: 64Mi}}}
+            containers:
+              - {name: api, resources: {requests: {cpu: "2", memory: 4Gi}}}
+              - {name: small, resources: {requests: {cpu: 150m, memory: 200Mi}}}
+    usageHistory:
+      app/Deployment/api:
+        since: "2025-12-25T00:00:00Z"
+        containers:
+          api: {hours: 168, cpuCores: 0.12, cpuMaxCores: 1.5, memoryPeakBytes: 3221225472}
+          small: {hours: 168, cpuCores: 0.01, memoryPeakBytes: 10485760}
+          proxy: {hours: 168, cpuCores: 0.001, memoryPeakBytes: 10485760}
+    related: &cluster
+      - resource: nodes
+        object:
+          metadata: {name: w1}
+          status: {allocatable: {cpu: "4", memory: 8Gi}}
+      - resource: nodes
+        object:
+          metadata: {name: w2}
+          status: {allocatable: {cpu: "4", memory: 8Gi}}
+      - resource: pods
+        object:
+          metadata:
+            name: api-7d9f-a
+            namespace: app
+            labels: {pod-template-hash: 7d9f}
+            ownerReferences: [{apiVersion: apps/v1, kind: ReplicaSet, name: api-7d9f, uid: u-rs, controller: true}]
+          spec:
+            nodeName: w1
+            initContainers:
+              - {name: migrate, resources: {requests: {memory: 4Gi}}}
+              - {name: proxy, restartPolicy: Always, resources: {requests: {cpu: 50m, memory: 64Mi}}}
+            containers:
+              - {name: api, resources: {requests: {cpu: "2", memory: 4Gi}}}
+              - {name: small, resources: {requests: {cpu: 150m, memory: 200Mi}}}
+          status: {phase: Running}
+      - resource: pods
+        object:
+          metadata: {name: other, namespace: app}
+          spec:
+            nodeName: w1
+            containers: [{name: other, resources: {requests: {cpu: "1.5", memory: 3Gi}}}]
+          status: {phase: Running}
+      - resource: pods
+        object:
+          metadata: {name: done, namespace: app}
+          spec:
+            nodeName: w2
+            containers: [{name: done, resources: {requests: {cpu: "4", memory: 8Gi}}}]
+          status: {phase: Succeeded}
+    expect:
+      - key: api cpu
+        container: api
+        message: "container api requests 2000m cpu per Pod, but used 120m (95th percentile of the hourly averages) in the last 168h, while Nodes it runs on have most of their cpu requested (w1 93%): the unused requests keep other Pods off them; lower the request (konmon suggest-requests)"
+        details: {resource: cpu, request: 2000m, used: 120m, hours: 168}
+      - key: small cpu
+        container: small
+        message: "container small requests 150m cpu per Pod, but used 10m (95th percentile of the hourly averages) in the last 168h, while Nodes it runs on have most of their cpu requested (w1 93%): the unused requests keep other Pods off them; lower the request (konmon suggest-requests)"
+      - key: small memory
+        container: small
+        message: "container small requests 200.0 MiB memory per Pod, but its working set peaked at 10.0 MiB in the last 168h, while Nodes it runs on have most of their memory requested (w1 91%): the unused requests keep other Pods off them; lower the request (konmon suggest-requests)"
+
+  - name: no tight Node
+    resource: deployments.apps
+    params: {tightPercent: 95}
+    object: *deploy
+    usageHistory:
+      app/Deployment/api:
+        since: "2025-12-25T00:00:00Z"
+        containers:
+          api: {hours: 168, cpuCores: 0.12, memoryPeakBytes: 3221225472}
+    related: *cluster
+    expect: []
+
+  - name: too few hours
+    resource: deployments.apps
+    params: {minHours: 200}
+    object: *deploy
+    usageHistory:
+      app/Deployment/api:
+        since: "2025-12-25T00:00:00Z"
+        containers:
+          api: {hours: 168, cpuCores: 0.12, memoryPeakBytes: 3221225472}
+    related: *cluster
+    expect: []
+
+  - name: no database
+    resource: deployments.apps
+    object: *deploy
+    related: *cluster
+    expect: []
+
+  - name: database fails
+    resource: deployments.apps
+    object: *deploy
+    usageHistoryFailed: true
+    related: *cluster
+    expectError: could not be read
+
+  - name: a StatefulSet owns its Pods directly
+    resource: statefulsets.apps
+    params: {tightPercent: 70}
+    object:
+      metadata: {name: db, namespace: data, uid: u-db}
+      spec:
+        template:
+          spec:
+            containers: [{name: db, resources: {limits: {memory: 6Gi}}}]
+    usageHistory:
+      data/StatefulSet/db:
+        since: "2025-12-25T00:00:00Z"
+        containers:
+          db: {hours: 100, cpuCores: 0.5, memoryPeakBytes: 1073741824}
+    related:
+      - resource: nodes
+        object:
+          metadata: {name: w1}
+          status: {allocatable: {cpu: "4", memory: 8Gi}}
+      - resource: pods
+        object:
+          metadata:
+            name: db-0
+            namespace: data
+            ownerReferences: [{apiVersion: apps/v1, kind: StatefulSet, name: db, uid: u-db, controller: true}]
+          spec:
+            nodeName: w1
+            containers: [{name: db, resources: {requests: {memory: 6Gi}, limits: {memory: 6Gi}}}]
+          status: {phase: Running}
+      - resource: pods
+        object:
+          metadata:
+            name: db-0
+            namespace: other
+            ownerReferences: [{apiVersion: apps/v1, kind: StatefulSet, name: db, uid: u-other, controller: true}]
+          spec:
+            nodeName: w2
+          status: {phase: Running}
+    expect:
+      - key: db memory
+        message: "container db requests 6.0 GiB memory per Pod, but its working set peaked at 1.0 GiB in the last 100h, while Nodes it runs on have most of their memory requested (w1 75%): the unused requests keep other Pods off them; lower the request (konmon suggest-requests)"

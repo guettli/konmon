@@ -49,7 +49,7 @@ func (o *checkOptions) register(f *pflag.FlagSet) {
 	o.checks.register(f)
 	o.filter.register(f)
 	f.Lookup("namespace").Usage += " A type which may not be listed in all namespaces (RBAC) is listed in each of them, if there is no glob pattern."
-	f.BoolVar(&o.useDB, "use-db", false, "Read condition history and the reboots of Nodes for checks from --db.")
+	f.BoolVar(&o.useDB, "use-db", false, "Read condition history, the reboots of Nodes and the usage history for checks from --db.")
 	f.DurationVar(&o.historyWindow, "history-window", 24*time.Hour, "How much condition history checks can see.")
 	f.StringVar(&o.ignoreYounger, "ignore-younger-than", "",
 		"Hide findings whose problem started more recently than this: a duration (5m: started in the last 5 minutes) or an RFC3339 timestamp. Findings without a start time (e.g. a missing resource request) are always shown.")
@@ -292,6 +292,24 @@ func runChecks(ctx context.Context, o *checkOptions, only []string) (*checkRun, 
 			return nil
 		}(); err != nil {
 			log.Warn("cannot read the reboots of Nodes from the database", "err", err)
+		}
+	}
+	if engine.UsesUsageHistory() && o.useDB {
+		if err := func() error {
+			st, err := store.OpenExisting(ctx, dbPath)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = st.Close() }()
+			buckets, err := st.Usage(ctx, time.Now().Add(-checks.UsageHistoryWindow), "")
+			if err != nil {
+				return err
+			}
+			snap.SetUsageHistory(usage.History(buckets))
+			return nil
+		}(); err != nil {
+			log.Warn("cannot read the usage history from the database", "err", err)
+			snap.SetUsageHistoryFailed()
 		}
 	}
 	if engine.UsesAPIServerReadyz() {

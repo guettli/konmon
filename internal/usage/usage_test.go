@@ -3,6 +3,7 @@ package usage
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -222,5 +223,30 @@ func TestLatest(t *testing.T) {
 	l.Set([]checks.PodUsage{p}, now)
 	if u, complete := l.Usage(now); !complete || len(u) != 1 {
 		t.Fatalf("available again: %+v %v", u, complete)
+	}
+}
+
+func TestHistory(t *testing.T) {
+	h0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	k := Key{Namespace: "app", Kind: "Deployment", Workload: "api", Container: "api"}
+	side := Key{Namespace: "app", Kind: "Deployment", Workload: "api", Container: "proxy"}
+	buckets := []Bucket{
+		{Key: k, Start: h0.Add(time.Hour), Samples: 2, CPUSum: 0.2, CPUMax: 0.15, MemMax: 100},
+		{Key: k, Start: h0, Samples: 1, CPUSum: 0.5, CPUMax: 0.5, MemMax: 300},
+		{Key: side, Start: h0.Add(2 * time.Hour), Samples: 1, CPUSum: 0.01, CPUMax: 0.01, MemMax: 10},
+		{Key: Key{Namespace: "app", Kind: "StatefulSet", Workload: "db", Container: "db"}, Start: h0}, // no samples
+	}
+	got := History(buckets)
+	want := map[checks.WorkloadKey]checks.WorkloadUsage{
+		{Namespace: "app", Kind: "Deployment", Name: "api"}: {
+			Since: h0,
+			Containers: map[string]checks.ContainerHistory{
+				"api":   {Hours: 2, CPU: 0.5, CPUMax: 0.5, MemoryPeak: 300},
+				"proxy": {Hours: 1, CPU: 0.01, CPUMax: 0.01, MemoryPeak: 10},
+			},
+		},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("History = %+v, want %+v", got, want)
 	}
 }

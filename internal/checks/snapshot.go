@@ -50,6 +50,9 @@ type Snapshot struct {
 	nodeRebootsFailed bool
 	// apiserverReadyz: see SetAPIServerReadyz; nil if not known.
 	apiserverReadyz *APIServerReadyz
+	// usageHistory: see SetUsageHistory; nil if not known.
+	usageHistory       map[WorkloadKey]WorkloadUsage
+	usageHistoryFailed bool
 }
 
 type nameKey struct {

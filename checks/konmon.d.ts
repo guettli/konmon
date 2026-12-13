@@ -142,6 +142,31 @@ declare module "konmon" {
     >;
   }
 
+  /**
+   * The use of the containers of a workload over the last 7 days (as far as
+   * the database has it), from the hourly samples konmon run records.
+   */
+  export interface WorkloadUsage {
+    /** The start of the first hour with samples. */
+    readonly since: Date;
+    /** By container name. */
+    readonly containers: Readonly<
+      Record<
+        string,
+        {
+          /** Hours with samples. */
+          readonly hours: number;
+          /** The 95th percentile of the hourly average CPU use. */
+          readonly cpuCores: number;
+          /** The highest CPU sample. */
+          readonly cpuMaxCores: number;
+          /** The highest working set seen. */
+          readonly memoryPeakBytes: number;
+        }
+      >
+    >;
+  }
+
   /** A certificate, as ctx.certificates reads it: no keys. */
   export interface Certificate {
     /** Distinguished name, e.g. "CN=example.com,O=Example". */
@@ -264,6 +289,16 @@ declare module "konmon" {
      */
     containerUsage(pod: KubeObject): PodUsage | null;
     /**
+     * The use of the containers of a workload over the last 7 days, by
+     * namespace, kind (as konmon attributes Pods: "Deployment",
+     * "StatefulSet", "DaemonSet", "CronJob", ...) and name; every Pod
+     * counts. null if there is no database (konmon check without
+     * --use-db) or no sample of the workload. Throws if the database could
+     * not be read: the previous findings of the object stay. Needs uses:
+     * ["usage-history"].
+     */
+    usageHistory(namespace: string, kind: string, name: string): WorkloadUsage | null;
+    /**
      * The certificates in data: PEM (CERTIFICATE blocks; other blocks are
      * skipped) or base64 of PEM or DER (a caBundle). [] if there is none.
      */
@@ -310,6 +345,7 @@ declare module "konmon" {
       | "history"
       | "volume-stats"
       | "container-usage"
+      | "usage-history"
       | "credentials"
       | "server-version"
       | "node-boots"
@@ -359,6 +395,21 @@ declare module "konmon" {
    * cronjobs); resource is ctx.resource.resource. undefined otherwise.
    */
   export function podSpec(obj: KubeObject, resource: string): any;
+
+  /**
+   * A Kubernetes quantity ("100m", "1Gi", "1e3") as a number (cores, bytes);
+   * undefined if it is none.
+   */
+  export function parseQuantity(v: unknown): number | undefined;
+
+  /**
+   * The CPU (cores) and memory (bytes) a Pod requests as the scheduler
+   * counts it: the larger of its containers plus sidecars (init containers
+   * with restartPolicy Always) and of each init container plus the
+   * sidecars started before it, plus the Pod overhead. A container without
+   * a request counts its limit (the API server sets the request so).
+   */
+  export function podRequests(spec: any): { cpu: number; memory: number };
 
   /** The labels of a Pod or of the pod template of a workload. */
   export function podLabels(obj: KubeObject, resource: string): Readonly<Record<string, string>>;
