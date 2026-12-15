@@ -50,7 +50,6 @@ type Group struct {
 	UIDs []string
 }
 
-
 // Thresholds of assess.
 const (
 	// constantFor: a condition which has had its "bad" status this long on
