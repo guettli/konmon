@@ -1522,3 +1522,25 @@ func (s *Store) Changes(ctx context.Context, q ChangeQuery) ([]Change, error) {
 	}
 	return result, rows.Err()
 }
+
+// LiveObject returns the object with this name which is not deleted, with
+// its JSON; nil if there is none.
+func (s *Store) LiveObject(ctx context.Context, gr schema.GroupResource, namespace, name string) (*ObjectRow, []byte, error) {
+	row := s.db.QueryRowContext(ctx, `SELECT uid, api_group, api_version, resource, kind, namespace, name, first_seen, updated_at, deleted_at, object
+		FROM objects WHERE resource = ? AND namespace = ? AND name = ? AND api_group = ? AND deleted_at IS NULL
+		ORDER BY updated_at DESC LIMIT 1`, gr.Resource, namespace, name, gr.Group)
+	var r ObjectRow
+	var first, updated int64
+	var deleted sql.NullInt64
+	var data []byte
+	err := row.Scan(&r.UID, &r.GVR.Group, &r.GVR.Version, &r.GVR.Resource, &r.Kind, &r.Namespace, &r.Name,
+		&first, &updated, &deleted, &data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("read object: %w", err)
+	}
+	r.FirstSeen, r.UpdatedAt, r.DeletedAt = fromMS(first), fromMS(updated), fromNullMS(deleted)
+	return &r, data, nil
+}

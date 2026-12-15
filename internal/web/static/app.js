@@ -409,6 +409,105 @@ async function viewChanges(params) {
   );
 }
 
+function cores(v) {
+  if (v === undefined || v === null || v < 0) return "";
+  return v >= 1 ? `${+v.toFixed(2)}` : `${Math.round(v * 1000)}m`;
+}
+
+function bytes(v) {
+  if (v === undefined || v === null || v < 0) return "";
+  const gi = v / 2 ** 30;
+  return gi >= 1 ? `${+gi.toFixed(1)}Gi` : `${Math.ceil(v / 2 ** 20)}Mi`;
+}
+
+// savings: what the suggestion frees (positive) or adds (negative) for all
+// replicas; undefined without a request or a suggestion.
+function savings(c, req, sug) {
+  if (!c.enough || req < 0 || sug < 0) return undefined;
+  return (req - sug) * c.replicas;
+}
+
+async function viewResources(params) {
+  const token = routing;
+  const since = params.get("since") || "168h", minHours = params.get("minHours") || "24";
+  const data = await api(`/api/usage?since=${encodeURIComponent(since)}&minHours=${encodeURIComponent(minHours)}`);
+  if (token !== routing) return;
+  const all = data.containers.map((c) => ({
+    ...c,
+    cpuSave: savings(c, c.cpuRequestCores, c.suggestCpuCores),
+    memSave: savings(c, c.memoryRequestBytes, c.suggestMemoryBytes),
+    _class: c.enough ? "" : "resolved",
+  }));
+  const refetch = (u) => { setParams(u, () => {}); route(); };
+  const render = (p) => {
+    const ns = p.get("namespace") || "", q = p.get("q") || "";
+    const update = (u) => setParams(u, render);
+    // Per namespace: requested, used (p95 / peak) and suggested, for all replicas.
+    const byNs = new Map();
+    for (const c of all) {
+      const n = byNs.get(c.namespace) || { namespace: c.namespace, containers: 0, cpuReq: 0, cpuUse: 0, memReq: 0, memUse: 0, cpuSave: 0, memSave: 0, noRequest: 0 };
+      n.containers++;
+      n.cpuReq += Math.max(c.cpuRequestCores, 0) * c.replicas;
+      n.memReq += Math.max(c.memoryRequestBytes, 0) * c.replicas;
+      n.cpuUse += c.cpuPercentile * c.replicas;
+      n.memUse += c.memoryPeak * c.replicas;
+      n.cpuSave += c.cpuSave || 0;
+      n.memSave += c.memSave || 0;
+      if (c.cpuRequestCores < 0 || c.memoryRequestBytes < 0) n.noRequest++;
+      byNs.set(c.namespace, n);
+    }
+    const nsColumns = [
+      { key: "namespace", label: "Namespace", value: (n) => n.namespace,
+        cell: (n) => el("td", {}, el("a", { href: "#", onclick: (e) => { e.preventDefault(); update({ namespace: n.namespace }); } }, n.namespace)) },
+      { key: "containers", label: "Containers", value: (n) => n.containers },
+      { key: "noRequest", label: "Without request", value: (n) => n.noRequest },
+      { key: "cpuReq", label: "CPU requested", value: (n) => n.cpuReq, cell: (n) => el("td", {}, cores(n.cpuReq)) },
+      { key: "cpuUse", label: "CPU used (p95)", value: (n) => n.cpuUse, cell: (n) => el("td", {}, cores(n.cpuUse)) },
+      { key: "cpuSave", label: "CPU freed", value: (n) => n.cpuSave, cell: (n) => el("td", {}, cores(n.cpuSave)) },
+      { key: "memReq", label: "Memory requested", value: (n) => n.memReq, cell: (n) => el("td", {}, bytes(n.memReq)) },
+      { key: "memUse", label: "Memory used (peak)", value: (n) => n.memUse, cell: (n) => el("td", {}, bytes(n.memUse)) },
+      { key: "memSave", label: "Memory freed", value: (n) => n.memSave, cell: (n) => el("td", {}, n.memSave < 0 ? "-" + bytes(-n.memSave) : bytes(n.memSave)) },
+    ];
+    const rows = all.filter((c) => (!ns || c.namespace === ns) && matchesSearch([c.namespace, c.kind, c.workload, c.container], q));
+    const signed = (v, f) => (v === undefined ? "" : v < 0 ? "+" + f(-v) : f(v));
+    const columns = [
+      { key: "namespace", label: "Namespace", value: (c) => c.namespace, cls: "nowrap" },
+      { key: "workload", label: "Workload", value: (c) => `${c.kind}/${c.workload}`,
+        cell: (c) => el("td", { class: "wrap" }, objectLink(c.uid, `${c.kind}/${c.workload}`), el("div", { class: "muted" }, `container ${c.container}`)) },
+      { key: "replicas", label: "Pods", value: (c) => c.replicas },
+      { key: "hours", label: "Data", value: (c) => c.hours, cell: (c) => el("td", { title: c.enough ? "" : `less than ${data.minHours}h of data: no suggestion` }, `${c.hours}h`) },
+      { key: "cpuReq", label: "CPU req", value: (c) => c.cpuRequestCores, cell: (c) => el("td", {}, c.cpuRequest || "-") },
+      { key: "cpuUse", label: "CPU p95 / max", value: (c) => c.cpuPercentile, cell: (c) => el("td", { class: "nowrap" }, `${cores(c.cpuPercentile)} / ${cores(c.cpuMax)}`) },
+      { key: "cpuSug", label: "→ CPU", value: (c) => c.suggestCpuCores, cell: (c) => el("td", {}, c.suggestCpu || "") },
+      { key: "memReq", label: "Mem req", value: (c) => c.memoryRequestBytes, cell: (c) => el("td", {}, c.memoryRequest || "-") },
+      { key: "memUse", label: "Mem peak", value: (c) => c.memoryPeak, cell: (c) => el("td", {}, bytes(c.memoryPeak)) },
+      { key: "memSug", label: "→ Mem", value: (c) => c.suggestMemoryBytes, cell: (c) => el("td", {}, c.suggestMemory || "") },
+      { key: "cpuSave", label: "CPU freed", value: (c) => c.cpuSave, cell: (c) => el("td", { title: "(request - suggestion) × Pods; + means more is needed" }, signed(c.cpuSave, cores)) },
+      { key: "memSave", label: "Mem freed", value: (c) => c.memSave, cell: (c) => el("td", { title: "(request - suggestion) × Pods; + means more is needed" }, signed(c.memSave, bytes)) },
+      { key: "command", label: "Command", value: (c) => c.command || "",
+        cell: (c) => el("td", {}, c.command ? el("button", { title: c.command, onclick: (e) => { navigator.clipboard?.writeText(c.command); e.target.textContent = "copied"; } }, "copy kubectl")
+          : c.aboveLimit ? el("span", { class: "muted", title: "A suggested request is above the container's limit: change the limit too" }, "above limit") : "") },
+    ];
+    show(
+      el("h1", {}, "Resources"),
+      el("p", { class: "muted" }, "Observed use per Pod from the metrics API, suggested requests like ",
+        el("span", { class: "mono" }, "konmon suggest-requests"),
+        `: CPU = p95 of the hourly averages, memory = peak + 15%. Containers with less than ${data.minHours}h of data get no suggestion. Lowering memory to the peak can cause OOM kills when the load grows; CPU averages hide short spikes.`),
+      el("div", { class: "controls" },
+        el("label", {}, "Usage of the last", select("since", since, [["24h", "day"], ["168h", "7 days"], ["720h", "30 days"]], (v) => refetch({ since: v }))),
+        el("label", {}, "Data needed", select("minHours", minHours, [["1", "1h"], ["24", "24h"], ["168", "7 days"]], (v) => refetch({ minHours: v }))),
+        ns ? el("span", {}, `Namespace ${ns} `, el("a", { href: "#", onclick: (e) => { e.preventDefault(); update({ namespace: null }); } }, "all namespaces")) : null,
+        searchBox(q, "Search workload, container", (v) => update({ q: v })),
+      ),
+      all.length === 0 ? el("p", { class: "muted" }, "No usage recorded: konmon run samples the metrics API (metrics-server) once a minute.") : null,
+      ns ? null : [el("h2", {}, "Namespaces"), localTable(nsColumns, [...byNs.values()], "cpuSave", "desc")],
+      el("h2", {}, `Containers (${rows.length})`),
+      renderTable(columns, rows, p, (key, dir) => update({ sort: key, dir })),
+    );
+  };
+  render(params);
+}
+
 async function viewTypes(params) {
   const token = routing;
   resourcesCache = undefined;
@@ -580,6 +679,7 @@ async function route() {
     for (const a of document.querySelectorAll("nav a")) a.classList.toggle("active", a.dataset.nav === view || (view === "object" && a.dataset.nav === "objects"));
     if (view === "objects") await viewObjects(params);
     else if (view === "changes") await viewChanges(params);
+    else if (view === "resources") await viewResources(params);
     else if (view === "types") await viewTypes(params);
     else if (view === "object") await viewObject(args, params);
     else await viewFindings(params);

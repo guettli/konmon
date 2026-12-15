@@ -18,6 +18,7 @@ import (
 	"github.com/guettli/konmon/internal/checks"
 	"github.com/guettli/konmon/internal/config"
 	"github.com/guettli/konmon/internal/store"
+	"github.com/guettli/konmon/internal/usage"
 )
 
 var t0 = time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
@@ -309,5 +310,63 @@ func TestChangedPaths(t *testing.T) {
 	}
 	if paths, statusOnly := changedPaths([]byte(c), []byte(c)); len(paths) != 0 || statusOnly {
 		t.Errorf("same: %v %v", paths, statusOnly)
+	}
+}
+
+func TestUsage(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "konmon.db")
+	st, err := store.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := store.ObjectRef{GVR: deployGVR, Kind: "Deployment", Namespace: "shop", Name: "web", UID: "uid-web"}
+	web := `{"spec":{"replicas":3,"template":{"spec":{"containers":[{"name":"app","resources":{"requests":{"cpu":"500m","memory":"1Gi"},"limits":{"memory":"2Gi"}}}]}}}}`
+	err = st.Update(ctx, func(tx *store.Tx) error {
+		if _, err := tx.UpsertObject(ref, "1", "h1", []byte(web), false, t0); err != nil {
+			return err
+		}
+		for h := range 30 {
+			samples := []usage.Sample{
+				{Key: usage.Key{Namespace: "shop", Kind: "Deployment", Workload: "web", Container: "app"}, CPU: 0.1, Memory: 100 << 20},
+				{Key: usage.Key{Namespace: "shop", Kind: "Pod", Workload: "debug", Container: "sh"}, CPU: 0.01, Memory: 10 << 20},
+			}
+			if h < 2 {
+				samples = append(samples, usage.Sample{Key: usage.Key{Namespace: "shop", Kind: "Deployment", Workload: "new", Container: "app"}, CPU: 0.1, Memory: 1 << 20})
+			}
+			if err := tx.AddUsage(t0.Add(time.Duration(h)*time.Hour), samples); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{Store: st, Now: func() time.Time { return t0.Add(30 * time.Hour) }}
+	t.Cleanup(func() { _ = st.Close() })
+	var resp struct{ Containers []ContainerUsage }
+	get(t, s.Handler(), "/api/usage", &resp)
+	if len(resp.Containers) != 3 {
+		t.Fatalf("got %+v", resp.Containers)
+	}
+	byName := map[string]ContainerUsage{}
+	for _, c := range resp.Containers {
+		byName[c.Workload] = c
+	}
+	w := byName["web"]
+	if w.UID != "uid-web" || w.Replicas != 3 || w.CPURequest != "500m" || w.SuggestCPU != "100m" || w.SuggestMemory != "115Mi" ||
+		w.CPURequestCores != 0.5 || w.AboveLimit ||
+		w.Command != "kubectl -n shop set resources deployments/web -c app --requests=cpu=100m,memory=115Mi" {
+		t.Errorf("web: %+v", w)
+	}
+	if d := byName["debug"]; d.Command != "" || d.SuggestCPU != "10m" || d.UID != "" {
+		t.Errorf("a bare Pod gets no command: %+v", d)
+	}
+	if n := byName["new"]; n.Enough || n.SuggestCPU != "" || n.Command != "" {
+		t.Errorf("too little data: %+v", n)
+	}
+	if rec := get(t, s.Handler(), "/api/usage?since=0s", nil); rec.Code != http.StatusBadRequest {
+		t.Errorf("since=0: %d", rec.Code)
 	}
 }
