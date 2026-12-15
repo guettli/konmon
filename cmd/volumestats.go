@@ -75,9 +75,8 @@ func updateVolumeStats(ctx context.Context, c *volumestats.Collector, core corev
 	}
 }
 
-// trendWindow: the growth of a volume is a line through the samples of
-// this long.
-const trendWindow = 72 * time.Hour
+// trendWindow: see volumestats.TrendWindow.
+const trendWindow = volumestats.TrendWindow
 
 // volumeHistory stores the volume stats (the last sample of every hour,
 // written every 10 minutes) and keeps the trends computed from them.

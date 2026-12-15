@@ -145,13 +145,6 @@ func (r *volumeReport) keepBelow(minFree float64) {
 	r.NodeDisks = disks
 }
 
-func lowest(a, b *float64) *float64 {
-	if a == nil || b != nil && *b < *a {
-		return b
-	}
-	return a
-}
-
 // volumeTotal sums the volumes which are not on a node's filesystem and
 // whose numbers are known.
 type volumeTotal struct {
@@ -249,33 +242,11 @@ func printNodeDisks(w io.Writer, rows []nodeDiskRow) error {
 	return t.Flush()
 }
 
-// freePercent is the free part like df: available / (used + available),
-// so blocks reserved for root do not count as free.
-func freePercent(used, free, total *uint64) *float64 {
-	var p float64
-	switch {
-	case used != nil && free != nil && *used+*free > 0:
-		p = 100 * float64(*free) / float64(*used+*free)
-	case free != nil && total != nil && *total > 0:
-		p = 100 * float64(*free) / float64(*total)
-	default:
-		return nil
-	}
-	return &p
-}
-
-// nodeFilesystem: the PV is a directory on the node's filesystem, made by
-// a provisioner like local-path (the same rule as pvc-almost-full).
-func nodeFilesystem(pv *corev1.PersistentVolume) bool {
-	if pv == nil || (pv.Spec.Local == nil && pv.Spec.HostPath == nil) {
-		return false
-	}
-	switch pv.Annotations["pv.kubernetes.io/provisioned-by"] {
-	case "rancher.io/local-path", "openebs.io/local":
-		return true
-	}
-	return false
-}
+var (
+	lowest         = volumestats.Lowest
+	freePercent    = volumestats.FreePercent
+	nodeFilesystem = volumestats.NodeFilesystem
+)
 
 // buildVolumeReport makes the report from the kubelet stats. pvcs are the
 // listed PVCs (nil if they could not be listed), pvs the listed PVs: they

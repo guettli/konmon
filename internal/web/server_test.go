@@ -475,3 +475,67 @@ func TestChangesPaging(t *testing.T) {
 		t.Errorf("after pruning: %d changes, last %+v", len(page.Changes), last)
 	}
 }
+
+func TestVolumes(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "konmon.db")
+	st, err := store.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	pvcGVR := schema.GroupVersionResource{Version: "v1", Resource: "persistentvolumeclaims"}
+	pvGVR := schema.GroupVersionResource{Version: "v1", Resource: "persistentvolumes"}
+	u := func(v uint64) *uint64 { return &v }
+	err = st.Update(ctx, func(tx *store.Tx) error {
+		for _, name := range []string{"data", "idle"} {
+			ref := store.ObjectRef{GVR: pvcGVR, Kind: "PersistentVolumeClaim", Namespace: "shop", Name: name, UID: "uid-" + name}
+			obj := `{"spec":{"storageClassName":"fast","resources":{"requests":{"storage":"10Gi"}}}}`
+			if _, err := tx.UpsertObject(ref, "1", "h", []byte(obj), false, t0); err != nil {
+				return err
+			}
+		}
+		pv := store.ObjectRef{GVR: pvGVR, Kind: "PersistentVolume", Name: "pv-data", UID: "uid-pv"}
+		pvObj := `{"metadata":{"annotations":{"pv.kubernetes.io/provisioned-by":"rancher.io/local-path"}},"spec":{"hostPath":{"path":"/x"},"claimRef":{"namespace":"shop","name":"data"}}}`
+		if _, err := tx.UpsertObject(pv, "1", "h", []byte(pvObj), false, t0); err != nil {
+			return err
+		}
+		for h := range 48 {
+			at := t0.Add(time.Duration(h) * time.Hour)
+			used := uint64(1<<30) + uint64(h)*(100<<20)
+			stats := map[checks.VolumeKey]checks.VolumeStats{
+				{Namespace: "shop", PVC: "data"}: {Node: "n1", Pod: "db-0", Time: at, UsedBytes: u(used), AvailableBytes: u(10<<30 - used), CapacityBytes: u(10 << 30)},
+			}
+			if err := tx.AddVolumeUsage(at, stats, func(checks.VolumeKey) string { return "uid-data" }); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{Store: st, Now: func() time.Time { return t0.Add(47*time.Hour + 30*time.Minute) }}
+	var resp struct {
+		Note    string
+		Volumes []Volume
+	}
+	get(t, s.Handler(), "/api/volumes", &resp)
+	if resp.Note != "" || len(resp.Volumes) != 2 {
+		t.Fatalf("got %+v", resp)
+	}
+	d, idle := resp.Volumes[0], resp.Volumes[1]
+	if d.PVC != "data" || !d.Mounted || !d.NodeFilesystem || d.StorageClass != "fast" || d.Requested != "10Gi" ||
+		d.FreePercent == nil || d.GrowthBytesPerDay == nil || *d.GrowthBytesPerDay < 2000<<20 || d.FullAt == nil {
+		t.Errorf("data: %+v", d)
+	}
+	if idle.PVC != "idle" || idle.Mounted || idle.FreePercent != nil || idle.UID != "uid-idle" {
+		t.Errorf("idle: %+v", idle)
+	}
+	// Without any usage: a note, not an error.
+	empty := testServer(t)
+	get(t, empty.Handler(), "/api/volumes", &resp)
+	if resp.Note == "" {
+		t.Errorf("no usage: %+v", resp)
+	}
+}
