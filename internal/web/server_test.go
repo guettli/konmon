@@ -141,6 +141,15 @@ func TestFindings(t *testing.T) {
 	if !both.At.Equal(time.Date(2026, 10, 24, 10, 1, 0, 5e8, time.UTC)) || !both.Oldest.Equal(t0) {
 		t.Errorf("at with offset takes precedence over since: %+v", both)
 	}
+	var some struct{ Findings []Finding }
+	get(t, h, "/api/findings?since=24h&uids=uid-web,uid-x", &some)
+	if len(some.Findings) != 3 {
+		t.Errorf("uids: %+v", some.Findings)
+	}
+	get(t, h, "/api/findings?uids=uid-x", &some)
+	if len(some.Findings) != 0 {
+		t.Errorf("uids, none: %+v", some.Findings)
+	}
 	if rec := get(t, h, "/api/findings?since=yesterday", nil); rec.Code != http.StatusBadRequest {
 		t.Errorf("bad since: %d", rec.Code)
 	}

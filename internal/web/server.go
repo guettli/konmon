@@ -284,8 +284,19 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	// ?uids=: only the findings of these objects (comma-separated).
+	var uids map[string]bool
+	if v := r.URL.Query().Get("uids"); v != "" {
+		uids = map[string]bool{}
+		for u := range strings.SplitSeq(v, ",") {
+			uids[u] = true
+		}
+	}
 	result := make([]Finding, 0, len(rows))
 	for i := range rows {
+		if uids != nil && !uids[rows[i].Finding.UID] {
+			continue
+		}
 		f := s.toFinding(&rows[i], at)
 		f.Opened7d = opened[rows[i].Key]
 		result = append(result, f)

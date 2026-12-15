@@ -139,6 +139,10 @@ func TestPodsAPI(t *testing.T) {
 	if len(got) != 1 || got[0].Name != "web-abc-x1" {
 		t.Errorf("owner: %+v", got)
 	}
+	get(t, h, "/api/pods?owner=ReplicaSet/web-abc", &got)
+	if len(got) != 1 {
+		t.Errorf("direct controller: %+v", got)
+	}
 	get(t, h, "/api/pods?selector=pod-template-hash%3Dabc", &got)
 	if len(got) != 1 {
 		t.Errorf("selector: %+v", got)

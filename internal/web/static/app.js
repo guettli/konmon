@@ -555,14 +555,7 @@ async function viewResources(params) {
       { key: "cpuSave", label: "CPU freed", value: (c) => c.cpuSave, cell: (c) => el("td", { title: "(request - suggestion) × Pods; + means more is needed" }, signed(c.cpuSave, cores)) },
       { key: "memSave", label: "Mem freed", value: (c) => c.memSave, cell: (c) => el("td", { title: "(request - suggestion) × Pods; + means more is needed" }, signed(c.memSave, bytes)) },
       { key: "command", label: "Command", value: (c) => c.command || "",
-        cell: (c) => el("td", {}, c.command ? el("button", { title: c.command, onclick: async (e) => {
-          try {
-            await navigator.clipboard.writeText(c.command);
-            e.target.textContent = "copied";
-          } catch {
-            window.prompt("Copy the command:", c.command);
-          }
-        } }, "copy kubectl")
+        cell: (c) => el("td", {}, c.command ? copyButton(c.command, "copy kubectl")
           : c.aboveLimit ? el("span", { class: "muted", title: "A suggested request is above the container's limit: change the limit too" }, "above limit")
           : c.enough && c.kind === "Rollout" ? el("span", { class: "muted", title: "kubectl set resources cannot change a Rollout: edit its pod template" }, "edit the Rollout")
           : c.enough && c.kind === "Job" ? el("span", { class: "muted", title: "The pod template of a Job cannot be changed: change what creates it" }, "Job") : "") },
@@ -903,9 +896,13 @@ function copyButton(text, label) {
 function kubectlCommands(o) {
   const ns = o.namespace ? ` -n ${o.namespace}` : "";
   const ref = `${o.resource}/${o.name}`;
-  const cmds = [`kubectl get${ns} ${ref} -o yaml`, `kubectl describe${ns} ${ref}`, `kubectl events${ns} --for ${o.kind.toLowerCase()}/${o.name}`];
+  const cmds = [`kubectl get${ns} ${ref} -o yaml`, `kubectl describe${ns} ${ref}`, `kubectl events${ns} --for ${ref}`];
   if (o.resource === "pods") cmds.push(`kubectl logs${ns} ${o.name} --all-containers --prefix`, `kubectl logs${ns} ${o.name} --all-containers --prefix --previous`);
-  if (kindOfResource[o.resource]) cmds.push(`kubectl logs${ns} ${o.kind.toLowerCase()}/${o.name} --all-containers --prefix`);
+  // kubectl logs knows the built-in controllers (one of their Pods), not
+  // CronJobs or custom resources.
+  if (["deployments.apps", "statefulsets.apps", "daemonsets.apps", "replicasets.apps", "jobs.batch"].includes(o.resource)) {
+    cmds.push(`kubectl logs${ns} ${o.kind.toLowerCase()}/${o.name} --all-containers --prefix`);
+  }
   return el("ul", { class: "objects" }, cmds.map((c) => el("li", {}, el("code", {}, c), " ", copyButton(c))));
 }
 
@@ -915,14 +912,18 @@ function kubectlCommands(o) {
 function workloadPods(o) {
   const kind = kindOfResource[o.resource];
   let query;
-  if (kind && !o.deletedAt) query = new URLSearchParams({ namespace: o.namespace, owner: `${kind}/${o.name}` });
+  if (o.deletedAt) return null;
+  if (kind) query = new URLSearchParams({ namespace: o.namespace, owner: `${kind}/${o.name}` });
   else if (o.resource === "services" && o.selector) query = new URLSearchParams({ namespace: o.namespace, selector: o.selector });
   else return null;
   const box = el("div", {}, el("p", { class: "muted" }, "Loading…"));
-  Promise.all([api("/api/pods?" + query), api("/api/findings"), kind ? api(`/api/usage?namespace=${encodeURIComponent(o.namespace)}`) : null]).then(([pods, findings, usage]) => {
-    const uids = new Set([o.uid, ...pods.map((p) => p.uid)]);
-    const mine = findings.findings.filter((f) => uids.has(f.uid));
-    const containers = usage ? usage.containers.filter((c) => c.kind === kind && c.workload === o.name) : [];
+  Promise.all([api("/api/pods?" + query), kind ? api(`/api/usage?namespace=${encodeURIComponent(o.namespace)}`) : null]).then(async ([pods, usage]) => {
+    const uids = [o.uid, ...pods.map((p) => p.uid)];
+    const mine = (await api("/api/findings?uids=" + encodeURIComponent(uids.join(",")))).findings;
+    // The usage is recorded per workload: a ReplicaSet's or a CronJob's
+    // Job's is that of its Deployment or CronJob.
+    const owners = new Set([`${kind}/${o.name}`, ...pods.map((p) => p.owner).filter(Boolean)]);
+    const containers = usage ? usage.containers.filter((c) => owners.has(`${c.kind}/${c.workload}`)) : [];
     fill(box,
       el("h2", {}, `Pods (${pods.length})`, o.selector ? el("span", { class: "muted" }, ` selected by ${o.selector}`) : null),
       pods.length ? localTable([
@@ -949,7 +950,7 @@ function workloadPods(o) {
         { key: "mem", label: "Memory req / peak / →", value: (c) => c.memoryPeak,
           cell: (c) => el("td", { title: c.enough ? "" : "Too little data for a suggestion" }, `${c.memoryRequest || "-"} / ${bytes(c.memoryPeak)} / ${c.suggestMemory || "–"}`) },
         { key: "cmd", label: "", value: (c) => c.command || "", cell: (c) => el("td", {}, c.command ? copyButton(c.command, "copy kubectl") : "") },
-      ], containers, "container") : el("p", { class: "muted" }, "No usage recorded (konmon run samples the metrics API).")] : null,
+      ].concat(owners.size > 1 ? [{ key: "workload", label: "Workload", value: (c) => `${c.kind}/${c.workload}` }] : []), containers, "container") : el("p", { class: "muted" }, "No usage recorded (konmon run samples the metrics API).")] : null,
     );
   }).catch((err) => fill(box, el("p", { class: "error" }, err.message)));
   return box;
