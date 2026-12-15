@@ -1606,3 +1606,87 @@ func (s *Store) LiveObjectsOf(ctx context.Context, gr schema.GroupResource, fn f
 	}
 	return rows.Err()
 }
+
+// FindingByID returns a stored finding; sql.ErrNoRows if there is none.
+func (s *Store) FindingByID(ctx context.Context, id int64) (FindingRow, error) {
+	rows, err := s.db.QueryContext(ctx, findingSelect+" WHERE id = ?", id)
+	if err != nil {
+		return FindingRow{}, fmt.Errorf("read finding %d: %w", id, err)
+	}
+	found, err := scanFindings(rows)
+	if err != nil {
+		return FindingRow{}, err
+	}
+	if len(found) == 0 {
+		return FindingRow{}, sql.ErrNoRows
+	}
+	return found[0], nil
+}
+
+// OwnedBy returns up to limit objects (not deleted) with an
+// ownerReference to uid. It reads the JSON of all objects: slow on big
+// databases, for a click, not for a list.
+func (s *Store) OwnedBy(ctx context.Context, uid string, limit int) ([]ObjectRow, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT uid, api_group, api_version, resource, kind, namespace, name, first_seen, updated_at, deleted_at
+		FROM objects o WHERE deleted_at IS NULL AND instr(object, ?) > 0
+		AND EXISTS (SELECT 1 FROM json_each(o.object, '$.metadata.ownerReferences') j WHERE json_extract(j.value, '$.uid') = ?)
+		ORDER BY api_group, resource, namespace, name LIMIT ?`, uid, uid, limit)
+	if err != nil {
+		return nil, fmt.Errorf("read objects owned by %s: %w", uid, err)
+	}
+	return scanObjectRows(rows)
+}
+
+// NamespaceCount is what the database knows of a namespace.
+type NamespaceCount struct {
+	Namespace string
+	Objects   int
+	// Changes: revisions since the time asked for which are changes (not
+	// stored when konmon first saw the object).
+	Changes int
+}
+
+// NamespaceCounts returns the objects (not deleted) and the changes since
+// since per namespace ("" for cluster-scoped objects).
+func (s *Store) NamespaceCounts(ctx context.Context, since time.Time) (map[string]*NamespaceCount, error) {
+	result := map[string]*NamespaceCount{}
+	get := func(ns string) *NamespaceCount {
+		c, ok := result[ns]
+		if !ok {
+			c = &NamespaceCount{Namespace: ns}
+			result[ns] = c
+		}
+		return c
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT namespace, count(*) FROM objects WHERE deleted_at IS NULL GROUP BY namespace`)
+	if err != nil {
+		return nil, fmt.Errorf("count objects: %w", err)
+	}
+	for rows.Next() {
+		var ns string
+		var n int
+		if err := rows.Scan(&ns, &n); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		get(ns).Objects = n
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	rows, err = s.db.QueryContext(ctx, `SELECT o.namespace, count(*) FROM revisions r JOIN objects o ON o.uid = r.uid
+		WHERE r.observed_at >= ? AND r.observed_at > o.first_seen GROUP BY o.namespace`, ms(since))
+	if err != nil {
+		return nil, fmt.Errorf("count changes: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var ns string
+		var n int
+		if err := rows.Scan(&ns, &n); err != nil {
+			return nil, err
+		}
+		get(ns).Changes = n
+	}
+	return result, rows.Err()
+}
