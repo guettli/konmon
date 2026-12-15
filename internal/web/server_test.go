@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -32,7 +33,7 @@ func testServer(t *testing.T) *Server {
 	ref := store.ObjectRef{GVR: deployGVR, Kind: "Deployment", Namespace: "shop", Name: "web", UID: "uid-web"}
 	obj := func(rv string, replicas int) []byte {
 		return []byte(`{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"web","namespace":"shop","uid":"uid-web","resourceVersion":"` +
-			rv + `"},"spec":{"replicas":` + string(rune('0'+replicas)) + `}}`)
+			rv + `"},"spec":{"replicas":` + strconv.Itoa(replicas) + `}}`)
 	}
 	err = st.Update(ctx, func(tx *store.Tx) error {
 		if _, err := tx.UpsertObject(ref, "1", "h1", obj("1", 1), true, t0); err != nil {
@@ -83,7 +84,7 @@ func testServer(t *testing.T) *Server {
 
 func get(t *testing.T, h http.Handler, path string, v any) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodGet, "http://localhost:8090"+path, nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://localhost:8090"+path, nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if v != nil {
@@ -184,7 +185,7 @@ func TestGuard(t *testing.T) {
 		{http.MethodGet, "evil.example:8090", http.StatusForbidden},
 		{http.MethodPost, "localhost:8090", http.StatusMethodNotAllowed},
 	} {
-		req := httptest.NewRequest(tc.method, "http://x/api/summary", nil)
+		req := httptest.NewRequestWithContext(t.Context(), tc.method, "http://x/api/summary", nil)
 		req.Host = tc.host
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
@@ -193,7 +194,7 @@ func TestGuard(t *testing.T) {
 		}
 	}
 	s.AllowAnyHost = true
-	req := httptest.NewRequest(http.MethodGet, "http://evil.example/api/summary", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://evil.example/api/summary", nil)
 	rec := httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {

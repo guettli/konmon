@@ -68,7 +68,7 @@ func runWeb(ctx context.Context, cmd *cobra.Command) error {
 		Store: st, Config: cfg, DB: dbPath, Version: buildVersion(),
 		AllowAnyHost: !web.IsLoopbackListen(webOpts.listen),
 	}
-	ln, err := net.Listen("tcp", webOpts.listen)
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", webOpts.listen)
 	if err != nil {
 		return err
 	}

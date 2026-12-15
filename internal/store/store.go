@@ -1247,6 +1247,7 @@ func (s *Store) ListObjects(ctx context.Context, q ObjectQuery) ([]ObjectRow, in
 	if limit <= 0 {
 		limit = 1000
 	}
+	//nolint:gosec // cond is made of constant fragments, the values are bound
 	rows, err := s.db.QueryContext(ctx, `SELECT uid, api_group, api_version, resource, kind, namespace, name, first_seen, updated_at, deleted_at
 		FROM objects WHERE `+cond+` ORDER BY api_group, resource, namespace, name LIMIT ?`, append(args, limit)...)
 	if err != nil {
