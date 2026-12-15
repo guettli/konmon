@@ -832,3 +832,28 @@ func TestObjectLabelsAndContains(t *testing.T) {
 		t.Errorf("bad selector: %d", rec.Code)
 	}
 }
+
+func TestStaticFiles(t *testing.T) {
+	h := testServer(t).Handler()
+	for path, want := range map[string]string{
+		"/":           "text/html",
+		"/app.js":     "text/javascript",
+		"/style.css":  "text/css",
+		"/index.html": "", // redirects to /
+	} {
+		rec := get(t, h, path, nil)
+		got := rec.Header().Get("Content-Type")
+		if want == "" {
+			if rec.Code != http.StatusMovedPermanently {
+				t.Errorf("%s: %d", path, rec.Code)
+			}
+			continue
+		}
+		if rec.Code != http.StatusOK || !strings.HasPrefix(got, want) {
+			t.Errorf("%s: %d %s, want %s", path, rec.Code, got, want)
+		}
+		if rec.Header().Get("Content-Security-Policy") == "" {
+			t.Errorf("%s: no CSP", path)
+		}
+	}
+}
