@@ -299,6 +299,18 @@ declare module "konmon" {
      */
     usageHistory(namespace: string, kind: string, name: string): WorkloadUsage | null;
     /**
+     * The pod template of a Pod or a workload (resource is
+     * ctx.resource.resource: pods, deployments, statefulsets, daemonsets,
+     * replicasets, replicationcontrollers, jobs, cronjobs), with the label
+     * selectors of its pod affinity, pod
+     * anti-affinity and topology spread constraints which select Pods of
+     * its own namespace; null for other objects. Selectors of other
+     * namespaces (namespaces, namespaceSelector), with labels a controller
+     * adds (pod-template-hash, job-name, ...), empty or invalid ones are
+     * left out. The rules are those of kubenorm (package podselector).
+     */
+    podSelectors(obj: KubeObject, resource: string): PodSelectors | null;
+    /**
      * The certificates in data: PEM (CERTIFICATE blocks; other blocks are
      * skipped) or base64 of PEM or DER (a caBundle). [] if there is none.
      */
@@ -376,6 +388,19 @@ declare module "konmon" {
    * local time). Returns undefined for anything else.
    */
   export function parseTime(s: unknown): Date | undefined;
+
+  export interface PodSelectors {
+    /** Path of the pod template in the object: "" for a Pod, "spec.template", ... */
+    readonly path: string;
+    readonly labels: Readonly<Record<string, string>>;
+    readonly selectors: readonly {
+      /** e.g. "spec.template.spec.topologySpreadConstraints[0].labelSelector" */
+      readonly path: string;
+      readonly labelSelector: LabelSelector;
+      /** The selector as text: "app=web,tier in (a,b)". */
+      readonly selector: string;
+    }[];
+  }
 
   export interface LabelSelector {
     readonly matchLabels?: Readonly<Record<string, string>>;
