@@ -159,3 +159,38 @@ func (s *Server) volumeList(ctx context.Context, now time.Time) (result []Volume
 	})
 	return result, newest, note, nil
 }
+
+// VolumePoint is an hourly sample of a volume.
+type VolumePoint struct {
+	At             time.Time `json:"at"`
+	UID            string    `json:"uid,omitempty"`
+	UsedBytes      *uint64   `json:"usedBytes,omitempty"`
+	CapacityBytes  *uint64   `json:"capacityBytes,omitempty"`
+	AvailableBytes *uint64   `json:"availableBytes,omitempty"`
+}
+
+// volumeSeries serves the hourly samples of the volume of a PVC of the
+// last 3 days (the window of its growth): ?namespace=, ?pvc=.
+func (s *Server) volumeSeries(w http.ResponseWriter, r *http.Request) {
+	ns, pvc := r.URL.Query().Get("namespace"), r.URL.Query().Get("pvc")
+	if ns == "" || pvc == "" {
+		http.Error(w, "namespace and pvc are needed", http.StatusBadRequest)
+		return
+	}
+	samples, err := s.Store.VolumeUsage(r.Context(), s.now().Add(-volumestats.TrendWindow))
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	points := []VolumePoint{}
+	for _, v := range samples {
+		if v.Namespace != ns || v.PVC != pvc {
+			continue
+		}
+		points = append(points, VolumePoint{
+			At: v.At, UID: v.UID, UsedBytes: v.Stats.UsedBytes, CapacityBytes: v.Stats.CapacityBytes, AvailableBytes: v.Stats.AvailableBytes,
+		})
+	}
+	slices.SortFunc(points, func(a, b VolumePoint) int { return a.At.Compare(b.At) })
+	s.writeJSON(w, points)
+}

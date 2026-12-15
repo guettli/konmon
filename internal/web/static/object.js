@@ -701,6 +701,9 @@ async function viewObject(args, params) {
     ),
     nodeBox ? [el("h2", {}, "Node"), nodeBox] : null,
     podsBox,
+    o.resource === "persistentvolumeclaims" && !o.deletedAt
+      ? [el("h2", {}, "Volume usage (last 3 days)"), volumeChart(o.namespace, o.name, "Used")]
+      : null,
     rolloutBox,
     el("details", { class: "commands" }, el("summary", {}, "kubectl commands"), commands),
     el("h2", {}, `Findings (${o.findings.length})`),

@@ -110,6 +110,35 @@ async function viewVolumes(params) {
         value: (v) => v.node || "",
         cell: (v) => el("td", { class: "wrap" }, v.node || "", v.pod ? el("div", { class: "muted" }, v.pod) : null),
       },
+      {
+        key: "chart",
+        label: "",
+        value: () => "",
+        cell: (v) =>
+          el(
+            "td",
+            {},
+            v.mounted
+              ? el(
+                  "button",
+                  {
+                    onclick: (e) => {
+                      const row = e.target.closest("tr");
+                      const next = row.nextSibling;
+                      if (next && next.classList.contains("diff-row")) {
+                        next.remove();
+                        return;
+                      }
+                      row.after(
+                        el("tr", { class: "diff-row" }, el("td", { colspan: "11" }, volumeChart(v.namespace, v.pvc))),
+                      );
+                    },
+                  },
+                  "chart",
+                )
+              : null,
+          ),
+      },
     ];
     const mounted = data.volumes.filter((v) => v.mounted).length;
     show(
