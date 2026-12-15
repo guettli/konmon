@@ -98,11 +98,10 @@ func (s *Server) volumes(w http.ResponseWriter, r *http.Request) {
 		result = append(result, v)
 	}
 	err = s.Store.LiveObjectsOf(ctx, pvcResource, func(row store.ObjectRow, data []byte) error {
-		var pvc corev1.PersistentVolumeClaim
-		if json.Unmarshal(data, &pvc) != nil {
-			return nil
-		}
 		v := Volume{Namespace: row.Namespace, PVC: row.Name, UID: row.UID}
+		var pvc corev1.PersistentVolumeClaim
+		// Not decodable: listed without class and size.
+		_ = json.Unmarshal(data, &pvc)
 		if pvc.Spec.StorageClassName != nil {
 			v.StorageClass = *pvc.Spec.StorageClassName
 		}
