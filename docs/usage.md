@@ -96,6 +96,7 @@ The pages read a JSON API on the same address, also usable with `curl` and `jq` 
 | `/api/summary` | open findings by level, objects, types, last evaluation and write | |
 | `/api/findings` | open findings | `since` (also resolved since then), `at` (open at a time, or a duration ago), `uids` (comma-separated) |
 | `/api/findings/{id}/rules` | ignore rules for a finding, with the open findings each hides | |
+| `/api/evidence` | what the condition history says about open findings of the conditions check, by finding id (like triage) | |
 | `/api/objects` | stored objects without content | `resource` (resource.group), `namespace`, `q`, `labels`, `contains`, `deleted=1`, `sort`, `dir`, `limit` |
 | `/api/objects/{uid}` | an object: YAML, findings, condition changes, revisions | |
 | `/api/objects/{uid}/revisions/{rv}` | a revision with a diff to the one before | `base` (another resourceVersion) |

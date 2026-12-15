@@ -23,6 +23,7 @@ const (
 	VerdictReal          = "likely real"
 )
 
+// VerdictRank orders verdicts as triage shows them.
 func VerdictRank(v string) int {
 	switch v {
 	case VerdictFalsePositive:
@@ -49,7 +50,6 @@ type Group struct {
 	UIDs []string
 }
 
-// VerdictRank orders verdicts as triage shows them.
 
 // Thresholds of assess.
 const (

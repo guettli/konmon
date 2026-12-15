@@ -303,7 +303,9 @@ async function viewFindings(params) {
         any = true;
       }
     }
-    if (any) render(new URLSearchParams(parseHash().params));
+    // Not while the user types or has a rule open: the next render
+    // shows it.
+    if (any && !busy()) render(new URLSearchParams(parseHash().params));
   } catch {
     // No evidence: the findings are shown without.
   }
