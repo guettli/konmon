@@ -2,6 +2,8 @@ module github.com/guettli/konmon
 
 go 1.27.0
 
+toolchain go1.27.5
+
 require (
 	github.com/dop251/goja v0.0.0-20261009203008-ac6c29549738
 	github.com/evanw/esbuild v0.28.2
