@@ -1387,9 +1387,7 @@ func (s *Store) RevisionTimes(ctx context.Context, uid string, limit int) ([]Rev
 // resource version, and the one stored before it (nil for the first).
 // sql.ErrNoRows if there is no such revision.
 func (s *Store) RevisionWithPrevious(ctx context.Context, uid, resourceVersion string) (*Revision, *Revision, error) {
-	var rowid int64
-	err := s.db.QueryRowContext(ctx, `SELECT rowid FROM revisions
-		WHERE uid = ? AND resource_version = ? ORDER BY observed_at DESC, rowid DESC LIMIT 1`, uid, resourceVersion).Scan(&rowid)
+	rowid, err := s.RevisionRowID(ctx, uid, resourceVersion)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1831,4 +1829,37 @@ func (s *Store) OpenedBetween(ctx context.Context, since, until time.Time) (map[
 		result[key] = n
 	}
 	return result, rows.Err()
+}
+
+// RevisionBefore returns the rowid of the newest revision of an object
+// observed at or before t; sql.ErrNoRows if there is none.
+func (s *Store) RevisionBefore(ctx context.Context, uid string, t time.Time) (int64, error) {
+	var rowid int64
+	err := s.db.QueryRowContext(ctx, `SELECT rowid FROM revisions WHERE uid = ? AND observed_at <= ?
+		ORDER BY observed_at DESC, rowid DESC LIMIT 1`, uid, ms(t)).Scan(&rowid)
+	return rowid, err
+}
+
+// RevisionRowID returns the rowid of the newest revision of an object with
+// the resource version; sql.ErrNoRows if there is none.
+func (s *Store) RevisionRowID(ctx context.Context, uid, resourceVersion string) (int64, error) {
+	var rowid int64
+	err := s.db.QueryRowContext(ctx, `SELECT rowid FROM revisions WHERE uid = ? AND resource_version = ?
+		ORDER BY observed_at DESC, rowid DESC LIMIT 1`, uid, resourceVersion).Scan(&rowid)
+	return rowid, err
+}
+
+// LastWrite returns when konmon run last stored a change of an object or a
+// condition (zero for an empty database): if it is old, konmon run is not
+// running, or the cluster is very quiet.
+func (s *Store) LastWrite(ctx context.Context) (time.Time, error) {
+	var a, b sql.NullInt64
+	if err := s.db.QueryRowContext(ctx, `SELECT (SELECT max(observed_at) FROM revisions), (SELECT max(observed_at) FROM condition_history)`).Scan(&a, &b); err != nil {
+		return time.Time{}, fmt.Errorf("read the last write: %w", err)
+	}
+	t := fromNullMS(a)
+	if u := fromNullMS(b); u.After(t) {
+		t = u
+	}
+	return t, nil
 }

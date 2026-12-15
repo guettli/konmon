@@ -907,12 +907,18 @@ async function viewObject(args, params) {
     );
   };
   const revBox = el("div", {});
-  const showRevision = async (rv) => {
+  const showRevision = async (rv, base) => {
     fill(revBox, el("p", { class: "muted" }, "Loading…"));
     try {
-      const r = await api(`/api/objects/${encodeURIComponent(uid)}/revisions/${encodeURIComponent(rv)}`);
-      fill(revBox, 
+      const r = await api(`/api/objects/${encodeURIComponent(uid)}/revisions/${encodeURIComponent(rv)}` + (base ? `?base=${encodeURIComponent(base)}` : ""));
+      // Compare with any stored revision, not only the one before.
+      const compare = el("select", { onchange: (e) => showRevision(rv, e.target.value) },
+        el("option", { value: "" }, "the revision before"),
+        o.revisions.filter((x) => x.resourceVersion !== rv).map((x) =>
+          el("option", { value: x.resourceVersion, selected: x.resourceVersion === base }, `${new Date(x.observedAt).toLocaleString()} · ${x.resourceVersion}`)));
+      fill(revBox,
         el("h2", {}, `Revision ${r.resourceVersion}`, el("span", { class: "muted" }, ` observed ${ago(r.observedAt)}`)),
+        el("div", { class: "controls" }, el("label", {}, "Compared with", compare)),
         r.diff ? diffPre(r.diff) : el("p", { class: "muted" }, r.previous ? "No change besides metadata." : "The first stored revision."),
         el("details", {}, el("summary", {}, "Full YAML of this revision"), el("pre", {}, r.yaml)),
       );
@@ -920,6 +926,26 @@ async function viewObject(args, params) {
       fill(revBox, el("p", { class: "error" }, e.message));
     }
   };
+  // The object as it was at a time: the stored revision then, and what
+  // changed since.
+  const asOf = el("form", { class: "inline", onsubmit: async (e) => {
+    e.preventDefault();
+    const v = e.target.elements.t.value;
+    if (!v) return;
+    fill(revBox, el("p", { class: "muted" }, "Loading…"));
+    try {
+      const r = await api(`/api/objects/${encodeURIComponent(uid)}/at?t=${encodeURIComponent(new Date(v).toISOString())}`);
+      fill(revBox,
+        el("h2", {}, `As of ${new Date(v).toLocaleString()}: revision ${r.resourceVersion}`, el("span", { class: "muted" }, ` observed ${ago(r.observedAt)}`)),
+        el("h3", {}, "What changed since then"),
+        r.diff ? diffPre(r.diff) : el("p", { class: "muted" }, "Nothing besides metadata."),
+        el("details", {}, el("summary", {}, "Full YAML then"), el("pre", {}, r.yaml)),
+      );
+    } catch (err) {
+      fill(revBox, el("p", { class: "error" }, err.message));
+    }
+    revBox.scrollIntoView();
+  } }, el("label", {}, "As of", el("input", { type: "datetime-local", name: "t", title: "Local time" })), el("button", { type: "submit" }, "Show"));
   show(
     el("h1", {}, `${o.kind} ${o.namespace ? o.namespace + "/" : ""}${o.name}`),
     el("dl", { class: "meta" },
@@ -946,6 +972,7 @@ async function viewObject(args, params) {
     el("h2", {}, "Timeline"),
     timelineBox,
     el("h2", {}, `Revisions (${o.revisionCount})`),
+    o.revisions.length ? el("div", { class: "controls" }, asOf) : null,
     o.revisionCount > o.revisions.length ? el("p", { class: "muted" }, `The newest ${o.revisions.length} of ${o.revisionCount}.`) : null,
     o.revisions.length ? el("select", { size: Math.min(o.revisions.length, 8), class: "revisions", onchange: (e) => showRevision(e.target.value) },
       o.revisions.map((r, i) => el("option", { value: r.resourceVersion, title: r.observedAt },
@@ -960,9 +987,21 @@ async function viewObject(args, params) {
 
 // --- main ---
 
+// staleAfter: without a stored change for this long, konmon run is
+// probably not running (or the cluster is very quiet).
+const staleAfter = 15 * 60000;
+
 async function refreshSummary() {
   try {
     const s = await api("/api/summary");
+    const banner = document.getElementById("stale");
+    const age = s.lastWrite ? new Date(s.now) - new Date(s.lastWrite) : 0;
+    if (age > staleAfter) {
+      banner.hidden = false;
+      fill(banner, `konmon run stored the last change ${ago(s.lastWrite, s.now)} (${new Date(s.lastWrite).toLocaleString()}): is it running? The data may be old.`);
+    } else {
+      banner.hidden = true;
+    }
     const levels = LEVELS.filter((l) => s.levels[l]).map((l) =>
       el("a", { class: `level level-${l}`, href: hashFor("findings", [], new URLSearchParams({ level: "all" })), title: "Open findings" }, `${s.levels[l]} ${l}`));
     document.getElementById("summary").replaceChildren(
