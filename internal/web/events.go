@@ -3,6 +3,8 @@ package web
 import (
 	"fmt"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/guettli/konmon/internal/store"
@@ -11,7 +13,8 @@ import (
 // Event is something that happened in the cluster, for the timeline.
 type Event struct {
 	At time.Time `json:"at"`
-	// Kind: condition, opened, resolved, deleted.
+	// Kind: condition, opened, resolved, deleted, changed (not of status
+	// only).
 	Kind      string `json:"kind"`
 	UID       string `json:"uid,omitempty"`
 	Resource  string `json:"resource"`
@@ -32,7 +35,7 @@ const maxEvents = 2000
 // events serves the cluster timeline: ?from= and ?until= (RFC3339), or
 // ?since= (a duration, default 1h); ?namespace=; ?initial=1 also the
 // conditions objects had when konmon first saw them; ?ignored=1 also the
-// findings of ignore rules.
+// findings of ignore rules; ?changes=0 without the changes of objects.
 func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	v := r.URL.Query()
 	now := s.now()
@@ -64,6 +67,27 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	// oldest one returned: drop everything up to then, of all kinds, so
 	// the list is complete from there on.
 	cutoff := truncatedAt(list)
+	// Changes of objects (not of status only), unless ?changes=0.
+	var changed []Event
+	if v.Get("changes") != "0" {
+		page, err := s.changePage(r, store.ChangeQuery{Namespace: v.Get("namespace"), Since: from, Until: until}, maxEvents, false, false)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		if page.Next != "" {
+			// More changes than read: complete after the last one read.
+			if c, err := parseCursor(page.Next); err == nil && c.At.After(cutoff) {
+				cutoff = c.At
+			}
+		}
+		for _, c := range page.Changes {
+			changed = append(changed, Event{
+				At: c.ObservedAt, Kind: "changed", UID: c.UID, Resource: c.Resource,
+				Namespace: c.Namespace, Name: c.Name, Text: changeText(&c),
+			})
+		}
+	}
 	withIgnored := v.Get("ignored") == "1"
 	result := make([]Event, 0, len(list))
 	for i := range list {
@@ -102,6 +126,12 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		}
 		result = append(result, ev)
 	}
+	for _, e := range changed {
+		if cutoff.IsZero() || e.At.After(cutoff) {
+			result = append(result, e)
+		}
+	}
+	slices.SortStableFunc(result, func(a, b Event) int { return b.At.Compare(a.At) })
 	resp := eventsResponse{From: from, Until: until, Events: result, CompleteFrom: cutoff}
 	s.writeJSON(w, resp)
 }
@@ -128,4 +158,17 @@ func truncatedAt(list []store.Event) time.Time {
 		}
 	}
 	return cutoff
+}
+
+// changeText describes a change: its changed fields, the first few.
+func changeText(c *Change) string {
+	if c.PreviousPruned {
+		return "changed (the revision before is pruned)"
+	}
+	const shown = 6
+	text := "changed: " + strings.Join(c.Paths[:min(len(c.Paths), shown)], ", ")
+	if len(c.Paths) > shown {
+		text += fmt.Sprintf(" and %d more", len(c.Paths)-shown)
+	}
+	return text
 }

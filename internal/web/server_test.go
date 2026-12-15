@@ -673,7 +673,7 @@ func TestEventsAndOpened(t *testing.T) {
 	// The condition was there when konmon first saw the object: only
 	// with initial=1. 3 findings opened, of which the ignore rule hides
 	// one; 1 resolved.
-	if kinds := count(""); kinds["condition"] != 0 || kinds["opened"] != 2 || kinds["resolved"] != 1 {
+	if kinds := count(""); kinds["condition"] != 0 || kinds["opened"] != 2 || kinds["resolved"] != 1 || kinds["changed"] != 1 {
 		t.Errorf("events: %v %+v", kinds, resp.Events)
 	}
 	if kinds := count("&initial=1&ignored=1"); kinds["condition"] != 1 || kinds["opened"] != 3 {
@@ -685,8 +685,12 @@ func TestEventsAndOpened(t *testing.T) {
 		}
 	}
 	get(t, h, "/api/events?from=2026-10-24T12:01:00Z&until=2026-10-24T12:03:00Z&namespace=shop", &resp)
-	if len(resp.Events) != 1 || resp.Events[0].Kind != "resolved" || resp.Events[0].Check != "old" {
+	if len(resp.Events) != 2 || resp.Events[0].Kind != "resolved" || resp.Events[0].Check != "old" ||
+		resp.Events[1].Kind != "changed" || resp.Events[1].Text != "changed: spec.replicas" {
 		t.Errorf("window: %+v", resp.Events)
+	}
+	if kinds := count("&changes=0"); kinds["changed"] != 0 {
+		t.Errorf("without changes: %v", kinds)
 	}
 	if rec := get(t, h, "/api/events?since=x", nil); rec.Code != http.StatusBadRequest {
 		t.Errorf("bad since: %d", rec.Code)

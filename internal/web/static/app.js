@@ -1820,8 +1820,15 @@ async function viewEvents(params) {
     opened: "findings opened",
     resolved: "findings resolved",
     deleted: "deletions",
+    changed: "changes",
   };
-  const whatLabel = { condition: "condition", opened: "opened", resolved: "resolved", deleted: "deleted" };
+  const whatLabel = {
+    condition: "condition",
+    opened: "opened",
+    resolved: "resolved",
+    deleted: "deleted",
+    changed: "changed",
+  };
   const render = (p) => {
     const q = p.get("q") || "";
     const minLevel = p.get("level") || "WARN";
