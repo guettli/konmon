@@ -218,8 +218,8 @@ async function viewFindings(params) {
       { key: "level", label: "Level", value: (f) => f.level, sortValue: (f) => LEVEL_RANK[f.level], cell: (f) => el("td", {}, levelSpan(f.level)) },
       { key: "check", label: "Check", value: (f) => f.check, cls: "nowrap" },
       { key: "namespace", label: "Namespace", value: (f) => f.namespace, cls: "nowrap" },
-      { key: "resource", label: "Resource", value: (f) => f.resource, cls: "nowrap" },
-      { key: "name", label: "Name", value: (f) => f.name, cell: (f) => el("td", { class: "nowrap" }, objectLink(f.uid, f.name)) },
+      { key: "resource", label: "Resource", value: (f) => f.resource, cls: "wrap" },
+      { key: "name", label: "Name", value: (f) => f.name, cell: (f) => el("td", { class: "wrap" }, objectLink(f.uid, f.name)) },
       {
         key: "message", label: "Message", value: (f) => f.message,
         cell: (f) => el("td", { class: "msg" }, f.message, f.ignored ? el("div", { class: "muted" }, "ignored: " + f.ignored) : null),
