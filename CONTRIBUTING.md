@@ -11,7 +11,7 @@ mise install         # once, and after a change of mise.toml
 prek install         # optional: the git hooks of prek.toml (secrets)
 mise run check       # the same as CI: tests, release builds, golangci-lint, actionlint,
                      # govulncheck, shellcheck, generated docs, tsc and prettier
-mise run fmt         # format Go and TypeScript
+mise run fmt         # format Go, TypeScript and the web UI (internal/web/static)
 mise run docs        # regenerate docs/cli and the table of core checks in docs/checks.md
 mise run e2e         # deploy/ on a kind cluster (needs kind and docker)
 mise tasks           # all tasks
