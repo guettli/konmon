@@ -64,6 +64,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/changes", s.changes)
 	mux.HandleFunc("GET /api/usage", s.usageReport)
 	mux.HandleFunc("GET /api/volumes", s.volumes)
+	mux.HandleFunc("GET /api/objects/{uid}/related", s.related)
+	mux.HandleFunc("GET /api/findings/{id}/rules", s.rules)
+	mux.HandleFunc("GET /api/namespaces", s.namespaces)
 	return s.guard(mux)
 }
 

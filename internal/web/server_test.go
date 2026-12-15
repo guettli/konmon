@@ -539,3 +539,112 @@ func TestVolumes(t *testing.T) {
 		t.Errorf("no usage: %+v", resp)
 	}
 }
+
+func TestRelatedRulesNamespaces(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "konmon.db")
+	st, err := store.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	rsGVR := schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "replicasets"}
+	err = st.Update(ctx, func(tx *store.Tx) error {
+		dep := store.ObjectRef{GVR: deployGVR, Kind: "Deployment", Namespace: "shop", Name: "web", UID: "uid-web"}
+		if _, err := tx.UpsertObject(dep, "1", "h", []byte(`{"metadata":{"name":"web"}}`), true, t0); err != nil {
+			return err
+		}
+		if _, err := tx.UpsertObject(dep, "2", "h2", []byte(`{"metadata":{"name":"web"},"spec":{"replicas":2}}`), true, t0.Add(time.Minute)); err != nil {
+			return err
+		}
+		rs := store.ObjectRef{GVR: rsGVR, Kind: "ReplicaSet", Namespace: "shop", Name: "web-1", UID: "uid-rs"}
+		owned := `{"metadata":{"name":"web-1","ownerReferences":[{"kind":"Deployment","name":"web","uid":"uid-web","controller":true},{"kind":"Thing","name":"gone","uid":"uid-gone"}]}}`
+		if _, err := tx.UpsertObject(rs, "1", "h", []byte(owned), false, t0); err != nil {
+			return err
+		}
+		// Mentions uid-web, but not as owner.
+		other := store.ObjectRef{GVR: rsGVR, Kind: "ReplicaSet", Namespace: "shop", Name: "other", UID: "uid-other"}
+		if _, err := tx.UpsertObject(other, "1", "h", []byte(`{"metadata":{"name":"other","annotations":{"x":"uid-web"}}}`), false, t0); err != nil {
+			return err
+		}
+		_, _, err := tx.SyncFindings([]checks.Finding{
+			{
+				Check: "conditions", Severity: "warning", GVR: deployGVR, Kind: "Deployment", Namespace: "shop", Name: "web", UID: "uid-web",
+				Condition: "Available", Message: `Condition Available=False MinimumReplicasUnavailable "x"`,
+				Details: map[string]string{"status": "False", "reason": "MinimumReplicasUnavailable"},
+			},
+			{
+				Check: "conditions", Severity: "warning", GVR: deployGVR, Kind: "Deployment", Namespace: "other", Name: "api", UID: "uid-api",
+				Condition: "Available", Message: `Condition Available=False MinimumReplicasUnavailable "y"`,
+				Details: map[string]string{"status": "False", "reason": "MinimumReplicasUnavailable"},
+			},
+			{
+				Check: "conditions", Severity: "warning", GVR: deployGVR, Kind: "Deployment", Namespace: "other", Name: "db", UID: "uid-db",
+				Condition: "Available", Message: `Condition Available=False Other "z"`,
+				Details: map[string]string{"status": "False", "reason": "Other"},
+			},
+		}, nil, t0)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := (&Server{Store: st, Now: func() time.Time { return t0.Add(time.Hour) }}).Handler()
+
+	var rel related
+	get(t, h, "/api/objects/uid-rs/related", &rel)
+	if len(rel.Owners) != 1 || rel.Owners[0].UID != "uid-web" || !slices.Equal(rel.Missing, []string{"Thing gone"}) || len(rel.Owned) != 0 {
+		t.Errorf("owners: %+v", rel)
+	}
+	get(t, h, "/api/objects/uid-web/related", &rel)
+	if len(rel.Owned) != 1 || rel.Owned[0].UID != "uid-rs" || len(rel.Owners) != 0 {
+		t.Errorf("owned: %+v", rel)
+	}
+
+	var open struct{ Findings []Finding }
+	get(t, h, "/api/findings?namespace=shop", &open)
+	id := ""
+	for _, f := range open.Findings {
+		if f.Name == "web" {
+			id = strconv.FormatInt(f.ID, 10)
+		}
+	}
+	var rules []RuleOption
+	get(t, h, "/api/findings/"+id+"/rules", &rules)
+	matches := make([]int, 0, len(rules))
+	for _, r := range rules {
+		matches = append(matches, r.Matches)
+	}
+	// only this one; in namespace shop; everywhere with the same status and
+	// reason (not db); every finding of the check.
+	if !slices.Equal(matches, []int{1, 1, 2, 3}) || !strings.HasPrefix(rules[0].YAML, "- check: conditions\n") ||
+		!strings.Contains(rules[2].YAML, `message: '^Condition Available=False MinimumReplicasUnavailable '`) {
+		t.Errorf("rules: %+v", rules)
+	}
+	// Every rule is valid in a config file.
+	for _, r := range rules {
+		indented := "ignore:\n  " + strings.ReplaceAll(strings.TrimSpace(r.YAML), "\n", "\n  ") + "\n"
+		if _, err := config.Parse([]byte(indented), "x.yaml"); err != nil {
+			t.Errorf("%s: %v\n%s", r.Label, err, indented)
+		}
+	}
+	// What the config already hides is not counted.
+	cfg, err := config.Parse([]byte("ignore:\n- name: api\n  comment: known\n"), "c.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h2 := (&Server{Store: st, Config: cfg, Now: func() time.Time { return t0.Add(time.Hour) }}).Handler()
+	get(t, h2, "/api/findings/"+id+"/rules", &rules)
+	if rules[2].Matches != 1 {
+		t.Errorf("with config: %+v", rules)
+	}
+	if rec := get(t, h, "/api/findings/x/rules", nil); rec.Code != http.StatusBadRequest {
+		t.Errorf("bad id: %d", rec.Code)
+	}
+
+	var ns []NamespaceSummary
+	get(t, h, "/api/namespaces", &ns)
+	if len(ns) != 2 || ns[0].Namespace != "other" || ns[0].Levels["WARN"] != 2 || ns[1].Objects != 3 || ns[1].Changes != 1 {
+		t.Errorf("namespaces: %+v", ns)
+	}
+}
