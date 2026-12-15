@@ -25,7 +25,7 @@ func TestToPod(t *testing.T) {
 			pod: `{"spec":{"containers":[{"name":"app"},{"name":"side"}]},"status":{"phase":"Running","containerStatuses":[
 				{"name":"app","ready":false,"restartCount":5,"state":{"waiting":{"reason":"CrashLoopBackOff"}},
 				 "lastState":{"terminated":{"reason":"OOMKilled","exitCode":137,"finishedAt":"2026-10-24T11:00:00Z"}}},
-				{"name":"side","ready":true,"restartCount":1}]}}`,
+				{"name":"side","ready":true,"restartCount":1,"state":{"running":{}}}]}}`,
 			status: "CrashLoopBackOff", last: "OOMKilled (exit 137)", ready: 1, restarts: 6, cont: 2,
 		},
 		{
@@ -37,6 +37,50 @@ func TestToPod(t *testing.T) {
 			name:   "evicted",
 			pod:    `{"spec":{"containers":[{"name":"app"}]},"status":{"phase":"Failed","reason":"Evicted"}}`,
 			status: "Evicted", cont: 1,
+		},
+		{
+			name: "init container in a crash loop",
+			pod: `{"spec":{"initContainers":[{"name":"wait"},{"name":"migrate"}],"containers":[{"name":"app"}]},"status":{"phase":"Pending",
+				"initContainerStatuses":[{"name":"wait","state":{"terminated":{"exitCode":0}}},{"name":"migrate","restartCount":3,"state":{"waiting":{"reason":"CrashLoopBackOff"}}}],
+				"containerStatuses":[{"name":"app","state":{"waiting":{"reason":"PodInitializing"}}}]}}`,
+			status: "Init:CrashLoopBackOff", restarts: 3, cont: 1,
+		},
+		{
+			name: "second init container running",
+			pod: `{"spec":{"initContainers":[{"name":"a"},{"name":"b"}],"containers":[{"name":"app"}]},"status":{"phase":"Pending",
+				"initContainerStatuses":[{"name":"a","state":{"terminated":{"exitCode":0}}},{"name":"b","state":{"running":{}}}]}}`,
+			status: "Init:1/2", cont: 1,
+		},
+		{
+			name: "a sidecar counts as a container",
+			pod: `{"spec":{"initContainers":[{"name":"proxy","restartPolicy":"Always"}],"containers":[{"name":"app"}]},"status":{"phase":"Running",
+				"conditions":[{"type":"Initialized","status":"True"}],
+				"initContainerStatuses":[{"name":"proxy","started":true,"ready":true,"restartCount":2,"state":{"running":{}}}],
+				"containerStatuses":[{"name":"app","ready":true,"state":{"running":{}}}]}}`,
+			status: "Running", ready: 2, cont: 2, restarts: 2,
+		},
+		{
+			name: "one container completed, the other runs",
+			pod: `{"spec":{"containers":[{"name":"job"},{"name":"app"}]},"status":{"phase":"Running","conditions":[{"type":"Ready","status":"True"}],
+				"containerStatuses":[{"name":"job","state":{"terminated":{"reason":"Completed"}}},{"name":"app","ready":true,"state":{"running":{}}}]}}`,
+			status: "Running", ready: 1, cont: 2,
+		},
+		{
+			name:   "node lost",
+			pod:    `{"metadata":{"deletionTimestamp":"2026-10-24T11:00:00Z"},"spec":{"containers":[{"name":"app"}]},"status":{"phase":"Running","reason":"NodeLost"}}`,
+			status: "Unknown", cont: 1,
+		},
+		{
+			name:   "a deleted completed pod stays completed",
+			pod:    `{"metadata":{"deletionTimestamp":"2026-10-24T11:00:00Z"},"spec":{"containers":[{"name":"job"}]},"status":{"phase":"Succeeded","containerStatuses":[{"name":"job","state":{"terminated":{"reason":"Completed"}}}]}}`,
+			status: "Completed", cont: 1,
+		},
+		{
+			name: "the newer termination wins",
+			pod: `{"spec":{"containers":[{"name":"app"}]},"status":{"phase":"Running","containerStatuses":[{"name":"app","restartCount":1,
+				"state":{"terminated":{"reason":"Error","exitCode":2,"finishedAt":"2026-10-24T12:00:00Z"}},
+				"lastState":{"terminated":{"reason":"OOMKilled","exitCode":137,"finishedAt":"2026-10-24T10:00:00Z"}}}]}}`,
+			status: "Error", last: "Error (exit 2)", restarts: 1, cont: 1,
 		},
 		{
 			name:   "terminating",
@@ -70,7 +114,7 @@ func TestPodsAPI(t *testing.T) {
 		ref := store.ObjectRef{GVR: pods, Kind: "Pod", Namespace: "shop", Name: "web-abc-x1", UID: "uid-p"}
 		obj := `{"metadata":{"name":"web-abc-x1","labels":{"pod-template-hash":"abc"},
 			"ownerReferences":[{"kind":"ReplicaSet","name":"web-abc","uid":"rs","controller":true}]},
-			"spec":{"nodeName":"n1","containers":[{"name":"app"}]},"status":{"phase":"Running","containerStatuses":[{"name":"app","ready":true}]}}`
+			"spec":{"nodeName":"n1","containers":[{"name":"app"}]},"status":{"phase":"Running","containerStatuses":[{"name":"app","ready":true,"state":{"running":{}}}]}}`
 		if _, err := tx.UpsertObject(ref, "1", "h", []byte(obj), false, t0); err != nil {
 			return err
 		}
@@ -95,9 +139,9 @@ func TestPodsAPI(t *testing.T) {
 
 func TestMarkReboots(t *testing.T) {
 	at := t0
-	pods := []Pod{{Node: "n1", LastTerminatedAt: at}, {Node: "n1", LastTerminatedAt: at.Add(-time.Hour)}, {Node: "n2", LastTerminatedAt: at}}
+	pods := []Pod{{Node: "n1", LastTerminatedAt: at}, {Node: "n1", LastTerminatedAt: at.Add(-time.Hour)}, {Node: "n2", LastTerminatedAt: at}, {Node: "n1", LastTerminatedAt: at.Add(7 * time.Minute)}}
 	markReboots(pods, map[string][]store.NodeBoot{"uid-n1": {{Node: "n1", FirstSeen: at.Add(5 * time.Minute), Reboot: true}}})
-	if !pods[0].ByReboot || pods[1].ByReboot || pods[2].ByReboot {
+	if !pods[0].ByReboot || pods[1].ByReboot || pods[2].ByReboot || !pods[3].ByReboot {
 		t.Errorf("got %+v", pods)
 	}
 }

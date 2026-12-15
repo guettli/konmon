@@ -698,7 +698,8 @@ async function viewPods(params) {
           x.lastTerminatedMemoryLimit && x.lastTermination?.startsWith("OOMKilled") ? ` at a limit of ${x.lastTerminatedMemoryLimit}` : "",
           x.lastTerminatedAt ? el("div", { class: "muted", title: x.lastTerminatedAt }, `${x.lastTerminatedContainer}, ${ago(x.lastTerminatedAt)}`,
             x.byReboot ? ", the node rebooted" : "") : null) },
-      { key: "node", label: "Node", value: (x) => x.node || "", cls: "nowrap" },
+      { key: "node", label: "Node", value: (x) => x.node || "",
+        cell: (x) => el("td", { class: "nowrap" }, x.node ? el("a", { href: hashFor("objects", [], new URLSearchParams({ resource: "nodes", q: x.node })) }, x.node) : "") },
       { key: "createdAt", label: "Age", value: (x) => x.createdAt || "", cell: (x) => timeCell(x.createdAt) },
     ];
     show(
@@ -711,7 +712,7 @@ async function viewPods(params) {
         el("label", { title: "Not running with all containers ready, and not completed" },
           el("input", { type: "checkbox", checked: problems, onchange: (e) => update({ problems: e.target.checked }) }), "only problems"),
       ),
-      el("p", { class: "count" }, `${rows.length} pods`, ` (${data.filter((x) => !healthy(x)).length} with problems)`),
+      el("p", { class: "count" }, `${rows.length} pods`, ` (${rows.filter((x) => !healthy(x)).length} with problems)`),
       // The newest termination first: old restarts (a reboot weeks ago) are no news.
       renderTable(columns, rows, p.get("sort") ? p : new URLSearchParams({ sort: "lastTermination", dir: "desc" }), (key, dir) => update({ sort: key, dir })),
     );
@@ -788,7 +789,7 @@ async function viewObject(args, params) {
   if (token !== routing) return;
   const findingRows = o.findings.map((f) => ({ ...f, _class: f.resolved ? "resolved" : "" }));
   const relatedBox = el("div", {}, el("p", { class: "muted" }, "Loading…"));
-  const nodeBox = o.resource === "nodes" ? el("div", {}, el("p", { class: "muted" }, "Loading…")) : null;
+  const nodeBox = o.resource === "nodes" && !o.deletedAt ? el("div", {}, el("p", { class: "muted" }, "Loading…")) : null;
   if (nodeBox) {
     api(`/api/nodes/${encodeURIComponent(o.name)}`).then((n) => {
       const share = (used, total, f) => [el("meter", { min: "0", max: String(total || 1), high: String(0.9 * (total || 1)), optimum: "0", value: String(used) }),

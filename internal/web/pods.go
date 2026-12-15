@@ -72,12 +72,13 @@ func (s *Server) pods(w http.ResponseWriter, r *http.Request) {
 		if node != "" && pod.Node != node {
 			return nil
 		}
-		var m map[string]any
-		if json.Unmarshal(data, &m) == nil {
-			// The workload: a Deployment, not its ReplicaSet.
-			if kind, name := usage.Owner(&unstructured.Unstructured{Object: m}, row.Name); kind != "Pod" {
-				pod.Owner = kind + "/" + name
-			}
+		// The workload: a Deployment, not its ReplicaSet.
+		var meta unstructured.Unstructured
+		meta.SetName(p.Name)
+		meta.SetLabels(p.Labels)
+		meta.SetOwnerReferences(p.OwnerReferences)
+		if kind, name := usage.Owner(&meta, row.Name); kind != "Pod" {
+			pod.Owner = kind + "/" + name
 		}
 		result = append(result, pod)
 		return nil
@@ -103,36 +104,12 @@ func toPod(row store.ObjectRow, p *corev1.Pod) Pod {
 		Scheduled: p.Spec.NodeName != "" && p.Status.Phase != corev1.PodSucceeded && p.Status.Phase != corev1.PodFailed,
 	}
 	out.CPURequest, out.MemoryRequest = usage.PodRequests(&p.Spec)
-	out.Status = out.Phase
-	if p.Status.Reason != "" {
-		out.Status = p.Status.Reason
-	}
+	out.Status, out.Ready, out.Containers, out.Restarts = podStatus(p)
 	for _, c := range p.Status.InitContainerStatuses {
-		out.Restarts += c.RestartCount
 		noteTermination(&out, c)
 	}
-	waiting := ""
 	for _, c := range p.Status.ContainerStatuses {
-		out.Restarts += c.RestartCount
-		if c.Ready {
-			out.Ready++
-		}
 		noteTermination(&out, c)
-		switch {
-		case c.State.Waiting != nil && c.State.Waiting.Reason != "":
-			waiting = c.State.Waiting.Reason
-		case c.State.Terminated != nil && c.State.Terminated.Reason != "" && waiting == "":
-			waiting = c.State.Terminated.Reason
-		}
-	}
-	if waiting != "" {
-		out.Status = waiting
-	}
-	if out.Phase == string(corev1.PodSucceeded) {
-		out.Status = "Completed"
-	}
-	if out.DeletionRequested {
-		out.Status = "Terminating"
 	}
 	if out.LastTerminatedBy != "" {
 		for _, c := range append(slices.Clone(p.Spec.InitContainers), p.Spec.Containers...) {
@@ -144,6 +121,101 @@ func toPod(row store.ObjectRow, p *corev1.Pod) Pod {
 		}
 	}
 	return out
+}
+
+// podStatus returns the STATUS, READY and RESTARTS columns of kubectl get
+// pods (printPod of kubectl 1.3x): containers counts the app containers
+// and the sidecars (restartable init containers).
+func podStatus(p *corev1.Pod) (status string, ready, containers int, restarts int32) {
+	containers = len(p.Spec.Containers)
+	restartable := map[string]bool{}
+	for _, c := range p.Spec.InitContainers {
+		if c.RestartPolicy != nil && *c.RestartPolicy == corev1.ContainerRestartPolicyAlways {
+			restartable[c.Name] = true
+			containers++
+		}
+	}
+	status = string(p.Status.Phase)
+	if p.Status.Reason != "" {
+		status = p.Status.Reason
+	}
+	initializing := false
+	var sidecarRestarts int32
+	for i, c := range p.Status.InitContainerStatuses {
+		restarts += c.RestartCount
+		if restartable[c.Name] {
+			sidecarRestarts += c.RestartCount
+		}
+		switch {
+		case c.State.Terminated != nil && c.State.Terminated.ExitCode == 0:
+			continue
+		case restartable[c.Name] && c.Started != nil && *c.Started:
+			if c.Ready {
+				ready++
+			}
+			continue
+		case c.State.Terminated != nil:
+			t := c.State.Terminated
+			switch {
+			case t.Reason != "":
+				status = "Init:" + t.Reason
+			case t.Signal != 0:
+				status = "Init:Signal:" + itoa(t.Signal)
+			default:
+				status = "Init:ExitCode:" + itoa(t.ExitCode)
+			}
+		case c.State.Waiting != nil && c.State.Waiting.Reason != "" && c.State.Waiting.Reason != "PodInitializing":
+			status = "Init:" + c.State.Waiting.Reason
+		default:
+			status = "Init:" + strconv.Itoa(i) + "/" + strconv.Itoa(len(p.Spec.InitContainers))
+		}
+		initializing = true
+		break
+	}
+	if !initializing || podCondition(p, corev1.PodInitialized) {
+		restarts = sidecarRestarts
+		running := false
+		// The first container wins, as in kubectl.
+		for i := len(p.Status.ContainerStatuses) - 1; i >= 0; i-- {
+			c := p.Status.ContainerStatuses[i]
+			restarts += c.RestartCount
+			switch {
+			case c.State.Waiting != nil && c.State.Waiting.Reason != "":
+				status = c.State.Waiting.Reason
+			case c.State.Terminated != nil && c.State.Terminated.Reason != "":
+				status = c.State.Terminated.Reason
+			case c.State.Terminated != nil && c.State.Terminated.Signal != 0:
+				status = "Signal:" + itoa(c.State.Terminated.Signal)
+			case c.State.Terminated != nil:
+				status = "ExitCode:" + itoa(c.State.Terminated.ExitCode)
+			case c.Ready && c.State.Running != nil:
+				running = true
+				ready++
+			}
+		}
+		if status == "Completed" && running {
+			status = "NotReady"
+			if podCondition(p, corev1.PodReady) {
+				status = "Running"
+			}
+		}
+	}
+	switch {
+	case p.DeletionTimestamp != nil && p.Status.Reason == "NodeLost":
+		status = "Unknown"
+	case p.DeletionTimestamp != nil && p.Status.Phase != corev1.PodSucceeded && p.Status.Phase != corev1.PodFailed:
+		status = "Terminating"
+	}
+	return status, ready, containers, restarts
+}
+
+func podCondition(p *corev1.Pod, t corev1.PodConditionType) bool {
+	for _, c := range p.Status.Conditions {
+		if c.Type == t {
+			return c.Status == corev1.ConditionTrue
+		}
+	}
+	return false
 }
 
 // rebootWindow: a container which terminated this long before its node
@@ -165,7 +237,10 @@ func markReboots(pods []Pod, bootsByUID map[string][]store.NodeBoot) {
 			continue
 		}
 		for _, b := range boots[p.Node] {
-			if b.Reboot && !b.FirstSeen.Before(p.LastTerminatedAt) && b.FirstSeen.Sub(p.LastTerminatedAt) <= rebootWindow {
+			// konmon sees the new boot ID up to a minute (or more, while
+			// it was down) after the reboot; the kubelet may stamp the
+			// termination after it booted.
+			if d := b.FirstSeen.Sub(p.LastTerminatedAt); b.Reboot && d >= -5*time.Minute && d <= rebootWindow {
 				p.ByReboot = true
 			}
 		}
@@ -175,8 +250,8 @@ func markReboots(pods []Pod, bootsByUID map[string][]store.NodeBoot) {
 // noteTermination keeps the newest termination of a container.
 func noteTermination(p *Pod, c corev1.ContainerStatus) {
 	t := c.LastTerminationState.Terminated
-	if t == nil {
-		t = c.State.Terminated
+	if now := c.State.Terminated; now != nil && (t == nil || now.FinishedAt.After(t.FinishedAt.Time)) {
+		t = now
 	}
 	if t == nil || t.Reason == "" || t.Reason == "Completed" {
 		return
