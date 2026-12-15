@@ -100,7 +100,7 @@ func drainCheck(ctx context.Context, cmd *cobra.Command, node string) error {
 	if run.ignored > 0 {
 		notes = append(notes, plural(run.ignored, "finding")+" hidden by ignore rules (--config, --ignore-finding-regex)")
 	}
-	a := assessDrain(run.findings, func(f *checks.Finding) string { return o.filter.line(f, run.now) })
+	a := assessDrain(run.findings, func(f *checks.Finding) string { return levelLine(f, o.filter.line(f, run.now)) })
 	complete := !a.failed && len(notes) == 0 && len(run.listed.Failed) == 0
 	out := cmd.OutOrStdout()
 	if o.filter.output == "json" {

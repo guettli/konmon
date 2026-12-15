@@ -41,7 +41,7 @@ konmon check pdb-blocks-drain --check-param pdb-blocks-drain.node=NODE --while .
 konmon findings --db konmon.db
 konmon findings --db konmon.db --at 2h
 konmon findings --db konmon.db --at 2026-10-24T03:00:00Z
-konmon findings --db konmon.db -n my-app --min-severity critical -o json
+konmon findings --db konmon.db -n my-app --min-severity crit -o json
 konmon findings --db konmon.db -o wide                    # resource.group, as in ignore rules
 
 # What happened to one object?
@@ -83,7 +83,7 @@ kustomizations.kustomize.toolkit.fluxcd.io flux-system/infra uid=10cb7e5c-… fi
 $ konmon drain-check worker-3
 PodDisruptionBudgets: ok
 Room for its Pods on the other Nodes:
-     nodes worker-3 losing this Node (drain, upgrade, failure) leaves 2 Pods unscheduled: data/db-0 (the PersistentVolume of its claim data-db-0 (bound to this Node) allows no other Node), app/web-1 (its topology spread constraint (kubernetes.io/hostname, DoNotSchedule) rules out every other Node) [node-loss-capacity]
+  WARN    nodes worker-3 losing this Node (drain, upgrade, failure) leaves 2 Pods unscheduled: data/db-0 (the PersistentVolume of its claim data-db-0 (bound to this Node) allows no other Node), app/web-1 (its topology spread constraint (kubernetes.io/hostname, DoNotSchedule) rules out every other Node) [node-loss-capacity]
 
 Draining worker-3 is not safe: Pods stay unscheduled.
 ```

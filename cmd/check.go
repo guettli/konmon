@@ -144,9 +144,10 @@ var checkCmd = &cobra.Command{
 	Short: "Run all checks once and print the findings",
 	Long: `List all objects of the cluster once, run the checks and print the
 findings, like check-conditions does. Nothing is stored. Severities are
-like log levels: critical and warning alert in 'konmon run', info (best
-practice) never alerts and is hidden unless --min-severity info; then it
-comes below the others.
+like log levels: crit (critical) and warn (warning) alert in 'konmon run',
+info (best practice) never alerts and is hidden unless --min-severity info.
+Each line starts with its level: INFO, UNKNOWN (a condition whose status
+is Unknown), WARN, CRIT, in that order, so the most severe come last.
 
 With CHECK arguments (names, glob patterns allowed) only these checks run,
 and only the resource types they need are listed. A check which is off by
@@ -155,7 +156,7 @@ them); a glob pattern does not turn it on.
 
 Exit codes: 0 no such findings as for 1; 1 warning or critical findings,
 or any finding of a check named as an argument (of the findings shown:
-with --min-severity critical, warnings do not count); 2 no such findings, but some
+with --min-severity crit, warnings do not count); 2 no such findings, but some
 resource types or API groups could not be listed (other than forbidden
 ones, which are printed); 3 konmon could not check (invalid flags, cluster
 not reachable, --timeout). A glob pattern does not name a check: 'konmon

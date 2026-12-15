@@ -884,7 +884,7 @@ func (t *triageSession) details(g *triageGroup) {
 			t.printf("  … and %d more\n", len(g.findings)-10)
 			break
 		}
-		t.printf("%s\n", f.Line(t.now))
+		t.printf("  %s\n", levelLine(f, f.Line(t.now)))
 	}
 	if t.store == nil {
 		t.printf("  (condition history: run with --from-db or --use-db)\n")

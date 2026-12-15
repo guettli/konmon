@@ -51,12 +51,14 @@ Binaries for Linux, macOS and Windows are attached to every [release](https://gi
 ## Quick start
 
 ```console
-# What is wrong in the cluster right now? Severities are like log levels:
-# critical and warning alert, info (best practice) is hidden by default.
+# What is wrong in the cluster right now? Severities are like log levels,
+# each line starts with one: INFO, UNKNOWN, WARN, CRIT, the most severe last.
+# crit and warn alert, info (best practice) is hidden by default.
 # Exit code 1: warning or critical findings (or any finding of a named
 # check); 2: some resource types could not be listed; 3: konmon could not check.
 konmon check --context prod
 konmon check --context prod --min-severity info   # also best practice
+konmon check --context prod --min-severity crit   # only critical
 
 # A check named as an argument shows and fails on its info findings too: a CI gate.
 konmon check orphaned -n my-app

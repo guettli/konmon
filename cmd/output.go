@@ -27,16 +27,18 @@ func (o *findingFilter) register(f *pflag.FlagSet) {
 	f.StringSliceVarP(&o.namespaces, "namespace", "n", nil,
 		"Only show findings of objects in these namespaces (cluster-scoped objects are left out; failing checks are always shown). Comma-separated, glob patterns allowed.")
 	f.StringVar(&o.minSeverity, "min-severity", checks.SeverityWarning,
-		"Only show findings of this severity or higher: critical, warning or info (best practice, never alerts). Findings of a check named as an argument and failing checks are always shown.")
+		"Only show findings of this severity or higher: crit (critical), warn (warning) or info (best practice, never alerts). Findings of a check named as an argument and failing checks are always shown.")
 	f.StringVarP(&o.output, "output", "o", "text", "Output format: text, wide (text with resource.group, as in ignore rules) or json.")
 	f.BoolVar(&o.group, "group", true,
 		"Show findings which a check groups (e.g. the objects of one Helm release) as one line; --group=false shows each. -o wide and -o json are never grouped.")
 }
 
 func (o *findingFilter) validate() error {
-	if checks.SeverityRank(cmp.Or(o.minSeverity, checks.SeverityWarning)) == 0 {
-		return fmt.Errorf("--min-severity %q: want critical, warning or info", o.minSeverity)
+	sev := checks.ParseSeverity(cmp.Or(o.minSeverity, checks.SeverityWarning))
+	if sev == "" {
+		return fmt.Errorf("--min-severity %q: want crit, warn or info", o.minSeverity)
 	}
+	o.minSeverity = sev
 	for _, p := range o.namespaces {
 		if _, err := path.Match(p, ""); err != nil {
 			return fmt.Errorf("--namespace: invalid pattern %q: %w", p, err)
@@ -96,7 +98,7 @@ func (o *findingFilter) belowMin(f *checks.Finding, only []string) bool {
 	if f.Check == checks.ErrorCheck || slices.Contains(only, f.Check) {
 		return false
 	}
-	return checks.SeverityRank(f.Severity) < checks.SeverityRank(cmp.Or(o.minSeverity, checks.SeverityWarning))
+	return checks.SeverityRank(f.Severity) < checks.SeverityRank(checks.ParseSeverity(cmp.Or(o.minSeverity, checks.SeverityWarning)))
 }
 
 func (o *findingFilter) matchExceptSeverity(f *checks.Finding) bool {
@@ -126,18 +128,18 @@ type shownFinding struct {
 // age from the oldest since, "  [since t]" from
 // the oldest firstSeen. The counts are of the findings.
 func groupLines(shown []shownFinding, now time.Time) (lines []shownFinding, counts []int) {
-	type key struct{ check, group, severity string }
+	type key struct{ check, group, severity, level string }
 	byKey := map[key][]shownFinding{}
 	for _, s := range shown {
 		if f := s.finding; f.Group != "" {
-			k := key{f.Check, f.Group, f.Severity}
+			k := key{f.Check, f.Group, f.Severity, f.Level()}
 			byKey[k] = append(byKey[k], s)
 		}
 	}
 	done := map[key]bool{}
 	for _, s := range shown {
 		f := s.finding
-		k := key{f.Check, f.Group, f.Severity}
+		k := key{f.Check, f.Group, f.Severity, f.Level()}
 		members := byKey[k]
 		if f.Group == "" || len(members) < 2 {
 			lines, counts = append(lines, s), append(counts, 1)
@@ -169,10 +171,11 @@ func groupLines(shown []shownFinding, now time.Time) (lines []shownFinding, coun
 	return lines, counts
 }
 
-// printFindingLines prints the findings which alert (warning, critical)
-// first, then info findings below a header, each group sorted. With group,
+// printFindingLines prints one line per finding, each with its level
+// (levelLine): INFO first, then UNKNOWN, WARN and CRIT, so the most severe
+// are last, next to the prompt; sorted within a level. With group,
 // findings of one Group are one line (groupLines). It returns the numbers
-// of findings, not lines.
+// of findings, not lines: alerting (warning, critical) and info.
 func printFindingLines(w io.Writer, shown []shownFinding, group bool, now time.Time) (alerting, info int) {
 	counts := make([]int, len(shown))
 	for i := range counts {
@@ -183,31 +186,43 @@ func printFindingLines(w io.Writer, shown []shownFinding, group bool, now time.T
 		shown, counts = groupLines(shown, now)
 		grouped = slices.ContainsFunc(counts, func(n int) bool { return n > 1 })
 	}
-	var alertingLines, infoLines []string
+	type row struct {
+		rank int
+		line string
+	}
+	rows := make([]row, 0, len(shown))
 	for i, s := range shown {
 		if checks.Alerts(s.finding.Severity) {
-			alertingLines = append(alertingLines, s.line)
 			alerting += counts[i]
 		} else {
-			infoLines = append(infoLines, s.line)
 			info += counts[i]
 		}
+		rows = append(rows, row{levelRank(s.finding), levelLine(s.finding, s.line)})
 	}
-	slices.Sort(alertingLines)
-	slices.Sort(infoLines)
-	for _, l := range alertingLines {
-		_, _ = fmt.Fprintln(w, l)
-	}
-	if len(infoLines) > 0 {
-		_, _ = fmt.Fprintln(w, "Info (best practice, never alerts):")
-		for _, l := range infoLines {
-			_, _ = fmt.Fprintln(w, l)
-		}
+	slices.SortFunc(rows, func(a, b row) int { return cmp.Or(cmp.Compare(a.rank, b.rank), strings.Compare(a.line, b.line)) })
+	for _, r := range rows {
+		_, _ = fmt.Fprintln(w, r.line)
 	}
 	if grouped {
 		_, _ = fmt.Fprintln(w, "Lines with \"(n objects)\" stand for several findings: --group=false lists each.")
 	}
 	return alerting, info
+}
+
+// levelLine is the line of a finding with its level in front:
+// "WARN    ns pods name message [check]".
+func levelLine(f *checks.Finding, line string) string {
+	return fmt.Sprintf("%-7s %s", f.Level(), strings.TrimLeft(line, " "))
+}
+
+// levelRank orders the lines: by severity, and an unknown condition before
+// the known ones of its severity.
+func levelRank(f *checks.Finding) int {
+	r := 2 * checks.SeverityRank(f.Severity)
+	if f.Level() == "UNKNOWN" {
+		r--
+	}
+	return r
 }
 
 // countText is "2 findings, 1 info finding, 5 hidden by --min-severity
