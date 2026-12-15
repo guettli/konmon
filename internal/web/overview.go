@@ -180,8 +180,11 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	for _, c := range cov {
 		o.Coverage = append(o.Coverage, coverage{Table: c.Table, Oldest: c.Oldest, Newest: c.Newest, Rows: c.Rows})
 	}
-	if info, err := os.Stat(s.DB); err == nil {
-		o.DBBytes = info.Size()
+	// With the write-ahead log, which can be large on a busy database.
+	for _, path := range []string{s.DB, s.DB + "-wal"} {
+		if info, err := os.Stat(path); err == nil {
+			o.DBBytes += info.Size()
+		}
 	}
 	s.writeJSON(w, o)
 }

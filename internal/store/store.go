@@ -1973,8 +1973,8 @@ func (s *Store) Coverage(ctx context.Context) ([]TableCoverage, error) {
 		{"revisions", "SELECT min(observed_at), max(observed_at), count(*) FROM revisions"},
 		{"condition_history", "SELECT min(observed_at), max(observed_at), count(*) FROM condition_history"},
 		{"findings", "SELECT min(first_seen), max(last_seen), count(*) FROM findings"},
-		{"usage", "SELECT min(bucket), max(bucket), count(DISTINCT bucket) FROM usage"},
-		{"volume_usage", "SELECT min(at), max(at), count(DISTINCT bucket) FROM volume_usage"},
+		{"usage", "SELECT min(bucket), max(bucket), (SELECT count(*) FROM (SELECT DISTINCT bucket FROM usage)) FROM usage"},
+		{"volume_usage", "SELECT min(bucket), max(bucket), (SELECT count(*) FROM (SELECT DISTINCT bucket FROM volume_usage)) FROM volume_usage"},
 		{"node_boots", "SELECT min(first_seen), max(first_seen), count(*) FROM node_boots"},
 	}
 	result := make([]TableCoverage, 0, len(queries))

@@ -114,7 +114,8 @@ function downloadButton(text, filename) {
         document.body.append(a);
         a.click();
         a.remove();
-        URL.revokeObjectURL(url);
+        // Later: some browsers start the download after the click returns.
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
       },
     },
     "download",
@@ -723,7 +724,7 @@ async function viewObject(args, params) {
       " ",
       copyButton(o.yaml, "copy YAML"),
       " ",
-      downloadButton(o.yaml, `${o.kind.toLowerCase()}-${o.name}.yaml`),
+      downloadButton(o.yaml, `${o.kind.toLowerCase()}-${o.namespace ? o.namespace + "-" : ""}${o.name}.yaml`),
     ),
     el("pre", {}, o.yaml),
   );

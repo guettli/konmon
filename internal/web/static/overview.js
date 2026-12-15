@@ -186,7 +186,18 @@ function coverageTable(o) {
             "tr",
             { title: why },
             el("td", { class: "nowrap" }, `${c.rows} ${what}`),
-            el("td", { class: "nowrap muted" }, c.oldest ? `since ${ago(c.oldest, o.now)}` : "none yet"),
+            el(
+              "td",
+              { class: "nowrap muted" },
+              c.oldest ? `since ${ago(c.oldest, o.now)}` : "none yet",
+              // A table which stopped getting data: konmon run cannot collect it any more.
+              c.newest &&
+                Date.parse(o.now) - Date.parse(c.newest) > 2 * 3600000 &&
+                c.table !== "node_boots" &&
+                c.table !== "objects"
+                ? el("div", { class: "level-WARN" }, `the newest ${ago(c.newest, o.now)}`)
+                : null,
+            ),
           );
         }),
       ),
