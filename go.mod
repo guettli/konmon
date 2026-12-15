@@ -8,7 +8,7 @@ require (
 	github.com/dop251/goja v0.0.0-20261009203008-ac6c29549738
 	github.com/evanw/esbuild v0.28.2
 	github.com/guettli/check-conditions v0.0.70
-	github.com/guettli/kubenorm v1.79.0
+	github.com/guettli/kubenorm v1.81.0
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.0.10
 	go.yaml.in/yaml/v3 v3.0.6

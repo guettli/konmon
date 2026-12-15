@@ -59,6 +59,7 @@ const workloadPaths = {
   replicationcontrollers: ["spec", "template", "spec"],
   jobs: ["spec", "template", "spec"],
   cronjobs: ["spec", "jobTemplate", "spec", "template", "spec"],
+  rollouts: ["spec", "template", "spec"],
 };
 export function podSpec(obj, resource) {
   const p = workloadPaths[resource];

@@ -97,6 +97,9 @@ type TestCase struct {
 	NodeReboots map[string][]time.Time `json:"nodeReboots"`
 	// NodeRebootsFailed: they could not be read (ctx.nodeReboots throws).
 	NodeRebootsFailed bool `json:"nodeRebootsFailed"`
+	// SkippedNamespaces are not looked into (--namespace,
+	// --exclude-namespace), see ctx.coversNamespace.
+	SkippedNamespaces []string `json:"skippedNamespaces"`
 	// APIServerReadyz: what ctx.apiserverReadyz returns (time: now);
 	// without it, it throws.
 	APIServerReadyz *APIServerReadyz `json:"apiserverReadyz"`
@@ -289,6 +292,9 @@ func (e *Engine) runCase(def *Definition, tc *TestCase) error {
 		r := *tc.APIServerReadyz
 		r.Time = now
 		snap.SetAPIServerReadyz(&r)
+	}
+	if len(tc.SkippedNamespaces) > 0 {
+		snap.SetSkippedNamespaces(func(ns string) bool { return slices.Contains(tc.SkippedNamespaces, ns) })
 	}
 	if tc.NodeRebootsFailed {
 		snap.SetNodeRebootsFailed()
