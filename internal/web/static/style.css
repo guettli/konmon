@@ -71,7 +71,8 @@ header {
 }
 nav {
   display: flex;
-  gap: 14px;
+  flex-wrap: wrap;
+  gap: 4px 14px;
 }
 nav a.active {
   font-weight: 600;
@@ -349,9 +350,6 @@ nav .group {
 nav .group + .group {
   border-left: 1px solid var(--line);
   padding-left: 12px;
-}
-nav {
-  flex-wrap: wrap;
 }
 .scope {
   border: 1px solid var(--link);

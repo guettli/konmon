@@ -53,6 +53,8 @@ function setParams(updates, rerender) {
     else r.params.set(k, v === true ? "1" : v);
   }
   history.replaceState(null, "", hashFor(r.view, r.args, r.params));
+  // A namespace chosen on the page is the scope now.
+  if ("namespace" in updates) updateScope(r.view, r.params);
   rerender(r.params);
 }
 
