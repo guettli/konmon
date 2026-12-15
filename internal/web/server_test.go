@@ -648,3 +648,39 @@ func TestRelatedRulesNamespaces(t *testing.T) {
 		t.Errorf("namespaces: %+v", ns)
 	}
 }
+
+func TestEventsAndOpened(t *testing.T) {
+	s := testServer(t)
+	h := s.Handler()
+	var resp struct {
+		Events    []Event
+		Truncated bool
+	}
+	get(t, h, "/api/events?since=24h", &resp)
+	kinds := map[string]int{}
+	for _, e := range resp.Events {
+		kinds[e.Kind]++
+	}
+	// 1 condition change; 3 findings opened, of which the ignore rule
+	// hides one; 1 resolved.
+	if kinds["condition"] != 1 || kinds["opened"] != 2 || kinds["resolved"] != 1 || resp.Truncated {
+		t.Errorf("events: %v %+v", kinds, resp.Events)
+	}
+	for i := 1; i < len(resp.Events); i++ {
+		if resp.Events[i].At.After(resp.Events[i-1].At) {
+			t.Errorf("not newest first: %+v", resp.Events)
+		}
+	}
+	get(t, h, "/api/events?from=2026-10-24T12:01:00Z&until=2026-10-24T12:03:00Z&namespace=shop", &resp)
+	if len(resp.Events) != 1 || resp.Events[0].Kind != "resolved" || resp.Events[0].Check != "old" {
+		t.Errorf("window: %+v", resp.Events)
+	}
+	if rec := get(t, h, "/api/events?since=x", nil); rec.Code != http.StatusBadRequest {
+		t.Errorf("bad since: %d", rec.Code)
+	}
+	var open struct{ Findings []Finding }
+	get(t, h, "/api/findings", &open)
+	if open.Findings[0].Opened7d != 1 {
+		t.Errorf("opened: %+v", open.Findings)
+	}
+}

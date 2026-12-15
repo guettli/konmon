@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"slices"
 	"strings"
@@ -1693,6 +1694,134 @@ func (s *Store) NamespaceCounts(ctx context.Context, since time.Time) (map[strin
 			return nil, err
 		}
 		get(ns).Changes = n
+	}
+	return result, rows.Err()
+}
+
+// Event is something that happened to an object, for the cluster
+// timeline: a condition change, a finding opened or resolved, a deletion.
+type Event struct {
+	At   time.Time
+	Kind string // condition, opened, resolved, deleted
+	ObjectRef
+	// Condition: the change (Kind condition).
+	Condition *HistoryRow
+	// Finding (Kind opened or resolved).
+	Finding *FindingRow
+}
+
+// Events returns what happened in [from, until) (until zero: now), newest
+// first, at most limit of each kind; namespace "" means all.
+func (s *Store) Events(ctx context.Context, from, until time.Time, namespace string, limit int) ([]Event, error) {
+	end := int64(math.MaxInt64)
+	if !until.IsZero() {
+		end = ms(until)
+	}
+	nsCond, nsArgs := "", []any{}
+	if namespace != "" {
+		nsCond, nsArgs = " AND o.namespace = ?", []any{namespace}
+	}
+	var result []Event
+	// Condition changes.
+	args := append([]any{ms(from), end}, nsArgs...)
+	//nolint:gosec // nsCond is a constant fragment, the values are bound
+	rows, err := s.db.QueryContext(ctx, `SELECT h.observed_at, h.change, h.type, h.status, h.reason, h.message, h.last_transition_time,
+		o.uid, o.api_group, o.api_version, o.resource, o.kind, o.namespace, o.name
+		FROM condition_history h JOIN objects o ON o.uid = h.uid
+		WHERE h.observed_at >= ? AND h.observed_at < ?`+nsCond+`
+		ORDER BY h.observed_at DESC, h.id DESC LIMIT ?`, append(args, limit)...)
+	if err != nil {
+		return nil, fmt.Errorf("read condition history: %w", err)
+	}
+	for rows.Next() {
+		var h HistoryRow
+		var e Event
+		var observed int64
+		if err := rows.Scan(&observed, &h.Change, &h.Type, &h.Status, &h.Reason, &h.Message, &h.LastTransitionTime,
+			&e.UID, &e.GVR.Group, &e.GVR.Version, &e.GVR.Resource, &e.Kind, &e.Namespace, &e.Name); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		h.ObservedAt = fromMS(observed)
+		e.At, e.Condition = h.ObservedAt, &h
+		e.ObjectRef.Kind = e.Kind
+		e.Kind = "condition"
+		result = append(result, e)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	// Findings opened or resolved.
+	findingNS := ""
+	if namespace != "" {
+		findingNS = " AND json_extract(finding, '$.namespace') = ?"
+	}
+	for _, kind := range []string{"opened", "resolved"} {
+		col := "first_seen"
+		if kind == "resolved" {
+			col = "resolved_at"
+		}
+		//nolint:gosec // col and findingNS are constant fragments, the values are bound
+		rows, err := s.db.QueryContext(ctx, findingSelect+" WHERE "+col+" >= ? AND "+col+" < ?"+findingNS+
+			" ORDER BY "+col+" DESC, id DESC LIMIT ?", append(append([]any{ms(from), end}, nsArgs...), limit)...)
+		if err != nil {
+			return nil, fmt.Errorf("read findings: %w", err)
+		}
+		found, err := scanFindings(rows)
+		if err != nil {
+			return nil, err
+		}
+		for i := range found {
+			f := &found[i]
+			at := f.FirstSeen
+			if kind == "resolved" {
+				at = f.ResolvedAt
+			}
+			result = append(result, Event{At: at, Kind: kind, Finding: f, ObjectRef: ObjectRef{
+				GVR: f.Finding.GVR, Kind: f.Finding.Kind, Namespace: f.Finding.Namespace, Name: f.Finding.Name, UID: f.Finding.UID,
+			}})
+		}
+	}
+	// Deletions.
+	//nolint:gosec // nsCond is a constant fragment, the values are bound
+	rows, err = s.db.QueryContext(ctx, `SELECT o.deleted_at, o.uid, o.api_group, o.api_version, o.resource, o.kind, o.namespace, o.name
+		FROM objects o WHERE o.deleted_at >= ? AND o.deleted_at < ?`+nsCond+` ORDER BY o.deleted_at DESC LIMIT ?`, append(args, limit)...)
+	if err != nil {
+		return nil, fmt.Errorf("read deletions: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var e Event
+		var at int64
+		if err := rows.Scan(&at, &e.UID, &e.GVR.Group, &e.GVR.Version, &e.GVR.Resource, &e.ObjectRef.Kind, &e.Namespace, &e.Name); err != nil {
+			return nil, err
+		}
+		e.At, e.Kind = fromMS(at), "deleted"
+		result = append(result, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	slices.SortStableFunc(result, func(a, b Event) int { return b.At.Compare(a.At) })
+	return result, nil
+}
+
+// OpenedSince returns how often each finding (by key) was opened since
+// then: a finding which comes and goes flaps.
+func (s *Store) OpenedSince(ctx context.Context, since time.Time) (map[string]int, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT key, count(*) FROM findings WHERE first_seen >= ? GROUP BY key`, ms(since))
+	if err != nil {
+		return nil, fmt.Errorf("count openings: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	result := map[string]int{}
+	for rows.Next() {
+		var key string
+		var n int
+		if err := rows.Scan(&key, &n); err != nil {
+			return nil, err
+		}
+		result[key] = n
 	}
 	return result, rows.Err()
 }

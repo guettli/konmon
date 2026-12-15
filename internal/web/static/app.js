@@ -268,6 +268,8 @@ async function viewFindings(params) {
       },
       { key: "firstSeen", label: "First seen", value: (f) => f.firstSeen, cell: (f) => timeCell(f.firstSeen, data.now) },
       { key: "resolved", label: "Resolved", value: (f) => f.resolved || "", cell: (f) => timeCell(f.resolved, data.now) },
+      { key: "opened7d", label: "Opened (7d)", value: (f) => f.opened7d || 0,
+        cell: (f) => el("td", { class: (f.opened7d || 0) >= 3 ? "level-WARN" : "", title: (f.opened7d || 0) >= 3 ? "It comes and goes (flaps): a candidate for an ignore rule or a longer forSeconds" : "How often it was opened in the 7 days before" }, String(f.opened7d || 0)) },
     ];
     const controls = el("div", { class: "controls" },
       el("label", {}, "Show", select("since", showValue, [["", "open now"], ["24h", "open or resolved in 24h"], ["168h", "… in 7 days"], ["720h", "… in 30 days"], ["at", "open at a time…"]],
@@ -367,7 +369,10 @@ function changesBefore(f) {
     p.set("namespace", f.namespace);
     p.set("cluster", "1");
   }
-  return el("a", { href: hashFor("changes", [], p), title: "What changed in the 30 minutes before this finding was first seen: in its namespace and of cluster-scoped objects" }, "changes before");
+  const events = new URLSearchParams({ from: p.get("from"), until: p.get("until") });
+  if (f.namespace) events.set("namespace", f.namespace);
+  return [el("a", { href: hashFor("changes", [], p), title: "What changed in the 30 minutes before this finding was first seen: in its namespace and of cluster-scoped objects" }, "changes before"),
+    " · ", el("a", { href: hashFor("events", [], events), title: "Condition changes, findings and deletions in the 30 minutes before this finding was first seen" }, "events before")];
 }
 
 function pathsCell(c) {
@@ -720,6 +725,55 @@ async function viewPods(params) {
   render(params);
 }
 
+async function viewEvents(params) {
+  const token = routing;
+  const get = (k) => params.get(k) || "";
+  const qs = new URLSearchParams();
+  for (const k of ["from", "until", "namespace"]) if (get(k)) qs.set(k, get(k));
+  const since = get("since") || (get("from") ? "" : "1h");
+  if (since) qs.set("since", since);
+  const data = await api("/api/events?" + qs);
+  if (token !== routing) return;
+  const refetch = (u) => { setParams(u, () => {}); route(); };
+  const kinds = { condition: "condition changes", opened: "findings opened", resolved: "findings resolved", deleted: "deletions" };
+  const whatLabel = { condition: "condition", opened: "opened", resolved: "resolved", deleted: "deleted" };
+  const render = (p) => {
+    const q = p.get("q") || "";
+    const hidden = new Set((p.get("hide") || "").split(",").filter(Boolean));
+    const update = (u) => setParams(u, render);
+    const rows = data.events.filter((e) => !hidden.has(e.kind) && matchesSearch([e.resource, e.namespace, e.name, e.text, e.check], q));
+    const columns = [
+      { key: "at", label: "Time", value: (e) => e.at, cell: (e) => el("td", { class: "nowrap", title: e.at }, new Date(e.at).toLocaleString(), el("div", { class: "muted" }, ago(e.at))) },
+      { key: "kind", label: "What", value: (e) => e.kind,
+        cell: (e) => el("td", { class: "nowrap" }, e.level ? [levelSpan(e.level), " "] : null, whatLabel[e.kind] || e.kind) },
+      { key: "object", label: "Object", value: (e) => `${e.namespace}/${e.name}`,
+        cell: (e) => el("td", { class: "wrap" }, objectLink(e.uid, `${e.namespace ? e.namespace + "/" : ""}${e.name}`), el("div", { class: "muted" }, e.resource)) },
+      { key: "text", label: "", value: (e) => e.text, cell: (e) => el("td", { class: "msg" + (e.kind === "resolved" ? " muted" : "") }, e.text, e.check ? el("span", { class: "muted" }, ` [${e.check}]`) : null) },
+    ];
+    const from = get("from");
+    show(
+      el("h1", {}, "Events"),
+      el("p", { class: "muted" }, "What happened in the cluster, newest first: condition changes, findings opened and resolved, deletions (konmon does not store Kubernetes Events)."),
+      from ? el("p", {}, `From ${new Date(from).toLocaleString()}`, get("until") ? ` until ${new Date(get("until")).toLocaleString()}` : "", " ",
+        el("a", { href: hashFor("events", [], new URLSearchParams()) }, "clear")) : null,
+      data.truncated ? el("p", { class: "error" }, "More events than shown: narrow the time window or the namespace.") : null,
+      el("div", { class: "controls" },
+        from ? null : el("label", {}, "Last", select("since", since, [["15m", "15 minutes"], ["1h", "hour"], ["6h", "6 hours"], ["24h", "day"], ["168h", "7 days"]], (v) => refetch({ since: v }))),
+        el("label", {}, "Namespace", el("input", { type: "text", value: get("namespace"), placeholder: "all", onchange: (e) => refetch({ namespace: e.target.value.trim() }) })),
+        searchBox(q, "Search object, text, check", (v) => update({ q: v })),
+        Object.entries(kinds).map(([k, label]) => el("label", {},
+          el("input", { type: "checkbox", checked: !hidden.has(k), onchange: (e) => {
+            e.target.checked ? hidden.delete(k) : hidden.add(k);
+            update({ hide: [...hidden].join(",") });
+          } }), `${label} (${data.events.filter((e) => e.kind === k).length})`)),
+      ),
+      el("p", { class: "count" }, `${rows.length} events`),
+      renderTable(columns, rows, p.get("sort") ? p : new URLSearchParams({ sort: "at", dir: "desc" }), (key, dir) => update({ sort: key, dir })),
+    );
+  };
+  render(params);
+}
+
 async function viewTypes(params) {
   const token = routing;
   resourcesCache = undefined;
@@ -922,6 +976,7 @@ async function route() {
     else if (view === "volumes") await viewVolumes(params);
     else if (view === "namespaces") await viewNamespaces(params);
     else if (view === "pods") await viewPods(params);
+    else if (view === "events") await viewEvents(params);
     else if (view === "types") await viewTypes(params);
     else if (view === "object") await viewObject(args, params);
     else await viewFindings(params);
