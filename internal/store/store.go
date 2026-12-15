@@ -1277,7 +1277,10 @@ func (s *Store) ListObjects(ctx context.Context, q ObjectQuery) ([]ObjectRow, in
 	if q.Contains != "" {
 		// The JSON is stored as json.Marshal writes it: <, >, &, " and \
 		// are escaped there.
-		escaped, _ := json.Marshal(q.Contains)
+		escaped, err := json.Marshal(q.Contains)
+		if err != nil {
+			return nil, 0, fmt.Errorf("contains: %w", err)
+		}
 		where = append(where, "(instr(object, ?) > 0 OR instr(object, ?) > 0)")
 		args = append(args, q.Contains, string(escaped[1:len(escaped)-1]))
 	}

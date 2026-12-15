@@ -805,7 +805,7 @@ func TestObjectLabelsAndContains(t *testing.T) {
 			Total   int
 		}
 		get(t, h, "/api/objects?"+query, &list)
-		out := []string{}
+		out := make([]string, 0, len(list.Objects))
 		for _, o := range list.Objects {
 			out = append(out, o.Name)
 		}
