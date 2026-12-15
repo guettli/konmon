@@ -308,12 +308,12 @@ func groupFindings(findings []*checks.Finding, hist *historyData, now time.Time)
 		g.findings = append(g.findings, f)
 	}
 	for _, g := range groups {
-		g.ev = hist.assess(g, now)
+		g.ev = assess(hist, g, now)
 	}
 	slices.SortFunc(groups, func(a, b *triageGroup) int {
 		return cmp.Or(
 			cmp.Compare(checks.SeverityRank(b.severity()), checks.SeverityRank(a.severity())), // critical first
-			cmp.Compare(verdictRank(a.ev.verdict), verdictRank(b.ev.verdict)),
+			cmp.Compare(verdictRank(a.ev.Verdict), verdictRank(b.ev.Verdict)),
 			cmp.Compare(len(b.findings), len(a.findings)),
 			cmp.Compare(a.title(), b.title()),
 		)
@@ -542,13 +542,13 @@ func (t *triageSession) askGroup(i, total int, g *triageGroup) (again bool, err 
 	}
 	t.printf("      %s\n      e.g. %s: %s\n", where, findingObject(g.findings[0]), g.findings[0].Message)
 	canTeach := g.check == "conditions" && g.condition != ""
-	if g.ev.verdict != "" {
+	if g.ev.Verdict != "" {
 		hint := map[string]string{
 			verdictFalsePositive: "if that is right for this type, teach the polarity (" + teachKey(g.status) + ")",
 			verdictInformational: "if it is not about health, teach it as informational (b)",
 			verdictReal:          "keep it (k)",
-		}[g.ev.verdict]
-		t.printf("      history: %s: %s. Suggestion: %s.\n", g.ev.verdict, g.ev.reason, hint)
+		}[g.ev.Verdict]
+		t.printf("      history: %s: %s. Suggestion: %s.\n", g.ev.Verdict, g.ev.Reason, hint)
 	}
 
 	rungs := t.ladder(g)

@@ -86,6 +86,13 @@ async function viewFindings(params) {
             { class: "msg" },
             f.message,
             f.group ? el("div", { class: "muted" }, f.group) : null,
+            f.evidence
+              ? el(
+                  "div",
+                  { class: f.evidence.verdict === "likely real" ? "level-CRIT" : "muted", title: f.evidence.reason },
+                  `history: ${f.evidence.verdict}`,
+                )
+              : null,
             f.ignored ? el("div", { class: "muted" }, "ignored: " + f.ignored) : null,
             el("div", { class: "small" }, changesBefore(f), f.resolved ? null : [" · ", ruleLink(f)]),
           ),
@@ -282,5 +289,22 @@ async function viewFindings(params) {
         : renderTable(columns, rows, p, (key, dir) => update({ sort: key, dir })),
     );
   };
-  if (token === routing) render(params);
+  if (token !== routing) return;
+  render(params);
+  // What the condition history says (like konmon triage), when it comes.
+  if (at || all.every((f) => f.check !== "conditions")) return;
+  try {
+    const evidence = await api("/api/evidence");
+    if (token !== routing) return;
+    let any = false;
+    for (const f of all) {
+      if (evidence[f.id]) {
+        f.evidence = evidence[f.id];
+        any = true;
+      }
+    }
+    if (any) render(new URLSearchParams(parseHash().params));
+  } catch {
+    // No evidence: the findings are shown without.
+  }
 }
