@@ -12,29 +12,34 @@ import (
 
 func TestParseImage(t *testing.T) {
 	for _, tc := range []struct {
-		image, repo, tag, digest string
-		floating                 bool
+		image, normal, tag, digest string
+		floating                   bool
 	}{
-		{"nginx", "nginx", "", "", true},
-		{"nginx:latest", "nginx", "latest", "", true},
-		{"nginx:1.27", "nginx", "1.27", "", false},
-		{"registry:5000/team/app:v2", "registry:5000/team/app", "v2", "", false},
-		{"registry:5000/team/app", "registry:5000/team/app", "", "", true},
-		{"app@sha256:abc", "app", "", "sha256:abc", false},
-		{"app:v1@sha256:abc", "app", "v1", "sha256:abc", false},
+		{"nginx", "docker.io/library/nginx:latest", "latest", "", true},
+		{"nginx:latest", "docker.io/library/nginx:latest", "latest", "", true},
+		{"docker.io/library/nginx:1.27", "docker.io/library/nginx:1.27", "1.27", "", false},
+		{"grafana/loki:3", "docker.io/grafana/loki:3", "3", "", false},
+		{"registry:5000/team/app:v2", "registry:5000/team/app:v2", "v2", "", false},
+		{"localhost/app", "localhost/app:latest", "latest", "", true},
+		{"ghcr.io/x/app@sha256:abc", "ghcr.io/x/app@sha256:abc", "", "sha256:abc", false},
+		{"ghcr.io/x/app:v1@sha256:abc", "ghcr.io/x/app:v1@sha256:abc", "v1", "sha256:abc", false},
 	} {
 		got := parseImage(tc.image)
-		if got.Repository != tc.repo || got.Tag != tc.tag || got.Digest != tc.digest || got.Floating != tc.floating {
+		if got.Image != tc.normal || got.Tag != tc.tag || got.Digest != tc.digest || got.Floating != tc.floating {
 			t.Errorf("%s: got %+v", tc.image, got)
 		}
 	}
-	for in, want := range map[string]string{
-		"docker-pullable://nginx@sha256:abc": "sha256:abc",
-		"docker.io/library/nginx@sha256:def": "sha256:def",
-		"sha256:123":                         "sha256:123",
+	for _, tc := range []struct {
+		id, digest string
+		registry   bool
+	}{
+		{"docker-pullable://nginx@sha256:abc", "sha256:abc", true},
+		{"docker.io/library/nginx@sha256:def", "sha256:def", true},
+		{"sha256:123", "sha256:123", false},
+		{"docker://sha256:456", "sha256:456", false},
 	} {
-		if got := digestOf(in); got != want {
-			t.Errorf("%s: got %s", in, got)
+		if d, reg := digestOf(tc.id); d != tc.digest || reg != tc.registry {
+			t.Errorf("%s: got %s %v", tc.id, d, reg)
 		}
 	}
 }
@@ -70,11 +75,11 @@ func TestImagesAPI(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 	app, bb := got[0], got[1]
-	if app.Image != "app:v1" || app.Pods != 2 || app.Containers != 4 || !slices.Equal(app.ImageIDs, []string{"sha256:a", "sha256:b"}) ||
+	if app.Image != "docker.io/library/app:v1" || app.Pods != 2 || app.Containers != 4 || !slices.Equal(app.ImageIDs, []string{"sha256:a", "sha256:b"}) ||
 		!slices.Equal(app.Workloads, []string{"shop Deployment/web"}) || app.Floating {
 		t.Errorf("app: %+v", app)
 	}
-	if bb.Image != "busybox" || !bb.Floating || bb.Pods != 2 || len(bb.ImageIDs) != 0 {
+	if bb.Image != "docker.io/library/busybox:latest" || !bb.Floating || bb.Pods != 2 || len(bb.ImageIDs) != 0 {
 		t.Errorf("busybox: %+v", bb)
 	}
 }
