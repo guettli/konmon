@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/pmezard/go-difflib/difflib"
+	"k8s.io/apimachinery/pkg/labels"
 	"sigs.k8s.io/yaml"
 
 	"github.com/guettli/konmon/internal/checks"
@@ -412,6 +413,10 @@ type RevisionInfo struct {
 
 type objectDetail struct {
 	Object
+	// Labels of the object; Selector: spec.selector of a Service (a map
+	// of labels), "" for others.
+	Labels   map[string]string `json:"labels,omitempty"`
+	Selector string            `json:"selector,omitempty"`
 	// CreatedAt is metadata.creationTimestamp; zero if not known.
 	CreatedAt  time.Time         `json:"createdAt,omitzero"`
 	YAML       string            `json:"yaml"`
@@ -439,11 +444,24 @@ func (s *Server) object(w http.ResponseWriter, r *http.Request) {
 	d.YAML = toYAML(data)
 	var meta struct {
 		Metadata struct {
-			CreationTimestamp time.Time `json:"creationTimestamp"`
+			CreationTimestamp time.Time         `json:"creationTimestamp"`
+			Labels            map[string]string `json:"labels"`
 		} `json:"metadata"`
+		Spec struct {
+			Selector any `json:"selector"`
+		} `json:"spec"`
 	}
 	if json.Unmarshal(data, &meta) == nil {
-		d.CreatedAt = meta.Metadata.CreationTimestamp
+		d.CreatedAt, d.Labels = meta.Metadata.CreationTimestamp, meta.Metadata.Labels
+		if sel, ok := meta.Spec.Selector.(map[string]any); ok && row.GVR.Group == "" && row.GVR.Resource == "services" && len(sel) > 0 {
+			set := labels.Set{}
+			for k, v := range sel {
+				if s, ok := v.(string); ok {
+					set[k] = s
+				}
+			}
+			d.Selector = set.String()
+		}
 	}
 	findings, err := s.Store.FindingsOfObject(ctx, uid, time.Time{})
 	if err != nil {
