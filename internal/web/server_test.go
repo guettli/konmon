@@ -695,7 +695,7 @@ func TestEventsAndOpened(t *testing.T) {
 }
 
 func TestTruncatedAt(t *testing.T) {
-	var list []store.Event
+	list := make([]store.Event, 0, maxEvents+2)
 	for i := range maxEvents + 1 {
 		list = append(list, store.Event{Kind: "condition", At: t0.Add(-time.Duration(i) * time.Second)})
 	}
