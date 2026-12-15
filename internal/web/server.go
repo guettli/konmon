@@ -68,6 +68,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/findings/{id}/rules", s.rules)
 	mux.HandleFunc("GET /api/namespaces", s.namespaces)
 	mux.HandleFunc("GET /api/pods", s.pods)
+	mux.HandleFunc("GET /api/events", s.events)
 	mux.HandleFunc("GET /api/nodes/{name}", s.node)
 	return s.guard(mux)
 }
@@ -163,6 +164,9 @@ type Finding struct {
 	Resolved  time.Time         `json:"resolved,omitzero"`
 	// Ignored names the ignore rule of --config which matches it.
 	Ignored string `json:"ignored,omitempty"`
+	// Opened7d: how often it was opened in the 7 days before (flapping);
+	// only in the findings list.
+	Opened7d int `json:"opened7d,omitempty"`
 }
 
 func (s *Server) toFinding(r *store.FindingRow, now time.Time) Finding {
@@ -266,9 +270,16 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	opened, err := s.Store.OpenedBetween(r.Context(), at.Add(-7*24*time.Hour), at)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
 	result := make([]Finding, 0, len(rows))
 	for i := range rows {
-		result = append(result, s.toFinding(&rows[i], at))
+		f := s.toFinding(&rows[i], at)
+		f.Opened7d = opened[rows[i].Key]
+		result = append(result, f)
 	}
 	sortFindings(result)
 	oldest, err := s.Store.Oldest(r.Context())
