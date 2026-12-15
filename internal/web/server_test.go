@@ -255,7 +255,7 @@ func TestGuard(t *testing.T) {
 		t.Errorf("AllowAnyHost: %d", rec.Code)
 	}
 	rec = get(t, h, "/", nil)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "app.js") {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "main.js") {
 		t.Errorf("index: %d", rec.Code)
 	}
 	if !IsLoopbackAddr(&net.TCPAddr{IP: net.IPv6loopback}) || IsLoopbackAddr(&net.TCPAddr{IP: net.IPv4zero}) {
@@ -841,7 +841,8 @@ func TestStaticFiles(t *testing.T) {
 	h := testServer(t).Handler()
 	for path, want := range map[string]string{
 		"/":           "text/html",
-		"/app.js":     "text/javascript",
+		"/lib.js":     "text/javascript",
+		"/main.js":    "text/javascript",
 		"/style.css":  "text/css",
 		"/index.html": "", // redirects to /
 	} {

@@ -1,0 +1,699 @@
+"use strict";
+
+async function viewTypes(params) {
+  const token = routing;
+  resourcesCache = undefined;
+  const types = await resources();
+  if (token !== routing) return;
+  const render = (p) => {
+    const q = p.get("q") || "";
+    const rows = types.filter((t) => matchesSearch([t.resource, t.kind], q));
+    const columns = [
+      {
+        key: "resource",
+        label: "Resource",
+        value: (t) => t.resource,
+        cell: (t) =>
+          el(
+            "td",
+            {},
+            el("a", { href: hashFor("objects", [], new URLSearchParams({ resource: t.resource })) }, t.resource),
+          ),
+      },
+      { key: "kind", label: "Kind", value: (t) => t.kind },
+      { key: "objects", label: "Objects", value: (t) => t.objects },
+      { key: "deleted", label: "Deleted", value: (t) => t.deleted },
+    ];
+    show(
+      el("h1", {}, "Types"),
+      el(
+        "div",
+        { class: "controls" },
+        searchBox(q, "Search types", (v) => setParams({ q: v }, render)),
+      ),
+      el("p", { class: "count" }, `${rows.length} types`),
+      renderTable(columns, rows, p, (key, dir) => setParams({ sort: key, dir }, render)),
+    );
+  };
+  render(params);
+}
+
+// timeline returns the events of an object, newest first.
+function timeline(o) {
+  const ev = [];
+  const add = (at, kind, text, extra) => at && ev.push({ at, kind, text, ...extra });
+  add(o.createdAt, "object", "created (creationTimestamp)");
+  add(o.firstSeen, "object", "first seen by konmon");
+  add(o.deletedAt, "object", "deleted");
+  for (const c of o.conditions) {
+    const text =
+      c.change === "removed"
+        ? `condition ${c.type} removed`
+        : `condition ${c.type}=${c.status}${c.reason ? " " + c.reason : ""}${c.message ? ": " + c.message : ""}`;
+    add(c.observedAt, "condition", text);
+  }
+  for (const f of o.findings) {
+    add(f.firstSeen, "finding", `finding opened: ${f.message} [${f.check}]`, { level: f.level });
+    add(f.resolved, "finding", `finding resolved: ${f.message} [${f.check}]`, { level: "resolved" });
+  }
+  o.revisions.forEach((r, i) => {
+    const first = i === o.revisions.length - 1 && o.revisionCount === o.revisions.length;
+    add(
+      r.observedAt,
+      "revision",
+      first ? `first stored revision ${r.resourceVersion}` : `changed: resourceVersion ${r.resourceVersion}`,
+      { rv: r.resourceVersion },
+    );
+  });
+  // Newest first; at the same time, later added events first (stable).
+  ev.forEach((e, i) => (e.i = i));
+  return ev.sort((a, b) => new Date(b.at) - new Date(a.at) || b.i - a.i);
+}
+
+function diffPre(text) {
+  const pre = el("pre", {});
+  for (const line of text.split("\n")) {
+    let cls = "";
+    if (line.startsWith("+") && !line.startsWith("+++")) cls = "add";
+    else if (line.startsWith("-") && !line.startsWith("---")) cls = "del";
+    else if (line.startsWith("@@")) cls = "hunk";
+    pre.append(cls ? el("span", { class: cls }, line) : document.createTextNode(line + "\n"));
+  }
+  return pre;
+}
+
+const kindOfResource = Object.fromEntries(Object.entries(workloadResource).map(([k, v]) => [v, k]));
+
+// copyButton copies text to the clipboard, or shows it to copy by hand.
+function copyButton(text, label) {
+  return el(
+    "button",
+    {
+      title: text,
+      onclick: async (e) => {
+        try {
+          await navigator.clipboard.writeText(text);
+          e.target.textContent = "copied";
+        } catch {
+          window.prompt("Copy:", text);
+        }
+      },
+    },
+    label || "copy",
+  );
+}
+
+// kubectlCommands for an object: to look at it live in the cluster.
+function kubectlCommands(o) {
+  const ns = o.namespace ? ` -n ${o.namespace}` : "";
+  const ref = `${o.resource}/${o.name}`;
+  const cmds = [`kubectl get${ns} ${ref} -o yaml`, `kubectl describe${ns} ${ref}`, `kubectl events${ns} --for ${ref}`];
+  if (o.resource === "pods")
+    cmds.push(
+      `kubectl logs${ns} ${o.name} --all-containers --prefix`,
+      `kubectl logs${ns} ${o.name} --all-containers --prefix --previous`,
+    );
+  // kubectl logs knows the built-in controllers (one of their Pods), not
+  // CronJobs or custom resources.
+  if (
+    ["deployments.apps", "statefulsets.apps", "daemonsets.apps", "replicasets.apps", "jobs.batch"].includes(o.resource)
+  ) {
+    cmds.push(`kubectl logs${ns} ${o.kind.toLowerCase()}/${o.name} --all-containers --prefix`);
+  }
+  return el(
+    "ul",
+    { class: "objects" },
+    cmds.map((c) => el("li", {}, el("code", {}, c), " ", copyButton(c))),
+  );
+}
+
+// rollouts shows the revisions of a Deployment: its ReplicaSets, the
+// newest first, with what changed in the pod template.
+function rollouts(o) {
+  const box = el("div", {}, el("h2", {}, "Rollouts"), el("p", { class: "muted" }, "Loading…"));
+  api(`/api/objects/${encodeURIComponent(o.uid)}/rollouts`)
+    .then((revs) => {
+      fill(
+        box,
+        el("h2", {}, `Rollouts (${revs.length})`),
+        revs.length
+          ? el(
+              "div",
+              { class: "table-wrap" },
+              el(
+                "table",
+                {},
+                el(
+                  "thead",
+                  {},
+                  el(
+                    "tr",
+                    {},
+                    ["Revision", "ReplicaSet", "Pods", "Created", "Images", ""].map((h) =>
+                      el("th", { class: "plain" }, h),
+                    ),
+                  ),
+                ),
+                el(
+                  "tbody",
+                  {},
+                  revs.map((x, i) => {
+                    const row = el(
+                      "tr",
+                      { class: x.replicas && !x.deletedAt ? "" : "resolved" },
+                      el(
+                        "td",
+                        { title: x.was ? `also revision ${x.was} before (rollbacks)` : "" },
+                        x.revision ? String(x.revision) : "?",
+                        x.was ? el("div", { class: "muted" }, `was ${x.was}`) : null,
+                      ),
+                      el(
+                        "td",
+                        { class: "wrap" },
+                        objectLink(x.uid, x.name),
+                        x.deletedAt ? el("div", { class: "muted" }, "deleted") : null,
+                      ),
+                      el("td", {}, `${x.readyReplicas}/${x.replicas}`),
+                      timeCell(x.createdAt),
+                      el("td", { class: "mono wrap" }, x.images.join(", ")),
+                      el(
+                        "td",
+                        {},
+                        x.diff
+                          ? el(
+                              "button",
+                              {
+                                onclick: () => {
+                                  const next = row.nextSibling;
+                                  if (next && next.classList.contains("diff-row")) {
+                                    next.remove();
+                                    return;
+                                  }
+                                  row.after(
+                                    el("tr", { class: "diff-row" }, el("td", { colspan: "6" }, diffPre(x.diff))),
+                                  );
+                                },
+                              },
+                              x.gapBefore ? "what changed (revisions between are not stored)" : "what changed",
+                            )
+                          : i === revs.length - 1
+                            ? el("span", { class: "muted" }, "oldest stored")
+                            : "",
+                      ),
+                    );
+                    return row;
+                  }),
+                ),
+              ),
+            )
+          : el("p", { class: "muted" }, "No ReplicaSet of it is stored."),
+      );
+    })
+    .catch((err) => fill(box, el("h2", {}, "Rollouts"), el("p", { class: "error" }, err.message)));
+  return box;
+}
+
+// workloadPods shows the Pods of a workload (by owner) or of a Service
+// (by its selector), the open findings of the workload and its Pods, and
+// the usage of its containers; null for other objects.
+function workloadPods(o) {
+  const kind = kindOfResource[o.resource];
+  let query;
+  if (o.deletedAt) return null;
+  if (kind) query = new URLSearchParams({ namespace: o.namespace, owner: `${kind}/${o.name}` });
+  else if (o.resource === "services" && o.selector)
+    query = new URLSearchParams({ namespace: o.namespace, selector: o.selector });
+  else return null;
+  const box = el("div", {}, el("p", { class: "muted" }, "Loading…"));
+  Promise.all([api("/api/pods?" + query), kind ? api(`/api/usage?namespace=${encodeURIComponent(o.namespace)}`) : null])
+    .then(async ([pods, usage]) => {
+      const uids = [o.uid, ...pods.map((p) => p.uid)];
+      const mine = (await api("/api/findings?uids=" + encodeURIComponent(uids.join(",")))).findings;
+      // The usage is recorded per workload: a ReplicaSet's or a CronJob's
+      // Job's is that of its Deployment or CronJob.
+      const owners = new Set([`${kind}/${o.name}`, ...pods.map((p) => p.owner).filter(Boolean)]);
+      const containers = usage ? usage.containers.filter((c) => owners.has(`${c.kind}/${c.workload}`)) : [];
+      fill(
+        box,
+        el(
+          "h2",
+          {},
+          `Pods (${pods.length})`,
+          o.selector ? el("span", { class: "muted" }, ` selected by ${o.selector}`) : null,
+        ),
+        pods.length
+          ? localTable(
+              [
+                {
+                  key: "name",
+                  label: "Pod",
+                  value: (x) => x.name,
+                  cell: (x) => el("td", { class: "wrap" }, objectLink(x.uid, x.name)),
+                },
+                { key: "status", label: "Status", value: (x) => x.status },
+                {
+                  key: "ready",
+                  label: "Ready",
+                  value: (x) => x.ready,
+                  cell: (x) => el("td", {}, `${x.ready}/${x.containers}`),
+                },
+                { key: "restarts", label: "Restarts", value: (x) => x.restarts },
+                {
+                  key: "last",
+                  label: "Last termination",
+                  value: (x) => x.lastTerminatedAt || "",
+                  cell: (x) =>
+                    el(
+                      "td",
+                      {},
+                      x.lastTermination || "",
+                      x.lastTerminatedAt ? el("div", { class: "muted" }, ago(x.lastTerminatedAt)) : null,
+                    ),
+                },
+                { key: "node", label: "Node", value: (x) => x.node || "" },
+                { key: "createdAt", label: "Age", value: (x) => x.createdAt || "", cell: (x) => timeCell(x.createdAt) },
+              ],
+              pods,
+              "name",
+            )
+          : el("p", { class: "muted" }, "No Pod stored."),
+        el("h2", {}, `Open findings of it and its Pods (${mine.length})`),
+        mine.length
+          ? localTable(
+              [
+                {
+                  key: "level",
+                  label: "Level",
+                  value: (f) => f.level,
+                  sortValue: (f) => LEVEL_RANK[f.level],
+                  cell: (f) => el("td", {}, levelSpan(f.level)),
+                },
+                {
+                  key: "name",
+                  label: "Object",
+                  value: (f) => f.name,
+                  cell: (f) => el("td", { class: "wrap" }, objectLink(f.uid, f.name)),
+                },
+                { key: "check", label: "Check", value: (f) => f.check },
+                { key: "message", label: "Message", value: (f) => f.message, cls: "msg" },
+              ],
+              mine,
+              "level",
+            )
+          : el("p", { class: "muted" }, "None."),
+        kind
+          ? [
+              el("h2", {}, "Resources"),
+              containers.length
+                ? localTable(
+                    [
+                      { key: "container", label: "Container", value: (c) => c.container },
+                      {
+                        key: "cpu",
+                        label: "CPU req / p95 / → ",
+                        value: (c) => c.cpuPercentile,
+                        cell: (c) =>
+                          el(
+                            "td",
+                            { title: c.enough ? "" : "Too little data for a suggestion" },
+                            `${c.cpuRequest || "-"} / ${cores(c.cpuPercentile)} / ${c.suggestCpu || "–"}`,
+                          ),
+                      },
+                      {
+                        key: "mem",
+                        label: "Memory req / peak / →",
+                        value: (c) => c.memoryPeak,
+                        cell: (c) =>
+                          el(
+                            "td",
+                            { title: c.enough ? "" : "Too little data for a suggestion" },
+                            `${c.memoryRequest || "-"} / ${bytes(c.memoryPeak)} / ${c.suggestMemory || "–"}`,
+                          ),
+                      },
+                      {
+                        key: "cmd",
+                        label: "",
+                        value: (c) => c.command || "",
+                        cell: (c) => el("td", {}, c.command ? copyButton(c.command, "copy kubectl") : ""),
+                      },
+                    ].concat(
+                      owners.size > 1
+                        ? [{ key: "workload", label: "Workload", value: (c) => `${c.kind}/${c.workload}` }]
+                        : [],
+                    ),
+                    containers,
+                    "container",
+                  )
+                : el("p", { class: "muted" }, "No usage recorded (konmon run samples the metrics API)."),
+            ]
+          : null,
+      );
+    })
+    .catch((err) => fill(box, el("p", { class: "error" }, err.message)));
+  return box;
+}
+
+async function viewObject(args, params) {
+  const uid = args[0];
+  const token = routing;
+  const o = await api("/api/objects/" + encodeURIComponent(uid));
+  if (token !== routing) return;
+  const findingRows = o.findings.map((f) => ({ ...f, _class: f.resolved ? "resolved" : "" }));
+  const relatedBox = el("div", {}, el("p", { class: "muted" }, "Loading…"));
+  const podsBox = workloadPods(o);
+  const rolloutBox = o.resource === "deployments.apps" ? rollouts(o) : null;
+  const commands = kubectlCommands(o);
+  const nodeBox =
+    o.resource === "nodes" && !o.deletedAt ? el("div", {}, el("p", { class: "muted" }, "Loading…")) : null;
+  if (nodeBox) {
+    api(`/api/nodes/${encodeURIComponent(o.name)}`)
+      .then((n) => {
+        const share = (used, total, f) => [
+          el("meter", {
+            min: "0",
+            max: String(total || 1),
+            high: String(0.9 * (total || 1)),
+            optimum: "0",
+            value: String(used),
+          }),
+          ` ${f(used)} of ${f(total)} (${total ? Math.round((100 * used) / total) : 0}%)`,
+        ];
+        fill(
+          nodeBox,
+          el(
+            "dl",
+            { class: "meta" },
+            el("dt", {}, "CPU requested"),
+            el("dd", {}, share(n.requestedCpu, n.allocatableCpu, cores)),
+            el("dt", {}, "Memory requested"),
+            el("dd", {}, share(n.requestedMemory, n.allocatableMemory, bytes)),
+            el("dt", {}, "Pods"),
+            el(
+              "dd",
+              {},
+              el("a", { href: hashFor("pods", [], new URLSearchParams({ node: o.name })) }, `${n.pods} scheduled`),
+              ` of at most ${n.allocatablePods} (not counting finished Pods)`,
+            ),
+            el("dt", {}, "Reboots"),
+            el(
+              "dd",
+              {},
+              n.reboots.length
+                ? n.reboots.map((t, i) => [i ? ", " : "", el("span", { title: t }, ago(t))])
+                : "none seen by konmon",
+            ),
+          ),
+        );
+      })
+      .catch((err) => fill(nodeBox, el("p", { class: "error" }, err.message)));
+  }
+  api(`/api/objects/${encodeURIComponent(uid)}/related`)
+    .then((rel) => {
+      const list = (title, objs) =>
+        objs.length
+          ? [
+              el("h3", {}, title),
+              el(
+                "ul",
+                { class: "objects" },
+                objs.map((x) =>
+                  el("li", {}, objectLink(x.uid, `${x.kind} ${x.namespace ? x.namespace + "/" : ""}${x.name}`)),
+                ),
+              ),
+            ]
+          : null;
+      fill(
+        relatedBox,
+        list("Owners", rel.owners),
+        rel.missing.length
+          ? el("p", { class: "muted" }, `Owners which are not stored: ${rel.missing.join(", ")}`)
+          : null,
+        list(`Owned objects${rel.more ? " (the first 200)" : ""}`, rel.owned),
+        rel.owners.length + rel.owned.length + rel.missing.length === 0
+          ? el("p", { class: "muted" }, "No owner and no owned objects.")
+          : null,
+      );
+    })
+    .catch((err) => fill(relatedBox, el("p", { class: "error" }, err.message)));
+  const events = timeline(o);
+  const kinds = ["condition", "finding", "revision", "object"];
+  const shown = new Set(kinds);
+  const timelineBox = el("div", {});
+  const renderTimeline = () => {
+    const rows = events.filter((e) => shown.has(e.kind));
+    fill(
+      timelineBox,
+      el(
+        "div",
+        { class: "controls" },
+        kinds.map((k) =>
+          el(
+            "label",
+            {},
+            el("input", {
+              type: "checkbox",
+              checked: shown.has(k),
+              onchange: (e) => {
+                e.target.checked ? shown.add(k) : shown.delete(k);
+                renderTimeline();
+              },
+            }),
+            `${k}s (${events.filter((e) => e.kind === k).length})`,
+          ),
+        ),
+      ),
+      rows.length
+        ? el(
+            "div",
+            { class: "table-wrap" },
+            el(
+              "table",
+              { class: "timeline" },
+              el(
+                "tbody",
+                {},
+                rows.slice(0, 500).map((e) =>
+                  el(
+                    "tr",
+                    { class: e.level === "resolved" ? "resolved" : "" },
+                    el("td", { class: "nowrap", title: new Date(e.at).toISOString() }, new Date(e.at).toLocaleString()),
+                    el("td", { class: "nowrap muted" }, ago(e.at)),
+                    el(
+                      "td",
+                      {},
+                      e.level && e.level !== "resolved" ? [levelSpan(e.level), " "] : null,
+                      e.text,
+                      e.rv
+                        ? [
+                            " ",
+                            el(
+                              "a",
+                              {
+                                href: "#",
+                                onclick: (ev) => {
+                                  ev.preventDefault();
+                                  const sel = main().querySelector("select.revisions");
+                                  if (sel) sel.value = e.rv;
+                                  showRevision(e.rv);
+                                  revBox.scrollIntoView();
+                                },
+                              },
+                              "diff",
+                            ),
+                          ]
+                        : null,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          )
+        : el("p", { class: "muted" }, "Nothing recorded."),
+      rows.length > 500 ? el("p", { class: "muted" }, `The newest 500 of ${rows.length} events.`) : null,
+      o.revisionCount > o.revisions.length && o.revisions.length
+        ? el(
+            "p",
+            { class: "muted" },
+            `Revisions before ${new Date(o.revisions[o.revisions.length - 1].observedAt).toLocaleString()} are not shown.`,
+          )
+        : null,
+    );
+  };
+  const revBox = el("div", {});
+  const showRevision = async (rv, base) => {
+    fill(revBox, el("p", { class: "muted" }, "Loading…"));
+    try {
+      const r = await api(
+        `/api/objects/${encodeURIComponent(uid)}/revisions/${encodeURIComponent(rv)}` +
+          (base ? `?base=${encodeURIComponent(base)}` : ""),
+      );
+      // Compare with any stored revision, not only the one before.
+      const compare = el(
+        "select",
+        { onchange: (e) => showRevision(rv, e.target.value) },
+        el("option", { value: "" }, "the revision before"),
+        // Only the listed (newest) revisions.
+        o.revisions
+          .filter((x) => x.resourceVersion !== rv)
+          .map((x) =>
+            el(
+              "option",
+              { value: x.resourceVersion, selected: x.resourceVersion === base },
+              `${new Date(x.observedAt).toLocaleString()} · ${x.resourceVersion}`,
+            ),
+          ),
+      );
+      fill(
+        revBox,
+        el("h2", {}, `Revision ${r.resourceVersion}`, el("span", { class: "muted" }, ` observed ${ago(r.observedAt)}`)),
+        el("div", { class: "controls" }, el("label", {}, "Compared with", compare)),
+        r.diff
+          ? diffPre(r.diff)
+          : el("p", { class: "muted" }, r.previous ? "No change besides metadata." : "The first stored revision."),
+        el("details", {}, el("summary", {}, "Full YAML of this revision"), el("pre", {}, r.yaml)),
+      );
+    } catch (e) {
+      fill(revBox, el("p", { class: "error" }, e.message));
+    }
+  };
+  // The object as it was at a time: the stored revision then, and what
+  // changed since.
+  const asOf = el(
+    "form",
+    {
+      class: "inline",
+      onsubmit: async (e) => {
+        e.preventDefault();
+        const v = e.target.elements.t.value;
+        if (!v) return;
+        fill(revBox, el("p", { class: "muted" }, "Loading…"));
+        try {
+          const r = await api(
+            `/api/objects/${encodeURIComponent(uid)}/at?t=${encodeURIComponent(new Date(v).toISOString())}`,
+          );
+          fill(
+            revBox,
+            el(
+              "h2",
+              {},
+              `As of ${new Date(v).toLocaleString()}: revision ${r.resourceVersion}`,
+              el("span", { class: "muted" }, ` observed ${ago(r.observedAt)}`),
+            ),
+            el(
+              "h3",
+              {},
+              r.deletedAt
+                ? `What changed until it was deleted (${new Date(r.deletedAt).toLocaleString()})`
+                : "What changed since then",
+            ),
+            r.diff ? diffPre(r.diff) : el("p", { class: "muted" }, "Nothing besides metadata."),
+            el("details", {}, el("summary", {}, "Full YAML then"), el("pre", {}, r.yaml)),
+          );
+        } catch (err) {
+          fill(revBox, el("p", { class: "error" }, err.message));
+        }
+        revBox.scrollIntoView();
+      },
+    },
+    el("label", {}, "As of", el("input", { type: "datetime-local", name: "t", title: "Local time" })),
+    el("button", { type: "submit" }, "Show"),
+  );
+  show(
+    el("h1", {}, `${o.kind} ${o.namespace ? o.namespace + "/" : ""}${o.name}`),
+    el(
+      "dl",
+      { class: "meta" },
+      el("dt", {}, "Resource"),
+      el(
+        "dd",
+        {},
+        el("a", { href: hashFor("objects", [], new URLSearchParams({ resource: o.resource })) }, o.resource),
+        " ",
+        el("span", { class: "muted" }, o.apiVersion),
+      ),
+      o.namespace
+        ? [
+            el("dt", {}, "Namespace"),
+            el(
+              "dd",
+              {},
+              el("a", { href: hashFor("objects", [], new URLSearchParams({ namespace: o.namespace })) }, o.namespace),
+            ),
+          ]
+        : null,
+      el("dt", {}, "UID"),
+      el("dd", { class: "mono" }, o.uid),
+      o.createdAt ? [el("dt", {}, "Created"), el("dd", { title: o.createdAt }, ago(o.createdAt))] : null,
+      el("dt", {}, "First seen"),
+      el("dd", { title: o.firstSeen }, ago(o.firstSeen)),
+      el("dt", {}, "Changed"),
+      el("dd", { title: o.updatedAt }, ago(o.updatedAt)),
+      o.deletedAt ? [el("dt", {}, "Deleted"), el("dd", { title: o.deletedAt }, ago(o.deletedAt))] : null,
+    ),
+    nodeBox ? [el("h2", {}, "Node"), nodeBox] : null,
+    podsBox,
+    rolloutBox,
+    el("details", { class: "commands" }, el("summary", {}, "kubectl commands"), commands),
+    el("h2", {}, `Findings (${o.findings.length})`),
+    o.findings.length
+      ? localTable(
+          [
+            {
+              key: "level",
+              label: "Level",
+              value: (f) => f.level,
+              sortValue: (f) => LEVEL_RANK[f.level],
+              cell: (f) => el("td", {}, levelSpan(f.level)),
+            },
+            { key: "check", label: "Check", value: (f) => f.check, cls: "nowrap" },
+            {
+              key: "message",
+              label: "Message",
+              value: (f) => f.message,
+              cell: (f) =>
+                el(
+                  "td",
+                  { class: "msg" },
+                  f.message,
+                  el("div", { class: "small" }, changesBefore(f), f.resolved ? null : [" · ", ruleLink(f)]),
+                ),
+            },
+            { key: "firstSeen", label: "First seen", value: (f) => f.firstSeen, cell: (f) => timeCell(f.firstSeen) },
+            { key: "resolved", label: "Resolved", value: (f) => f.resolved || "", cell: (f) => timeCell(f.resolved) },
+          ],
+          findingRows,
+          "level",
+        )
+      : el("p", { class: "muted" }, "None recorded."),
+    el("h2", {}, "Related objects"),
+    relatedBox,
+    el("h2", {}, "Timeline"),
+    timelineBox,
+    el("h2", {}, `Revisions (${o.revisionCount})`),
+    o.revisions.length ? el("div", { class: "controls" }, asOf) : null,
+    o.revisionCount > o.revisions.length
+      ? el("p", { class: "muted" }, `The newest ${o.revisions.length} of ${o.revisionCount}.`)
+      : null,
+    o.revisions.length
+      ? el(
+          "select",
+          { size: Math.min(o.revisions.length, 8), class: "revisions", onchange: (e) => showRevision(e.target.value) },
+          o.revisions.map((r, i) =>
+            el(
+              "option",
+              { value: r.resourceVersion, title: r.observedAt },
+              `${new Date(r.observedAt).toLocaleString()} · ${ago(r.observedAt)} · resourceVersion ${r.resourceVersion}${i === o.revisions.length - 1 && o.revisionCount === o.revisions.length ? " (first stored)" : ""}`,
+            ),
+          ),
+        )
+      : el(
+          "p",
+          { class: "muted" },
+          "None stored: the type is in --no-revisions-for, or they are older than --retention.",
+        ),
+    revBox,
+    el("h2", {}, "Current object"),
+    el("pre", {}, o.yaml),
+  );
+  renderTimeline();
+}
