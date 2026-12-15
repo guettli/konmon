@@ -707,3 +707,38 @@ func TestTruncatedAt(t *testing.T) {
 		t.Errorf("complete: %v", got)
 	}
 }
+
+func TestCompareAndAt(t *testing.T) {
+	h := testServer(t).Handler()
+	// Two revisions: replicas 1 (t0), 3 (t0+1m).
+	var rev revisionDetail
+	get(t, h, "/api/objects/uid-web/revisions/2?base=1", &rev)
+	if rev.Previous != "1" || !strings.Contains(rev.Diff, "+  replicas: 3") {
+		t.Errorf("compare: %+v", rev)
+	}
+	// A newer base: still from the older to the newer one.
+	var newer revisionDetail
+	get(t, h, "/api/objects/uid-web/revisions/1?base=2", &newer)
+	if newer.Previous != "2" || !strings.Contains(newer.Diff, "-  replicas: 1\n+  replicas: 3") || !strings.HasPrefix(newer.Diff, "--- resourceVersion 1\n") {
+		t.Errorf("newer base: %+v", newer)
+	}
+	if rec := get(t, h, "/api/objects/uid-web/revisions/2?base=9", nil); rec.Code != http.StatusNotFound {
+		t.Errorf("missing base: %d", rec.Code)
+	}
+	var at revisionDetail
+	get(t, h, "/api/objects/uid-web/at?t=2026-10-24T12:00:30Z", &at)
+	if at.ResourceVersion != "1" || !strings.Contains(at.Diff, "-  replicas: 1\n+  replicas: 3") {
+		t.Errorf("at: %+v", at)
+	}
+	if rec := get(t, h, "/api/objects/uid-web/at?t=2026-10-23T00:00:00Z", nil); rec.Code != http.StatusNotFound {
+		t.Errorf("before the first revision: %d", rec.Code)
+	}
+	if rec := get(t, h, "/api/objects/uid-web/at?t=noon", nil); rec.Code != http.StatusBadRequest {
+		t.Errorf("bad t: %d", rec.Code)
+	}
+	var sum summary
+	get(t, h, "/api/summary", &sum)
+	if !sum.LastWrite.Equal(t0.Add(time.Minute)) {
+		t.Errorf("last write: %v", sum.LastWrite)
+	}
+}
