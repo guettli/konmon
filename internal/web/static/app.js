@@ -316,6 +316,7 @@ async function viewObjects(params) {
   const token = routing;
   const types = await resources();
   const resource = params.get("resource") || "", ns = params.get("namespace") || "", q = params.get("q") || "";
+  const labelSel = params.get("labels") || "", contains = params.get("contains") || "";
   const deleted = params.get("deleted") === "1";
   const qs = new URLSearchParams({ limit: "2000" });
   // The server sorts, so a sort covers all objects, not only those shown.
@@ -327,6 +328,8 @@ async function viewObjects(params) {
   if (resource) qs.set("resource", resource);
   if (ns) qs.set("namespace", ns);
   if (q) qs.set("q", q);
+  if (labelSel) qs.set("labels", labelSel);
+  if (contains) qs.set("contains", contains);
   if (deleted) qs.set("deleted", "1");
   const data = await api("/api/objects?" + qs);
   if (token !== routing) return;
@@ -349,6 +352,10 @@ async function viewObjects(params) {
           (v) => refetch({ resource: v }))),
         el("label", {}, "Namespace", el("input", { type: "text", value: ns, placeholder: "all", onchange: (e) => refetch({ namespace: e.target.value.trim() }) })),
         searchBox(q, "Search name, namespace, kind", (v) => refetch({ q: v })),
+        el("label", { title: "A label selector: app=web,tier!=db,env in (a,b),!canary" }, "Labels",
+          el("input", { type: "text", value: labelSel, placeholder: "app=web,tier!=db", onchange: (e) => refetch({ labels: e.target.value.trim() }) })),
+        el("label", { title: "Text anywhere in the stored object (case-sensitive): a ConfigMap name, an image, an IP. Reads every object: give a type or namespace on big databases." }, "Contains",
+          el("input", { type: "text", value: contains, placeholder: "text in the object", onchange: (e) => refetch({ contains: e.target.value }) })),
         el("label", {}, el("input", { type: "checkbox", checked: deleted, onchange: (e) => refetch({ deleted: e.target.checked }) }), "deleted"),
       ),
       el("p", { class: "count" }, data.totalCapped ? `${data.objects.length} of more than ${data.total - 1} objects`
@@ -1154,6 +1161,18 @@ async function route() {
 }
 
 window.addEventListener("hashchange", route);
+// "/" jumps to the search box of the page, as on many sites.
+window.addEventListener("keydown", (e) => {
+  if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
+  const t = e.target;
+  if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) return;
+  const box = main().querySelector('input[type="search"]');
+  if (box) {
+    e.preventDefault();
+    box.focus();
+    box.select();
+  }
+});
 route();
 refreshSummary();
 setInterval(refreshSummary, 30000);

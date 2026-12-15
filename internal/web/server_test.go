@@ -773,3 +773,61 @@ func TestServiceSelector(t *testing.T) {
 		t.Errorf("got %+v", d)
 	}
 }
+
+func TestObjectLabelsAndContains(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "konmon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	pods := schema.GroupVersionResource{Version: "v1", Resource: "pods"}
+	err = st.Update(ctx, func(tx *store.Tx) error {
+		for i, obj := range []string{
+			`{"metadata":{"labels":{"app":"web","tier":"fe"}},"spec":{"containers":[{"image":"nginx:1.27"}]}}`,
+			`{"metadata":{"labels":{"app":"web","tier":"db"}},"spec":{"containers":[{"image":"postgres:17"}]}}`,
+			`{"metadata":{},"spec":{"containers":[{"image":"nginx:1.27"}]}}`,
+		} {
+			ref := store.ObjectRef{GVR: pods, Kind: "Pod", Namespace: "shop", Name: "p" + strconv.Itoa(i), UID: "u" + strconv.Itoa(i)}
+			if _, err := tx.UpsertObject(ref, "1", "h", []byte(obj), false, t0); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := (&Server{Store: st}).Handler()
+	names := func(query string) []string {
+		var list struct {
+			Objects []Object
+			Total   int
+		}
+		get(t, h, "/api/objects?"+query, &list)
+		out := []string{}
+		for _, o := range list.Objects {
+			out = append(out, o.Name)
+		}
+		if list.Total != len(out) {
+			t.Errorf("%s: total %d, %d rows", query, list.Total, len(out))
+		}
+		return out
+	}
+	for query, want := range map[string][]string{
+		"labels=app%3Dweb":                    {"p0", "p1"},
+		"labels=app%3Dweb,tier!%3Ddb":         {"p0"},
+		"labels=!app":                         {"p2"},
+		"contains=nginx:1.27":                 {"p0", "p2"},
+		"contains=nginx:1.27&labels=app":      {"p0"},
+		"contains=NGINX":                      {},
+		"labels=app%3Dweb&sort=name&dir=desc": {"p1", "p0"},
+	} {
+		if got := names(query); !slices.Equal(got, want) {
+			t.Errorf("%s: got %v, want %v", query, got, want)
+		}
+	}
+	if rec := get(t, h, "/api/objects?labels=a%3D%3D%3D", nil); rec.Code != http.StatusBadRequest {
+		t.Errorf("bad selector: %d", rec.Code)
+	}
+}
