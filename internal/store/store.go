@@ -1956,3 +1956,39 @@ func (s *Store) CountChanges(ctx context.Context, since time.Time) (int, error) 
 	}
 	return n, nil
 }
+
+// TableCoverage is what a table of the database holds: from when to when,
+// how many rows.
+type TableCoverage struct {
+	Table          string
+	Oldest, Newest time.Time
+	Rows           int
+}
+
+// Coverage returns the time range and number of rows of the tables which
+// konmon run records over time.
+func (s *Store) Coverage(ctx context.Context) ([]TableCoverage, error) {
+	queries := []struct{ table, query string }{
+		{"objects", "SELECT min(first_seen), max(updated_at), count(*) FROM objects"},
+		{"revisions", "SELECT min(observed_at), max(observed_at), count(*) FROM revisions"},
+		{"condition_history", "SELECT min(observed_at), max(observed_at), count(*) FROM condition_history"},
+		{"findings", "SELECT min(first_seen), max(last_seen), count(*) FROM findings"},
+		{"usage", "SELECT min(bucket), max(bucket), count(DISTINCT bucket) FROM usage"},
+		{"volume_usage", "SELECT min(at), max(at), count(DISTINCT bucket) FROM volume_usage"},
+		{"node_boots", "SELECT min(first_seen), max(first_seen), count(*) FROM node_boots"},
+	}
+	result := make([]TableCoverage, 0, len(queries))
+	for _, q := range queries {
+		var oldest, newest sql.NullInt64
+		c := TableCoverage{Table: q.table}
+		if err := s.db.QueryRowContext(ctx, q.query).Scan(&oldest, &newest, &c.Rows); err != nil {
+			if strings.Contains(err.Error(), "no such table") {
+				continue // an older database
+			}
+			return nil, fmt.Errorf("coverage of %s: %w", q.table, err)
+		}
+		c.Oldest, c.Newest = fromNullMS(oldest), fromNullMS(newest)
+		result = append(result, c)
+	}
+	return result, nil
+}
