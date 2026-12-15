@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -137,6 +138,18 @@ func TestObjects(t *testing.T) {
 	if list.Total != 1 || list.Objects[0].Name != "dns" {
 		t.Errorf("search: %+v", list)
 	}
+	get(t, h, "/api/objects?q=kube-system+dns", &list)
+	if list.Total != 1 {
+		t.Errorf("search words: %+v", list)
+	}
+	get(t, h, "/api/objects?q=kube-system+web", &list)
+	if list.Total != 0 {
+		t.Errorf("search words, no match: %+v", list)
+	}
+	get(t, h, "/api/objects?sort=name&dir=desc", &list)
+	if len(list.Objects) != 2 || list.Objects[0].Name != "web" {
+		t.Errorf("sort: %+v", list)
+	}
 	get(t, h, "/api/objects?namespace=shop&resource=pods", &list)
 	if list.Total != 0 {
 		t.Errorf("no match: %+v", list)
@@ -150,7 +163,7 @@ func TestObjects(t *testing.T) {
 	var d objectDetail
 	get(t, h, "/api/objects/uid-web", &d)
 	if d.Kind != "Deployment" || !strings.Contains(d.YAML, "replicas: 3") || len(d.Findings) != 3 ||
-		len(d.Conditions) != 1 || len(d.Revisions) != 2 {
+		len(d.Conditions) != 1 || len(d.Revisions) != 2 || d.RevisionCount != 2 || d.Revisions[0].ResourceVersion != "2" {
 		t.Errorf("object: %+v", d)
 	}
 	if rec := get(t, h, "/api/objects/nope", nil); rec.Code != http.StatusNotFound {
@@ -204,7 +217,7 @@ func TestGuard(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "app.js") {
 		t.Errorf("index: %d", rec.Code)
 	}
-	if !IsLoopbackListen("127.0.0.1:8090") || !IsLoopbackListen("localhost:1") || IsLoopbackListen(":8090") || IsLoopbackListen("0.0.0.0:80") {
-		t.Error("IsLoopbackListen")
+	if !IsLoopbackAddr(&net.TCPAddr{IP: net.IPv6loopback}) || IsLoopbackAddr(&net.TCPAddr{IP: net.IPv4zero}) {
+		t.Error("IsLoopbackAddr")
 	}
 }

@@ -130,3 +130,4 @@ dl.meta dd { margin: 0; }
 .tabs button.active { border-color: var(--link); color: var(--link); }
 .error { color: var(--crit); }
 .mono { font-family: ui-monospace, monospace; font-size: 12px; }
+select.revisions { max-width: 100%; min-width: 420px; font: 12px/1.4 ui-monospace, monospace; }

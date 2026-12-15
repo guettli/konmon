@@ -79,7 +79,7 @@ func (s *Server) guard(next http.Handler) http.Handler {
 		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self'; img-src 'self' data:")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		next.ServeHTTP(w, r)
 	})
@@ -99,14 +99,10 @@ func loopbackHost(hostport string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// IsLoopbackListen reports whether addr (host:port) listens on loopback
-// only.
-func IsLoopbackListen(addr string) bool {
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil || host == "" {
-		return false
-	}
-	return loopbackHost(host)
+// IsLoopbackAddr reports whether a listener's address is a loopback IP.
+func IsLoopbackAddr(addr net.Addr) bool {
+	tcp, ok := addr.(*net.TCPAddr)
+	return ok && tcp.IP.IsLoopback()
 }
 
 func (s *Server) now() time.Time {
@@ -322,7 +318,10 @@ func toObject(o *store.ObjectRow) Object {
 // ?q= (substring of name, namespace or kind), ?deleted=1, ?limit=.
 func (s *Server) objects(w http.ResponseWriter, r *http.Request) {
 	v := r.URL.Query()
-	q := store.ObjectQuery{Namespace: v.Get("namespace"), Search: v.Get("q"), Deleted: v.Get("deleted") == "1"}
+	q := store.ObjectQuery{
+		Namespace: v.Get("namespace"), Search: v.Get("q"), Deleted: v.Get("deleted") == "1",
+		Sort: v.Get("sort"), Desc: v.Get("dir") == "desc",
+	}
 	if res := v.Get("resource"); res != "" {
 		q.Resource, q.Group, _ = strings.Cut(res, ".")
 	}
@@ -338,7 +337,7 @@ func (s *Server) objects(w http.ResponseWriter, r *http.Request) {
 	for i := range rows {
 		result = append(result, toObject(&rows[i]))
 	}
-	s.writeJSON(w, map[string]any{"objects": result, "total": total})
+	s.writeJSON(w, map[string]any{"objects": result, "total": total, "totalCapped": total > store.MaxObjectCount})
 }
 
 // ConditionChange is a recorded change of a condition.
@@ -363,8 +362,14 @@ type objectDetail struct {
 	YAML       string            `json:"yaml"`
 	Findings   []Finding         `json:"findings"`
 	Conditions []ConditionChange `json:"conditions"`
-	Revisions  []RevisionInfo    `json:"revisions"`
+	// Revisions are the newest maxRevisions, newest first, of
+	// RevisionCount.
+	Revisions     []RevisionInfo `json:"revisions"`
+	RevisionCount int            `json:"revisionCount"`
 }
+
+// maxRevisions is the number of revisions the object page lists.
+const maxRevisions = 200
 
 func (s *Server) object(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
@@ -396,11 +401,12 @@ func (s *Server) object(w http.ResponseWriter, r *http.Request) {
 			Reason: h.Reason, Message: h.Message, LastTransitionTime: h.LastTransitionTime,
 		})
 	}
-	revs, err := s.Store.RevisionTimes(ctx, uid)
+	revs, total, err := s.Store.RevisionTimes(ctx, uid, maxRevisions)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
+	d.RevisionCount = total
 	for _, rv := range revs {
 		d.Revisions = append(d.Revisions, RevisionInfo{ResourceVersion: rv.ResourceVersion, ObservedAt: rv.ObservedAt})
 	}
@@ -429,20 +435,15 @@ var noisyFields = []string{"resourceVersion", "managedFields", "generation"}
 
 func (s *Server) revision(w http.ResponseWriter, r *http.Request) {
 	uid, rv := r.PathValue("uid"), r.PathValue("rv")
-	revs, err := s.Store.Revisions(r.Context(), uid, time.Time{})
+	cur, prev, err := s.Store.RevisionWithPrevious(r.Context(), uid, rv)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	i := slices.IndexFunc(revs, func(x store.Revision) bool { return x.ResourceVersion == rv })
-	if i < 0 {
-		http.Error(w, "no such revision", http.StatusNotFound)
-		return
-	}
-	d := revisionDetail{RevisionInfo: RevisionInfo{ResourceVersion: rv, ObservedAt: revs[i].ObservedAt}, YAML: toYAML(revs[i].Object)}
-	if i > 0 {
-		d.Previous = revs[i-1].ResourceVersion
-		d.Diff, err = diff(revs[i-1].Object, revs[i].Object, d.Previous, rv)
+	d := revisionDetail{RevisionInfo: RevisionInfo{ResourceVersion: rv, ObservedAt: cur.ObservedAt}, YAML: toYAML(cur.Object)}
+	if prev != nil {
+		d.Previous = prev.ResourceVersion
+		d.Diff, err = diff(prev.Object, cur.Object, d.Previous, rv)
 		if err != nil {
 			s.fail(w, err)
 			return

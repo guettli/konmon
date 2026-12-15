@@ -64,13 +64,14 @@ func runWeb(ctx context.Context, cmd *cobra.Command) error {
 		return err
 	}
 	defer func() { _ = st.Close() }()
-	srv := &web.Server{
-		Store: st, Config: cfg, DB: dbPath, Version: buildVersion(),
-		AllowAnyHost: !web.IsLoopbackListen(webOpts.listen),
-	}
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", webOpts.listen)
 	if err != nil {
 		return err
+	}
+	// From the address bound, not the flag: a name may resolve to any IP.
+	srv := &web.Server{
+		Store: st, Config: cfg, DB: dbPath, Version: buildVersion(),
+		AllowAnyHost: !web.IsLoopbackAddr(ln.Addr()),
 	}
 	hs := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "konmon web: http://%s (database %s)\n", ln.Addr(), dbPath)

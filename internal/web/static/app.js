@@ -120,6 +120,20 @@ function renderTable(columns, rows, params, onSort) {
   return table;
 }
 
+// localTable is a table which keeps its sort itself (not in the URL), for
+// tables on a page with others.
+function localTable(columns, rows, sort, dir) {
+  const box = el("div", {});
+  const p = new URLSearchParams({ sort: sort || "", dir: dir || "asc" });
+  const render = () => box.replaceChildren(renderTable(columns, rows, p, (key, d) => {
+    p.set("sort", key);
+    p.set("dir", d);
+    render();
+  }));
+  render();
+  return box;
+}
+
 // matchesSearch: every word of q is in one of the values (case-insensitive).
 function matchesSearch(values, q) {
   if (!q) return true;
@@ -150,7 +164,7 @@ function searchBox(value, placeholder, onchange) {
 const main = () => document.getElementById("main");
 
 function show(...nodes) {
-  main().replaceChildren(...nodes);
+  main().replaceChildren(...nodes.flat(Infinity).filter((n) => n !== null && n !== undefined && n !== false));
 }
 
 async function viewFindings(params) {
@@ -173,7 +187,8 @@ async function viewFindings(params) {
       if (ns && f.namespace !== ns) return false;
       if (res && f.resource !== res) return false;
       if (!matchesSearch([f.level, f.check, f.namespace, f.resource, f.kind, f.name, f.message, f.container, f.condition, f.key], q)) return false;
-      if (minLevel !== "all" && LEVEL_RANK[f.level] > LEVEL_RANK[minLevel]) {
+      // CRIT also shows UNKNOWN: a condition which is not known may be critical.
+      if (minLevel !== "all" && LEVEL_RANK[f.level] > Math.max(LEVEL_RANK[minLevel] ?? 3, 1)) {
         hidden++;
         return false;
       }
@@ -196,7 +211,7 @@ async function viewFindings(params) {
     const controls = el("div", { class: "controls" },
       el("label", {}, "Show", select("since", since, [["", "open now"], ["24h", "open or resolved in 24h"], ["168h", "… in 7 days"], ["720h", "… in 30 days"]],
         (v) => { setParams({ since: v }, () => {}); route(); })),
-      el("label", {}, "Level", select("level", minLevel, [["all", "all"], ["WARN", "WARN and above"], ["CRIT", "CRIT"]], (v) => update({ level: v === "WARN" ? null : v }))),
+      el("label", {}, "Level", select("level", minLevel, [["all", "all"], ["WARN", "WARN and above"], ["CRIT", "CRIT and UNKNOWN"]], (v) => update({ level: v === "WARN" ? null : v }))),
       el("label", {}, "Check", select("check", check, facetOptions(all, (f) => f.check, "all"), (v) => update({ check: v }))),
       el("label", {}, "Namespace", select("namespace", ns, facetOptions(all, (f) => f.namespace, "all"), (v) => update({ namespace: v }))),
       el("label", {}, "Resource", select("resource", res, facetOptions(all, (f) => f.resource, "all"), (v) => update({ resource: v }))),
@@ -217,9 +232,12 @@ async function viewFindings(params) {
   if (token === routing) render(params);
 }
 
-let resourcesCache;
+let resourcesCache, resourcesAt = 0;
 async function resources() {
-  resourcesCache ??= await api("/api/resources");
+  if (!resourcesCache || Date.now() - resourcesAt > 60000) {
+    resourcesCache = await api("/api/resources");
+    resourcesAt = Date.now();
+  }
   return resourcesCache;
 }
 
@@ -229,6 +247,12 @@ async function viewObjects(params) {
   const resource = params.get("resource") || "", ns = params.get("namespace") || "", q = params.get("q") || "";
   const deleted = params.get("deleted") === "1";
   const qs = new URLSearchParams({ limit: "2000" });
+  // The server sorts, so a sort covers all objects, not only those shown.
+  const serverSort = { resource: "resource", namespace: "namespace", name: "name", firstSeen: "first_seen", updatedAt: "updated_at", deletedAt: "deleted_at" };
+  if (serverSort[params.get("sort")]) {
+    qs.set("sort", serverSort[params.get("sort")]);
+    if (params.get("dir") === "desc") qs.set("dir", "desc");
+  }
   if (resource) qs.set("resource", resource);
   if (ns) qs.set("namespace", ns);
   if (q) qs.set("q", q);
@@ -256,8 +280,9 @@ async function viewObjects(params) {
         searchBox(q, "Search name, namespace, kind", (v) => refetch({ q: v })),
         el("label", {}, el("input", { type: "checkbox", checked: deleted, onchange: (e) => refetch({ deleted: e.target.checked }) }), "deleted"),
       ),
-      el("p", { class: "count" }, data.total > data.objects.length ? `${data.objects.length} of ${data.total} objects` : `${data.total} objects`),
-      renderTable(columns, rows, p, (key, dir) => setParams({ sort: key, dir }, render)),
+      el("p", { class: "count" }, data.totalCapped ? `${data.objects.length} of more than ${data.total - 1} objects`
+        : data.total > data.objects.length ? `${data.objects.length} of ${data.total} objects: narrow the type, namespace or search to see the others` : `${data.total} objects`),
+      renderTable(columns, rows, p, (key, dir) => refetch({ sort: key, dir })),
     );
   };
   render(params);
@@ -320,8 +345,6 @@ async function viewObject(args, params) {
       revBox.replaceChildren(el("p", { class: "error" }, e.message));
     }
   };
-  const p = params;
-  const rerender = () => viewObject(args, new URLSearchParams(parseHash().params));
   show(
     el("h1", {}, `${o.kind} ${o.namespace ? o.namespace + "/" : ""}${o.name}`),
     el("dl", { class: "meta" },
@@ -333,28 +356,27 @@ async function viewObject(args, params) {
       o.deletedAt ? [el("dt", {}, "Deleted"), el("dd", { title: o.deletedAt }, ago(o.deletedAt))] : null,
     ),
     el("h2", {}, `Findings (${o.findings.length})`),
-    o.findings.length ? renderTable([
+    o.findings.length ? localTable([
       { key: "level", label: "Level", value: (f) => f.level, sortValue: (f) => LEVEL_RANK[f.level], cell: (f) => el("td", {}, levelSpan(f.level)) },
       { key: "check", label: "Check", value: (f) => f.check, cls: "nowrap" },
       { key: "message", label: "Message", value: (f) => f.message, cls: "msg" },
       { key: "firstSeen", label: "First seen", value: (f) => f.firstSeen, cell: (f) => timeCell(f.firstSeen) },
       { key: "resolved", label: "Resolved", value: (f) => f.resolved || "", cell: (f) => timeCell(f.resolved) },
-    ], findingRows, p, (key, dir) => setParams({ sort: key, dir }, rerender)) : el("p", { class: "muted" }, "None recorded."),
+    ], findingRows, "level") : el("p", { class: "muted" }, "None recorded."),
     el("h2", {}, `Condition changes (${o.conditions.length})`),
-    o.conditions.length ? renderTable([
+    o.conditions.length ? localTable([
       { key: "observedAt", label: "Observed", value: (c) => c.observedAt, cell: (c) => timeCell(c.observedAt) },
       { key: "type", label: "Type", value: (c) => c.type },
       { key: "status", label: "Status", value: (c) => (c.change === "removed" ? "removed" : c.status) },
       { key: "reason", label: "Reason", value: (c) => c.reason },
       { key: "message", label: "Message", value: (c) => c.message, cls: "msg" },
-    ], o.conditions, new URLSearchParams({ sort: "observedAt", dir: "desc" }), () => {}) : el("p", { class: "muted" }, "None recorded."),
-    el("h2", {}, `Revisions (${o.revisions.length})`),
-    o.revisions.length ? el("div", { class: "tabs" }, [...o.revisions].reverse().map((r) =>
-      el("button", { title: r.observedAt, onclick: (e) => {
-        for (const b of e.target.parentNode.children) b.classList.remove("active");
-        e.target.classList.add("active");
-        showRevision(r.resourceVersion);
-      } }, `${r.resourceVersion} · ${ago(r.observedAt)}`))) : el("p", { class: "muted" }, "None stored (konmon run --revisions keeps them)."),
+    ], o.conditions, "observedAt", "desc") : el("p", { class: "muted" }, "None recorded."),
+    el("h2", {}, `Revisions (${o.revisionCount})`),
+    o.revisionCount > o.revisions.length ? el("p", { class: "muted" }, `The newest ${o.revisions.length} of ${o.revisionCount}.`) : null,
+    o.revisions.length ? el("select", { size: Math.min(o.revisions.length, 8), class: "revisions", onchange: (e) => showRevision(e.target.value) },
+      o.revisions.map((r, i) => el("option", { value: r.resourceVersion, title: r.observedAt },
+        `${new Date(r.observedAt).toLocaleString()} · ${ago(r.observedAt)} · resourceVersion ${r.resourceVersion}${i === o.revisions.length - 1 && o.revisionCount === o.revisions.length ? " (first stored)" : ""}`)))
+      : el("p", { class: "muted" }, "None stored: the type is in --no-revisions-for, or they are older than --retention."),
     revBox,
     el("h2", {}, "Current object"),
     el("pre", {}, o.yaml),
@@ -366,7 +388,8 @@ async function viewObject(args, params) {
 async function refreshSummary() {
   try {
     const s = await api("/api/summary");
-    const levels = LEVELS.filter((l) => s.levels[l]).map((l) => el("span", { class: `level level-${l}` }, `${s.levels[l]} ${l}`));
+    const levels = LEVELS.filter((l) => s.levels[l]).map((l) =>
+      el("a", { class: `level level-${l}`, href: hashFor("findings", [], new URLSearchParams({ level: "all" })), title: "Open findings" }, `${s.levels[l]} ${l}`));
     document.getElementById("summary").replaceChildren(
       el("span", { class: "badges" }, levels.length ? levels : el("span", {}, "no open findings")),
       ` · ${s.objects} objects of ${s.types} types`,
@@ -381,9 +404,9 @@ async function refreshSummary() {
 let routing = 0;
 async function route() {
   const id = ++routing;
-  const { view, args, params } = parseHash();
-  for (const a of document.querySelectorAll("nav a")) a.classList.toggle("active", a.dataset.nav === view || (view === "object" && a.dataset.nav === "objects"));
   try {
+    const { view, args, params } = parseHash();
+    for (const a of document.querySelectorAll("nav a")) a.classList.toggle("active", a.dataset.nav === view || (view === "object" && a.dataset.nav === "objects"));
     if (view === "objects") await viewObjects(params);
     else if (view === "types") await viewTypes(params);
     else if (view === "object") await viewObject(args, params);
