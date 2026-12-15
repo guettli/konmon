@@ -255,7 +255,7 @@ func TestGuard(t *testing.T) {
 		t.Errorf("AllowAnyHost: %d", rec.Code)
 	}
 	rec = get(t, h, "/", nil)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "app.js") {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "main.js") {
 		t.Errorf("index: %d", rec.Code)
 	}
 	if !IsLoopbackAddr(&net.TCPAddr{IP: net.IPv6loopback}) || IsLoopbackAddr(&net.TCPAddr{IP: net.IPv4zero}) {
@@ -841,7 +841,8 @@ func TestStaticFiles(t *testing.T) {
 	h := testServer(t).Handler()
 	for path, want := range map[string]string{
 		"/":           "text/html",
-		"/app.js":     "text/javascript",
+		"/lib.js":     "text/javascript",
+		"/main.js":    "text/javascript",
 		"/style.css":  "text/css",
 		"/index.html": "", // redirects to /
 	} {
@@ -888,5 +889,26 @@ func TestChangesCompleteFrom(t *testing.T) {
 	}
 	if got := changesCompleteFrom(changePage{Changes: make([]Change, 3), Next: "x"}); !got.IsZero() {
 		t.Errorf("complete: %v", got)
+	}
+}
+
+// TestScriptsListed: every script of the UI is loaded by index.html (they
+// share one scope, in the order listed).
+func TestScriptsListed(t *testing.T) {
+	index, err := static.ReadFile("static/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := static.ReadDir("static")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".js") && !strings.Contains(string(index), `<script src="`+e.Name()+`"></script>`) {
+			t.Errorf("%s is not loaded by index.html", e.Name())
+		}
+	}
+	if strings.Index(string(index), `src="lib.js"`) > strings.Index(string(index), `src="main.js"`) {
+		t.Error("lib.js must come before main.js")
 	}
 }

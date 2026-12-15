@@ -1,0 +1,347 @@
+// konmon web UI: plain JavaScript, no build step. All data is inserted as
+// text (never as HTML), so object content cannot inject markup.
+"use strict";
+
+const LEVELS = ["CRIT", "UNKNOWN", "WARN", "INFO"];
+const LEVEL_RANK = { CRIT: 0, UNKNOWN: 1, WARN: 2, INFO: 3 };
+
+// el creates an element: el("a", {href: "#"}, "text", child, ...).
+function el(tag, attrs, ...children) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k === "value") e.value = v;
+    else if (k === "checked") e.checked = !!v;
+    else e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of children.flat(Infinity)) {
+    if (c === undefined || c === null || c === false) continue;
+    e.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return e;
+}
+
+async function api(path, signal) {
+  const r = await fetch(path, { headers: { Accept: "application/json" }, signal });
+  if (!r.ok) throw new Error(`${path}: ${r.status} ${(await r.text()).trim()}`);
+  return r.json();
+}
+
+// --- routing: #/view/arg?param=value ---
+
+function parseHash() {
+  const h = location.hash.replace(/^#\/?/, "");
+  const [path, query] = h.split("?");
+  const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
+  return { view: parts[0] || "overview", args: parts.slice(1), params: new URLSearchParams(query || "") };
+}
+
+function hashFor(view, args, params) {
+  let h = "#/" + [view, ...args.map(encodeURIComponent)].join("/");
+  const q = params.toString();
+  return q ? h + "?" + q : h;
+}
+
+// setParam changes URL parameters of the current view without a new
+// history entry, and calls rerender.
+function setParams(updates, rerender) {
+  const r = parseHash();
+  for (const [k, v] of Object.entries(updates)) {
+    if (v === "" || v === null || v === undefined || v === false) r.params.delete(k);
+    else r.params.set(k, v === true ? "1" : v);
+  }
+  history.replaceState(null, "", hashFor(r.view, r.args, r.params));
+  // A namespace chosen on the page is the scope now.
+  if ("namespace" in updates) updateScope(r.view, r.params);
+  rerender(r.params);
+}
+
+// --- formatting ---
+
+function ago(t, now) {
+  if (!t) return "";
+  const s = Math.round(((now ? new Date(now) : new Date()) - new Date(t)) / 1000);
+  const abs = Math.abs(s);
+  let v;
+  if (abs < 60) v = `${abs}s`;
+  else if (abs < 3600) v = `${Math.floor(abs / 60)}m`;
+  else if (abs < 86400)
+    v = `${Math.floor(abs / 3600)}h${Math.floor((abs % 3600) / 60) ? Math.floor((abs % 3600) / 60) + "m" : ""}`;
+  else
+    v = `${Math.floor(abs / 86400)}d${Math.floor((abs % 86400) / 3600) ? Math.floor((abs % 86400) / 3600) + "h" : ""}`;
+  return s >= 0 ? `${v} ago` : `in ${v}`;
+}
+
+function timeCell(t, now) {
+  if (!t) return el("td", { class: "nowrap" });
+  return el("td", { class: "nowrap", title: new Date(t).toISOString() }, ago(t, now));
+}
+
+function levelSpan(level) {
+  return el("span", { class: `level level-${level}` }, level);
+}
+
+function objectLink(uid, text) {
+  return uid ? el("a", { href: hashFor("object", [uid], new URLSearchParams()) }, text) : text;
+}
+
+// --- tables ---
+
+// renderTable returns a table of rows. columns: {key, label, value(row)
+// for sorting and search, cell(row) -> td (optional), cls}. The sort is
+// kept in params (sort, dir); onSort(key, dir) is called on a click.
+function renderTable(columns, rows, params, onSort) {
+  const sortKey = params.get("sort") || "";
+  const dir = params.get("dir") === "desc" ? -1 : 1;
+  const col = columns.find((c) => c.key === sortKey);
+  if (col) {
+    const v = col.sortValue || col.value;
+    rows = [...rows].sort((a, b) => {
+      const x = v(a),
+        y = v(b);
+      if (x === y) return 0;
+      if (x === undefined || x === null || x === "") return 1;
+      if (y === undefined || y === null || y === "") return -1;
+      return (x < y ? -1 : 1) * dir;
+    });
+  }
+  const head = el(
+    "tr",
+    {},
+    columns.map((c) =>
+      el(
+        "th",
+        {
+          class: c.key === sortKey ? (dir < 0 ? "sorted-desc" : "sorted-asc") : "",
+          title: "Sort",
+          onclick: () => onSort(c.key, c.key === sortKey && dir > 0 ? "desc" : "asc"),
+        },
+        c.label,
+      ),
+    ),
+  );
+  const body = el("tbody", {});
+  const max = 2000;
+  for (const r of rows.slice(0, max)) {
+    const tr = el("tr", { class: r._class || "" });
+    for (const c of columns) tr.append(c.cell ? c.cell(r) : el("td", { class: c.cls || "" }, c.value(r) ?? ""));
+    body.append(tr);
+  }
+  const table = el("div", { class: "table-wrap" }, el("table", {}, el("thead", {}, head), body));
+  if (rows.length > max)
+    table.append(el("p", { class: "muted" }, `Showing ${max} of ${rows.length} rows: filter to see the others.`));
+  return table;
+}
+
+// checkSummary is one row per check of the findings: how many of each
+// level, in how many namespaces; a click shows the findings of the check.
+function checkSummary(findings, pick) {
+  const byCheck = new Map();
+  for (const f of findings) {
+    const c = byCheck.get(f.check) || { check: f.check, total: 0, levels: {}, namespaces: new Set(), worst: 9 };
+    c.total++;
+    c.levels[f.level] = (c.levels[f.level] || 0) + 1;
+    if (f.namespace) c.namespaces.add(f.namespace);
+    c.worst = Math.min(c.worst, LEVEL_RANK[f.level]);
+    byCheck.set(f.check, c);
+  }
+  return localTable(
+    [
+      {
+        key: "worst",
+        label: "Worst",
+        value: (c) => c.worst,
+        cell: (c) => el("td", {}, levelSpan(LEVELS[c.worst] || "INFO")),
+      },
+      {
+        key: "check",
+        label: "Check",
+        value: (c) => c.check,
+        cell: (c) =>
+          el(
+            "td",
+            {},
+            el(
+              "a",
+              {
+                href: "#",
+                onclick: (e) => {
+                  e.preventDefault();
+                  pick(c.check);
+                },
+              },
+              c.check,
+            ),
+          ),
+      },
+      {
+        key: "total",
+        label: "Findings",
+        value: (c) => c.total,
+        cell: (c) =>
+          el(
+            "td",
+            {},
+            String(c.total),
+            " ",
+            LEVELS.filter((l) => c.levels[l]).map((l) => el("span", { class: `level-${l}` }, ` ${c.levels[l]} ${l}`)),
+          ),
+      },
+      { key: "namespaces", label: "Namespaces", value: (c) => c.namespaces.size },
+    ],
+    [...byCheck.values()],
+    "worst",
+  );
+}
+
+// localTable is a table which keeps its sort itself (not in the URL), for
+// tables on a page with others.
+function localTable(columns, rows, sort, dir) {
+  const box = el("div", {});
+  const p = new URLSearchParams({ sort: sort || "", dir: dir || "asc" });
+  const render = () =>
+    fill(
+      box,
+      renderTable(columns, rows, p, (key, d) => {
+        p.set("sort", key);
+        p.set("dir", d);
+        render();
+      }),
+    );
+  render();
+  return box;
+}
+
+// matchesSearch: every word of q is in one of the values (case-insensitive).
+function matchesSearch(values, q) {
+  if (!q) return true;
+  const text = values.join("\u0000").toLowerCase();
+  return q
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .every((w) => text.includes(w));
+}
+
+function select(name, value, options, onchange) {
+  // A value from the URL which is not an option is shown as one.
+  if (value && !options.some(([v]) => v === value)) options = [...options, [value, value]];
+  return el(
+    "select",
+    { name, onchange: (e) => onchange(e.target.value) },
+    options.map(([v, label]) => el("option", { value: v, selected: v === value }, label)),
+  );
+}
+
+function facetOptions(rows, get, allLabel) {
+  const counts = new Map();
+  for (const r of rows) {
+    const v = get(r);
+    if (v) counts.set(v, (counts.get(v) || 0) + 1);
+  }
+  return [["", allLabel], ...[...counts.keys()].sort().map((v) => [v, `${v} (${counts.get(v)})`])];
+}
+
+// ruleLink shows ignore rules for a finding on a click: from narrow to
+// wide, with the open findings each would hide, to copy into --config.
+function ruleLink(f) {
+  const box = el("div", {});
+  const link = el(
+    "a",
+    { href: "#", title: "Ignore rules which would hide this finding, for the config file" },
+    "ignore rule…",
+  );
+  let loading = null,
+    open = false;
+  link.addEventListener("click", async (e) => {
+    e.preventDefault();
+    open = !open;
+    if (!open) {
+      box.hidden = true;
+      return;
+    }
+    box.hidden = false;
+    if (loading) return;
+    fill(box, el("p", { class: "muted" }, "Loading…"));
+    loading = api(`/api/findings/${f.id}/rules`);
+    try {
+      const rules = await loading;
+      fill(
+        box,
+        el(
+          "p",
+          { class: "muted" },
+          "Add one to the list under ignore: in the config file (--config), and say why in comment:",
+        ),
+        el(
+          "div",
+          { class: "rules" },
+          rules.map((r) =>
+            el(
+              "details",
+              {},
+              el("summary", {}, `${r.label}: hides ${r.matches} open finding${r.matches === 1 ? "" : "s"}`),
+              el("pre", {}, r.yaml),
+              el(
+                "button",
+                {
+                  onclick: async (ev) => {
+                    try {
+                      await navigator.clipboard.writeText(r.yaml);
+                      ev.target.textContent = "copied";
+                    } catch {
+                      window.prompt("Copy the rule:", r.yaml);
+                    }
+                  },
+                },
+                "copy",
+              ),
+            ),
+          ),
+        ),
+      );
+    } catch (err) {
+      loading = null;
+      fill(box, el("p", { class: "error" }, err.message));
+    }
+  });
+  return [link, box];
+}
+
+function searchBox(value, placeholder, onchange) {
+  let timer;
+  return el("input", {
+    type: "search",
+    value,
+    placeholder,
+    oninput: (e) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => onchange(e.target.value), 200);
+    },
+  });
+}
+
+// --- views ---
+
+const main = () => document.getElementById("main");
+
+// fill replaces the children of node, skipping null, undefined and false.
+function fill(node, ...children) {
+  node.replaceChildren(...children.flat(Infinity).filter((n) => n !== null && n !== undefined && n !== false));
+}
+
+function show(...nodes) {
+  fill(main(), ...nodes);
+  // Each page its title: several open tabs are told apart.
+  const h1 = main().querySelector("h1");
+  document.title = h1 ? `${h1.textContent} · konmon` : "konmon";
+}
+
+// localInput formats a time for an input of type datetime-local.
+function localInput(t) {
+  const d = new Date(t);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}

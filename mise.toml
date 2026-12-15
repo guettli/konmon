@@ -72,7 +72,7 @@ depends = ["node_modules"]
 run = [
   "cd checks && npx --no-install tsc -p .",
   "cd examples && npx --no-install tsc -p .",
-  "node --check internal/web/static/app.js",
+  "for f in internal/web/static/*.js; do node --check $f || exit 1; done",
   "npx --no-install prettier --check 'checks/*.ts' 'examples/*.ts' 'internal/web/static/*.{js,css,html}'",
 ]
 
