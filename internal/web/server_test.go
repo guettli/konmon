@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -249,5 +250,64 @@ func TestGuard(t *testing.T) {
 	}
 	if !IsLoopbackAddr(&net.TCPAddr{IP: net.IPv6loopback}) || IsLoopbackAddr(&net.TCPAddr{IP: net.IPv4zero}) {
 		t.Error("IsLoopbackAddr")
+	}
+}
+
+func TestChanges(t *testing.T) {
+	s := testServer(t)
+	h := s.Handler()
+	type resp struct {
+		Changes []Change
+		Next    string
+	}
+	var all resp
+	get(t, h, "/api/changes?since=24h&first=1&status=1", &all)
+	if len(all.Changes) != 2 || all.Changes[0].ResourceVersion != "2" || !all.Changes[1].First ||
+		!slices.Equal(all.Changes[0].Paths, []string{"spec.replicas"}) || all.Changes[0].StatusOnly || all.Next != "" {
+		t.Fatalf("changes: %+v", all)
+	}
+	var changes resp
+	get(t, h, "/api/changes?since=24h", &changes)
+	if len(changes.Changes) != 1 || changes.Changes[0].First {
+		t.Errorf("without first revisions: %+v", changes)
+	}
+	var page resp
+	get(t, h, "/api/changes?since=24h&first=1&limit=1", &page)
+	if len(page.Changes) != 1 || page.Next == "" {
+		t.Fatalf("page 1: %+v", page)
+	}
+	get(t, h, "/api/changes?since=24h&first=1&limit=1&before="+page.Next, &page)
+	if len(page.Changes) != 1 || !page.Changes[0].First {
+		t.Errorf("page 2: %+v", page)
+	}
+	get(t, h, "/api/changes?first=1&from=2026-10-24T12:00:30Z&until=2026-10-24T12:02:00Z", &page)
+	if len(page.Changes) != 1 || page.Changes[0].ResourceVersion != "2" {
+		t.Errorf("from/until: %+v", page)
+	}
+	get(t, h, "/api/changes?since=24h&first=1&namespace=other", &page)
+	if len(page.Changes) != 0 {
+		t.Errorf("namespace: %+v", page)
+	}
+	for _, bad := range []string{"since=x", "from=yesterday", "before=1"} {
+		if rec := get(t, h, "/api/changes?"+bad, nil); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: %d", bad, rec.Code)
+		}
+	}
+}
+
+func TestChangedPaths(t *testing.T) {
+	a := `{"metadata":{"resourceVersion":"1","labels":{"a":"1"}},"spec":{"x":1,"list":[1]},"status":{"t":"1"}}`
+	b := `{"metadata":{"resourceVersion":"2","labels":{"a":"2"}},"spec":{"x":1,"list":[2]},"status":{"t":"2","new":true}}`
+	paths, statusOnly := changedPaths([]byte(a), []byte(b))
+	if !slices.Equal(paths, []string{"metadata.labels.a", "spec.list", "status.new", "status.t"}) || statusOnly {
+		t.Errorf("got %v %v", paths, statusOnly)
+	}
+	c := `{"metadata":{"resourceVersion":"3","labels":{"a":"2"}},"spec":{"x":1,"list":[2]},"status":{"t":"3"}}`
+	paths, statusOnly = changedPaths([]byte(b), []byte(c))
+	if !slices.Equal(paths, []string{"status.new", "status.t"}) || !statusOnly {
+		t.Errorf("status only: got %v %v", paths, statusOnly)
+	}
+	if paths, statusOnly := changedPaths([]byte(c), []byte(c)); len(paths) != 0 || statusOnly {
+		t.Errorf("same: %v %v", paths, statusOnly)
 	}
 }

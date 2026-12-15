@@ -222,7 +222,8 @@ async function viewFindings(params) {
       { key: "name", label: "Name", value: (f) => f.name, cell: (f) => el("td", { class: "wrap" }, objectLink(f.uid, f.name)) },
       {
         key: "message", label: "Message", value: (f) => f.message,
-        cell: (f) => el("td", { class: "msg" }, f.message, f.ignored ? el("div", { class: "muted" }, "ignored: " + f.ignored) : null),
+        cell: (f) => el("td", { class: "msg" }, f.message, f.ignored ? el("div", { class: "muted" }, "ignored: " + f.ignored) : null,
+          el("div", { class: "small" }, changesBefore(f))),
       },
       { key: "firstSeen", label: "First seen", value: (f) => f.firstSeen, cell: (f) => timeCell(f.firstSeen, data.now) },
       { key: "resolved", label: "Resolved", value: (f) => f.resolved || "", cell: (f) => timeCell(f.resolved, data.now) },
@@ -313,6 +314,99 @@ async function viewObjects(params) {
     );
   };
   render(params);
+}
+
+// changesBefore links to the changes in the namespace of a finding (all
+// namespaces for a cluster-scoped object) in the 30 minutes before it was
+// first seen.
+function changesBefore(f) {
+  const t = new Date(f.firstSeen).getTime();
+  const p = new URLSearchParams({ from: new Date(t - 30 * 60000).toISOString(), until: new Date(t + 60000).toISOString(), status: "1" });
+  if (f.namespace) p.set("namespace", f.namespace);
+  return el("a", { href: hashFor("changes", [], p), title: "What changed in the 30 minutes before this finding was first seen" }, "changes before");
+}
+
+function pathsCell(c) {
+  if (c.first) return el("td", { class: "muted" }, "first stored revision");
+  if (!c.paths || c.paths.length === 0) return el("td", { class: "muted" }, "metadata only");
+  const shown = c.paths.slice(0, 4);
+  return el("td", { class: "msg mono", title: c.paths.join("\n") }, shown.join(", "), c.paths.length > 4 ? ` +${c.paths.length - 4}` : "");
+}
+
+async function viewChanges(params) {
+  const token = routing;
+  const types = await resources();
+  const get = (k) => params.get(k) || "";
+  const since = get("since") || (get("from") ? "" : "24h");
+  const qs = new URLSearchParams({ limit: "200" });
+  for (const k of ["resource", "namespace", "q", "from", "until", "status", "first"]) if (get(k)) qs.set(k, get(k));
+  if (since) qs.set("since", since);
+  const refetch = (u) => { setParams(u, () => {}); route(); };
+  let data = await api("/api/changes?" + qs);
+  if (token !== routing) return;
+  const rows = [...data.changes];
+  const body = el("tbody", {});
+  const more = el("div", {});
+  const count = el("p", { class: "count" });
+  const addRows = (list) => {
+    for (const c of list) {
+      const tr = el("tr", { class: c.statusOnly ? "resolved" : "" },
+        el("td", { class: "nowrap", title: new Date(c.observedAt).toISOString() }, new Date(c.observedAt).toLocaleString(), el("div", { class: "muted" }, ago(c.observedAt))),
+        el("td", { class: "wrap" }, c.resource),
+        el("td", { class: "nowrap" }, c.namespace || ""),
+        el("td", { class: "wrap" }, objectLink(c.uid, c.name), c.deletedAt ? el("div", { class: "muted" }, "deleted") : null),
+        pathsCell(c),
+        el("td", {}, c.first ? null : el("button", { onclick: async (e) => {
+          const next = tr.nextSibling;
+          if (next && next.classList.contains("diff-row")) { next.remove(); return; }
+          const cell = el("td", { colspan: "6" }, el("p", { class: "muted" }, "Loading…"));
+          tr.after(el("tr", { class: "diff-row" }, cell));
+          try {
+            const rev = await api(`/api/objects/${encodeURIComponent(c.uid)}/revisions/${encodeURIComponent(c.resourceVersion)}`);
+            fill(cell, rev.diff ? diffPre(rev.diff) : el("p", { class: "muted" }, "No change besides metadata."));
+          } catch (err) {
+            fill(cell, el("p", { class: "error" }, err.message));
+          }
+        } }, "diff")),
+      );
+      body.append(tr);
+    }
+  };
+  const renderMore = () => {
+    fill(count, `${rows.length} changes`, data.partial ? ` (stopped after reading ${data.scanned} revisions: most were filtered out)` : "");
+    fill(more, data.next ? el("button", { onclick: async () => {
+      const q2 = new URLSearchParams(qs);
+      q2.set("before", data.next);
+      data = await api("/api/changes?" + q2);
+      rows.push(...data.changes);
+      addRows(data.changes);
+      renderMore();
+    } }, "Load more") : null);
+  };
+  addRows(rows);
+  renderMore();
+  const from = get("from"), until = get("until");
+  show(
+    el("h1", {}, "Changes"),
+    from ? el("p", {}, `From ${new Date(from).toLocaleString()}`, until ? ` until ${new Date(until).toLocaleString()}` : "", " ",
+      el("a", { href: hashFor("changes", [], new URLSearchParams()) }, "clear")) : null,
+    el("div", { class: "controls" },
+      from ? null : el("label", {}, "Last", select("since", since, [["1h", "hour"], ["6h", "6 hours"], ["24h", "day"], ["168h", "7 days"], ["720h", "30 days"]], (v) => refetch({ since: v }))),
+      el("label", {}, "Type", select("resource", get("resource"),
+        [["", "all"], ...types.filter((t) => t.objects > 0).map((t) => [t.resource, t.resource])], (v) => refetch({ resource: v }))),
+      el("label", {}, "Namespace", el("input", { type: "text", value: get("namespace"), placeholder: "all", onchange: (e) => refetch({ namespace: e.target.value.trim() }) })),
+      searchBox(get("q"), "Search name, namespace, kind", (v) => refetch({ q: v })),
+      el("label", { title: "Changes of status only, e.g. heartbeats and timestamps" },
+        el("input", { type: "checkbox", checked: get("status") === "1", onchange: (e) => refetch({ status: e.target.checked }) }), "status-only changes"),
+      el("label", { title: "The first revision konmon stored of an object: not a change" },
+        el("input", { type: "checkbox", checked: get("first") === "1", onchange: (e) => refetch({ first: e.target.checked }) }), "first revisions"),
+    ),
+    count,
+    el("div", { class: "table-wrap" }, el("table", {},
+      el("thead", {}, el("tr", {}, ["Time", "Resource", "Namespace", "Name", "Changed fields", ""].map((h) => el("th", { class: "plain" }, h)))),
+      body)),
+    more,
+  );
 }
 
 async function viewTypes(params) {
@@ -485,6 +579,7 @@ async function route() {
     const { view, args, params } = parseHash();
     for (const a of document.querySelectorAll("nav a")) a.classList.toggle("active", a.dataset.nav === view || (view === "object" && a.dataset.nav === "objects"));
     if (view === "objects") await viewObjects(params);
+    else if (view === "changes") await viewChanges(params);
     else if (view === "types") await viewTypes(params);
     else if (view === "object") await viewObject(args, params);
     else await viewFindings(params);
