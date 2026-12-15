@@ -1212,6 +1212,16 @@ func (s *Store) FindingsSince(ctx context.Context, since time.Time) ([]FindingRo
 	return scanFindings(rows)
 }
 
+// Oldest returns when konmon first saw an object: the start of the data
+// (zero for an empty database).
+func (s *Store) Oldest(ctx context.Context) (time.Time, error) {
+	var v sql.NullInt64
+	if err := s.db.QueryRowContext(ctx, "SELECT min(first_seen) FROM objects").Scan(&v); err != nil {
+		return time.Time{}, fmt.Errorf("read the oldest object: %w", err)
+	}
+	return fromNullMS(v), nil
+}
+
 // ObjectQuery selects stored objects, see ListObjects. Empty fields match
 // everything.
 type ObjectQuery struct {

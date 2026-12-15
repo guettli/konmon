@@ -80,6 +80,7 @@ input, select, button {
 input[type="search"] { min-width: 260px; }
 select { max-width: 260px; }
 button { cursor: pointer; }
+form.inline { display: inline-flex; gap: 6px; }
 .table-wrap { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; }
 th, td {

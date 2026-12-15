@@ -126,8 +126,18 @@ func TestFindings(t *testing.T) {
 	if len(then.Findings) != 2 {
 		t.Errorf("at, a duration ago: %+v", then)
 	}
-	if rec := get(t, h, "/api/findings?at=noon", nil); rec.Code != http.StatusBadRequest {
-		t.Errorf("bad at: %d", rec.Code)
+	for _, bad := range []string{"noon", "-1h", "2030-01-01T00:00:00Z"} {
+		if rec := get(t, h, "/api/findings?at="+bad, nil); rec.Code != http.StatusBadRequest {
+			t.Errorf("bad at %s: %d", bad, rec.Code)
+		}
+	}
+	var both struct {
+		At     time.Time
+		Oldest time.Time
+	}
+	get(t, h, "/api/findings?at=2026-10-24T12:01:00.5%2B02:00&since=24h", &both)
+	if !both.At.Equal(time.Date(2026, 10, 24, 10, 1, 0, 5e8, time.UTC)) || !both.Oldest.Equal(t0) {
+		t.Errorf("at with offset takes precedence over since: %+v", both)
 	}
 	if rec := get(t, h, "/api/findings?since=yesterday", nil); rec.Code != http.StatusBadRequest {
 		t.Errorf("bad since: %d", rec.Code)
@@ -180,6 +190,11 @@ func TestObjects(t *testing.T) {
 	if d.Kind != "Deployment" || !d.CreatedAt.Equal(time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)) || !strings.Contains(d.YAML, "replicas: 3") || len(d.Findings) != 3 ||
 		len(d.Conditions) != 1 || len(d.Revisions) != 2 || d.RevisionCount != 2 || d.Revisions[0].ResourceVersion != "2" {
 		t.Errorf("object: %+v", d)
+	}
+	var pod objectDetail
+	get(t, h, "/api/objects/uid-dns", &pod)
+	if !pod.CreatedAt.IsZero() {
+		t.Errorf("without creationTimestamp: %+v", pod)
 	}
 	if rec := get(t, h, "/api/objects/nope", nil); rec.Code != http.StatusNotFound {
 		t.Errorf("missing object: %d", rec.Code)

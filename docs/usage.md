@@ -67,7 +67,7 @@ Times are stored as Unix milliseconds.
 
 `konmon web` serves a web UI for the database on http://127.0.0.1:8090 (`--listen`):
 
-- **Findings**: open now, open at a point in time ("what was wrong at 03:00?"), or also those resolved in the last day, week or month, with their level, check, object and message. Filter by level (WARN and above by default, like the CLI), check, namespace and resource, search all columns, and sort by any column. With `--config`, findings that ignore rules match are marked and hidden unless "ignored" is ticked.
+- **Findings**: open now, open at a point in time ("what was wrong at 03:00?"; the input is local time, the URL has `at=` in UTC or as a duration ago like `at=2h`; ignore rules apply as of that time; before the first data konmon says so), or also those resolved in the last day, week or month, with their level, check, object and message. Filter by level (WARN and above by default, like the CLI), check, namespace and resource, search all columns, and sort by any column. With `--config`, findings that ignore rules match are marked and hidden unless "ignored" is ticked.
 - **Objects**: the stored objects of a type, a namespace or search words (each a part of the name, namespace or kind), also deleted ones; sorted by the server, 2000 at a time.
 - **An object**: its findings, a timeline of its condition changes, findings opened and resolved, revisions, creation and deletion, the newest 200 stored revisions as diffs to the revision before (without `resourceVersion`, `managedFields` and `generation`), and its current YAML.
 - **Types**: all stored types with their number of objects.

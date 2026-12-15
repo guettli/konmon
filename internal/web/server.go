@@ -239,8 +239,8 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 	at := now
 	if v := r.URL.Query().Get("at"); v != "" {
 		var ok bool
-		if at, ok = parseAt(v, now); !ok {
-			http.Error(w, "at: an RFC3339 time or a duration ago like 2h", http.StatusBadRequest)
+		if at, ok = parseAt(v, now); !ok || at.After(now) {
+			http.Error(w, "at: an RFC3339 time or a duration ago like 2h, not in the future", http.StatusBadRequest)
 			return
 		}
 		rows, err = s.Store.FindingsAt(r.Context(), at)
@@ -263,7 +263,13 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 		result = append(result, s.toFinding(&rows[i], at))
 	}
 	sortFindings(result)
-	s.writeJSON(w, map[string]any{"now": now, "at": at, "findings": result})
+	oldest, err := s.Store.Oldest(r.Context())
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	// oldest: konmon has no data before it.
+	s.writeJSON(w, map[string]any{"now": now, "at": at, "oldest": oldest, "findings": result})
 }
 
 // parseAt parses an RFC3339 time or a duration ago (2h).

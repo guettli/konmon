@@ -230,10 +230,12 @@ async function viewFindings(params) {
     const controls = el("div", { class: "controls" },
       el("label", {}, "Show", select("since", showValue, [["", "open now"], ["24h", "open or resolved in 24h"], ["168h", "… in 7 days"], ["720h", "… in 30 days"], ["at", "open at a time…"]],
         (v) => refetch(v === "at" ? { since: null, at: new Date(Date.now() - 3600000).toISOString() } : { since: v, at: null }))),
-      at ? el("input", {
-        type: "datetime-local", value: localInput(data.at), title: "Local time",
-        onchange: (e) => e.target.value && refetch({ at: new Date(e.target.value).toISOString() }),
-      }) : null,
+      at ? el("form", { class: "inline", onsubmit: (e) => {
+        e.preventDefault();
+        const v = e.target.elements.at.value;
+        if (v) refetch({ at: new Date(v).toISOString() });
+      } }, el("input", { type: "datetime-local", name: "at", value: localInput(data.at), title: "Local time", max: localInput(data.now) }),
+        el("button", { type: "submit" }, "Show")) : null,
       el("label", {}, "Level", select("level", minLevel, [["all", "all"], ["WARN", "WARN and above"], ["CRIT", "CRIT and UNKNOWN"]], (v) => update({ level: v === "WARN" ? null : v }))),
       el("label", {}, "Check", select("check", check, facetOptions(all, (f) => f.check, "all"), (v) => update({ check: v }))),
       el("label", {}, "Namespace", select("namespace", ns, facetOptions(all, (f) => f.namespace, "all"), (v) => update({ namespace: v }))),
@@ -245,6 +247,8 @@ async function viewFindings(params) {
     const counts = LEVELS.map((l) => [l, rows.filter((f) => f.level === l).length]).filter(([, n]) => n > 0);
     show(
       el("h1", {}, at ? `Findings open at ${new Date(data.at).toLocaleString()}` : since ? "Findings" : "Open findings"),
+      at && data.oldest && new Date(data.at) < new Date(data.oldest)
+        ? el("p", { class: "error" }, `konmon has no data before ${new Date(data.oldest).toLocaleString()}: nothing is known about this time.`) : null,
       controls,
       el("p", { class: "count" }, `${rows.length} findings`,
         counts.length ? " (" : "", counts.map(([l, n], i) => [i ? ", " : "", el("span", { class: `level-${l}` }, `${n} ${l}`)]), counts.length ? ")" : "",
@@ -346,7 +350,7 @@ function timeline(o) {
   for (const c of o.conditions) {
     const text = c.change === "removed" ? `condition ${c.type} removed`
       : `condition ${c.type}=${c.status}${c.reason ? " " + c.reason : ""}${c.message ? ": " + c.message : ""}`;
-    add(c.observedAt, "condition", text, { bad: c.status !== "True" && c.change !== "removed" });
+    add(c.observedAt, "condition", text);
   }
   for (const f of o.findings) {
     add(f.firstSeen, "finding", `finding opened: ${f.message} [${f.check}]`, { level: f.level });
@@ -356,7 +360,9 @@ function timeline(o) {
     const first = i === o.revisions.length - 1 && o.revisionCount === o.revisions.length;
     add(r.observedAt, "revision", first ? `first stored revision ${r.resourceVersion}` : `changed: resourceVersion ${r.resourceVersion}`, { rv: r.resourceVersion });
   });
-  return ev.sort((a, b) => new Date(b.at) - new Date(a.at));
+  // Newest first; at the same time, later added events first (stable).
+  ev.forEach((e, i) => (e.i = i));
+  return ev.sort((a, b) => new Date(b.at) - new Date(a.at) || b.i - a.i);
 }
 
 function diffPre(text) {
@@ -392,10 +398,18 @@ async function viewObject(args, params) {
           el("td", { class: "nowrap", title: new Date(e.at).toISOString() }, new Date(e.at).toLocaleString()),
           el("td", { class: "nowrap muted" }, ago(e.at)),
           el("td", {}, e.level && e.level !== "resolved" ? [levelSpan(e.level), " "] : null,
-            e.bad ? el("span", { class: "level-WARN" }, e.text) : e.text,
-            e.rv ? [" ", el("a", { href: "#", onclick: (ev) => { ev.preventDefault(); showRevision(e.rv); revBox.scrollIntoView(); } }, "diff")] : null),
+            e.text,
+            e.rv ? [" ", el("a", { href: "#", onclick: (ev) => {
+              ev.preventDefault();
+              const sel = main().querySelector("select.revisions");
+              if (sel) sel.value = e.rv;
+              showRevision(e.rv);
+              revBox.scrollIntoView();
+            } }, "diff")] : null),
         ))))) : el("p", { class: "muted" }, "Nothing recorded."),
       rows.length > 500 ? el("p", { class: "muted" }, `The newest 500 of ${rows.length} events.`) : null,
+      o.revisionCount > o.revisions.length && o.revisions.length
+        ? el("p", { class: "muted" }, `Revisions before ${new Date(o.revisions[o.revisions.length - 1].observedAt).toLocaleString()} are not shown.`) : null,
     );
   };
   const revBox = el("div", {});
