@@ -1265,7 +1265,6 @@ func (s *Store) ListObjects(ctx context.Context, q ObjectQuery) ([]ObjectRow, in
 	}
 	cond := strings.Join(where, " AND ")
 	var total int
-	//nolint:gosec // cond is made of constant fragments, the values are bound
 	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM (SELECT 1 FROM objects WHERE "+cond+" LIMIT ?)",
 		append(slices.Clone(args), MaxObjectCount+1)...).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("count objects: %w", err)
