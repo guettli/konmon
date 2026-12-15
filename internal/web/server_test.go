@@ -308,8 +308,8 @@ func TestChangedPaths(t *testing.T) {
 	if !slices.Equal(paths, []string{"status.new", "status.t"}) || !statusOnly {
 		t.Errorf("status only: got %v %v", paths, statusOnly)
 	}
-	if paths, statusOnly := changedPaths([]byte(c), []byte(c)); len(paths) != 0 || statusOnly {
-		t.Errorf("same: %v %v", paths, statusOnly)
+	if paths, noise := changedPaths([]byte(c), []byte(c)); len(paths) != 0 || !noise {
+		t.Errorf("only noisy metadata is noise: %v %v", paths, noise)
 	}
 }
 
@@ -326,10 +326,20 @@ func TestUsage(t *testing.T) {
 		if _, err := tx.UpsertObject(ref, "1", "h1", []byte(web), false, t0); err != nil {
 			return err
 		}
+		rollout := store.ObjectRef{GVR: usage.WorkloadResources["Rollout"], Kind: "Rollout", Namespace: "shop", Name: "ro", UID: "uid-ro"}
+		if _, err := tx.UpsertObject(rollout, "1", "h", []byte(`{"spec":{"replicas":2,"workloadRef":{"kind":"Deployment","name":"web"}}}`), false, t0); err != nil {
+			return err
+		}
+		small := store.ObjectRef{GVR: deployGVR, Kind: "Deployment", Namespace: "shop", Name: "small", UID: "uid-small"}
+		if _, err := tx.UpsertObject(small, "1", "h", []byte(`{"spec":{"template":{"spec":{"containers":[{"name":"app","resources":{"limits":{"memory":"50Mi"}}}]}}}}`), false, t0); err != nil {
+			return err
+		}
 		for h := range 30 {
 			samples := []usage.Sample{
 				{Key: usage.Key{Namespace: "shop", Kind: "Deployment", Workload: "web", Container: "app"}, CPU: 0.1, Memory: 100 << 20},
 				{Key: usage.Key{Namespace: "shop", Kind: "Pod", Workload: "debug", Container: "sh"}, CPU: 0.01, Memory: 10 << 20},
+				{Key: usage.Key{Namespace: "shop", Kind: "Rollout", Workload: "ro", Container: "app"}, CPU: 0.2, Memory: 10 << 20},
+				{Key: usage.Key{Namespace: "shop", Kind: "Deployment", Workload: "small", Container: "app"}, CPU: 0.01, Memory: 100 << 20},
 			}
 			if h < 2 {
 				samples = append(samples, usage.Sample{Key: usage.Key{Namespace: "shop", Kind: "Deployment", Workload: "new", Container: "app"}, CPU: 0.1, Memory: 1 << 20})
@@ -347,7 +357,7 @@ func TestUsage(t *testing.T) {
 	t.Cleanup(func() { _ = st.Close() })
 	var resp struct{ Containers []ContainerUsage }
 	get(t, s.Handler(), "/api/usage", &resp)
-	if len(resp.Containers) != 3 {
+	if len(resp.Containers) != 5 {
 		t.Fatalf("got %+v", resp.Containers)
 	}
 	byName := map[string]ContainerUsage{}
@@ -366,7 +376,110 @@ func TestUsage(t *testing.T) {
 	if n := byName["new"]; n.Enough || n.SuggestCPU != "" || n.Command != "" {
 		t.Errorf("too little data: %+v", n)
 	}
+	if ro := byName["ro"]; ro.Template != "Deployment/web" || ro.CPURequest != "500m" || ro.Replicas != 2 || ro.Command != "" || ro.SuggestCPU != "200m" {
+		t.Errorf("Rollout with workloadRef: %+v", ro)
+	}
+	if sm := byName["small"]; !sm.AboveLimit || sm.Command != "" || !sm.RequestFromLimit || sm.MemoryRequestBytes != 50<<20 {
+		t.Errorf("above the limit, request from the limit: %+v", sm)
+	}
+	var shopOnly struct{ Containers []ContainerUsage }
+	get(t, s.Handler(), "/api/usage?namespace=other", &shopOnly)
+	if len(shopOnly.Containers) != 0 {
+		t.Errorf("namespace filter: %+v", shopOnly.Containers)
+	}
 	if rec := get(t, s.Handler(), "/api/usage?since=0s", nil); rec.Code != http.StatusBadRequest {
 		t.Errorf("since=0: %d", rec.Code)
+	}
+}
+
+// TestChangesPaging: pages fill in the middle of batches, filters drop
+// rows, and no row is lost or repeated.
+func TestChangesPaging(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "konmon.db")
+	st, err := store.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ref := store.ObjectRef{GVR: deployGVR, Kind: "Deployment", Namespace: "shop", Name: "web", UID: "uid-web"}
+	// 1 first revision, then 30 changes: every third one of spec, the
+	// others of status only.
+	err = st.Update(ctx, func(tx *store.Tx) error {
+		for i := range 31 {
+			field := "status"
+			if i%3 == 0 {
+				field = "spec"
+			}
+			obj := `{"metadata":{"name":"web"},"` + field + `":{"n":` + strconv.Itoa(i) + `}}`
+			if field == "status" {
+				obj = `{"metadata":{"name":"web"},"spec":{"n":` + strconv.Itoa(i/3*3) + `},"status":{"n":` + strconv.Itoa(i) + `}}`
+			} else {
+				obj = `{"metadata":{"name":"web"},"spec":{"n":` + strconv.Itoa(i) + `},"status":{"n":` + strconv.Itoa(i) + `}}`
+			}
+			if _, err := tx.UpsertObject(ref, strconv.Itoa(i), "h"+strconv.Itoa(i), []byte(obj), true, t0.Add(time.Duration(i)*time.Minute)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := (&Server{Store: st, Now: func() time.Time { return t0.Add(time.Hour) }}).Handler()
+	collect := func(query string, limit int) []string {
+		var rvs []string
+		next := ""
+		for range 100 {
+			var page changePage
+			u := "/api/changes?since=24h&limit=" + strconv.Itoa(limit) + query
+			if next != "" {
+				u += "&before=" + next
+			}
+			get(t, h, u, &page)
+			for _, c := range page.Changes {
+				rvs = append(rvs, c.ResourceVersion)
+			}
+			if page.Next == "" {
+				return rvs
+			}
+			next = page.Next
+		}
+		t.Fatal("no end")
+		return nil
+	}
+	all := collect("&status=1&first=1", 1000)
+	if len(all) != 31 || all[0] != "30" || all[30] != "0" {
+		t.Fatalf("all: %v", all)
+	}
+	for _, limit := range []int{1, 2, 3, 7} {
+		if got := collect("&status=1&first=1", limit); !slices.Equal(got, all) {
+			t.Errorf("limit %d: %v", limit, got)
+		}
+	}
+	spec := collect("", 1000)
+	if !slices.Equal(spec, []string{"30", "27", "24", "21", "18", "15", "12", "9", "6", "3"}) {
+		t.Errorf("spec changes: %v", spec)
+	}
+	for _, limit := range []int{1, 4} {
+		if got := collect("", limit); !slices.Equal(got, spec) {
+			t.Errorf("spec, limit %d: %v", limit, got)
+		}
+	}
+
+	// After pruning, the oldest kept revision is a change whose previous
+	// revision is gone, not the first one.
+	err = st.Update(ctx, func(tx *store.Tx) error {
+		_, err := tx.Prune(t0.Add(9*time.Minute + 30*time.Second))
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var page changePage
+	get(t, h, "/api/changes?since=24h&limit=1000&status=1&first=1", &page)
+	last := page.Changes[len(page.Changes)-1]
+	if len(page.Changes) != 21 || last.ResourceVersion != "10" || last.First || !last.PreviousPruned {
+		t.Errorf("after pruning: %d changes, last %+v", len(page.Changes), last)
 	}
 }

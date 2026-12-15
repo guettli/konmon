@@ -2,11 +2,12 @@ package web
 
 import (
 	"encoding/json"
-	"fmt"
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
 
+	"github.com/guettli/konmon/internal/store"
 	"github.com/guettli/konmon/internal/usage"
 )
 
@@ -19,9 +20,12 @@ type ContainerUsage struct {
 	// UID of the workload; "" if it is not stored (deleted).
 	UID       string `json:"uid,omitempty"`
 	Container string `json:"container"`
-	// Hours with samples; Enough: enough of them for a suggestion.
-	Hours  float64 `json:"hours"`
-	Enough bool    `json:"enough"`
+	// Hours with samples; Enough: enough of them for a suggestion. For
+	// Jobs and CronJobs SpanHours, from the first to the last run, counts.
+	Hours     float64 `json:"hours"`
+	SpanHours float64 `json:"spanHours,omitempty"`
+	Batch     bool    `json:"batch,omitempty"`
+	Enough    bool    `json:"enough"`
 	// Replicas: Pods of the workload now (spec.replicas; DaemonSet: Nodes).
 	Replicas int64 `json:"replicas"`
 	usage.ContainerResources
@@ -39,9 +43,14 @@ type ContainerUsage struct {
 	SuggestMemoryBytes float64 `json:"suggestMemoryBytes"`
 	// AboveLimit: a suggested request is above the container's limit.
 	AboveLimit bool `json:"aboveLimit,omitempty"`
-	// Command sets the suggested requests; "" without a suggestion, for a
-	// bare Pod (its resources cannot be changed) or above the limit.
+	// RequestFromLimit: the request is unset, Kubernetes uses the limit.
+	RequestFromLimit bool `json:"requestFromLimit,omitempty"`
+	// Command sets the suggested requests; "" without a suggestion, above
+	// the limit, or for a kind kubectl cannot change (Pod, Job, Rollout).
 	Command string `json:"command,omitempty"`
+	// Template: the workload whose pod template holds the container, if
+	// not the workload itself (a Rollout with workloadRef).
+	Template string `json:"template,omitempty"`
 }
 
 // usageReport serves the recorded usage: ?since= (a duration, default
@@ -69,6 +78,9 @@ func (s *Server) usageReport(w http.ResponseWriter, r *http.Request) {
 		minHours = n
 	}
 	buckets, err := s.Store.Usage(ctx, since, v.Get("namespace"))
+	if errors.Is(err, store.ErrNoUsage) {
+		buckets, err = nil, nil
+	}
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -76,18 +88,24 @@ func (s *Server) usageReport(w http.ResponseWriter, r *http.Request) {
 	type workload struct {
 		uid string
 		obj map[string]any
+		// template: the object with the pod template, obj unless a
+		// Rollout refers to a Deployment.
+		template     map[string]any
+		templateName string
 	}
 	workloads := map[string]*workload{}
 	result := []ContainerUsage{}
 	for _, st := range usage.Summarize(buckets, usage.Rule{CPUPercentile: 95, MemoryHeadroom: 0.15}) {
 		hours := float64(st.Buckets)
 		enough := hours >= minHours
+		span := 0.0
 		if usage.Batch(st.Kind) {
-			enough = (st.Last.Sub(st.First) + time.Hour).Hours() >= minHours
+			span = (st.Last.Sub(st.First) + time.Hour).Hours()
+			enough = span >= minHours
 		}
 		c := ContainerUsage{
 			Namespace: st.Namespace, Kind: st.Kind, Workload: st.Workload, Container: st.Container,
-			Hours: hours, Enough: enough, Replicas: 1,
+			Hours: hours, SpanHours: span, Batch: usage.Batch(st.Kind), Enough: enough, Replicas: 1,
 			CPUPercentile: st.CPUPct, CPUMax: st.CPUMax, MemoryPeak: st.MemPeak,
 			CPURequestCores: -1, MemoryRequestBytes: -1, SuggestCPUCores: -1, SuggestMemoryBytes: -1,
 		}
@@ -104,18 +122,40 @@ func (s *Server) usageReport(w http.ResponseWriter, r *http.Request) {
 				}
 				if row != nil && json.Unmarshal(data, &wl.obj) == nil {
 					wl.uid = row.UID
+					wl.template = wl.obj
+				}
+				if ref, ok := workloadRef(st.Kind, wl.obj); ok {
+					_, data, err := s.Store.LiveObject(ctx, usage.WorkloadResources["Deployment"].GroupResource(), st.Namespace, ref)
+					if err != nil {
+						s.fail(w, err)
+						return
+					}
+					wl.template, wl.templateName = nil, "Deployment/"+ref
+					if data != nil {
+						_ = json.Unmarshal(data, &wl.template)
+					}
 				}
 			}
 		}
-		c.UID = wl.uid
+		c.UID, c.Template = wl.uid, wl.templateName
+		if wl.template != nil {
+			c.ContainerResources = usage.ContainerResourcesOf(wl.template, st.Container)
+		}
 		if wl.obj != nil {
-			c.ContainerResources = usage.ContainerResourcesOf(wl.obj, st.Container)
 			c.Replicas = usage.Replicas(st.Kind, wl.obj)
 		}
-		if q, ok := usage.Quantity(c.CPURequest); ok {
+		// Without a request Kubernetes uses the limit.
+		cpuReq, memReq := c.CPURequest, c.MemoryRequest
+		if cpuReq == "" && c.CPULimit != "" {
+			cpuReq, c.RequestFromLimit = c.CPULimit, true
+		}
+		if memReq == "" && c.MemoryLimit != "" {
+			memReq, c.RequestFromLimit = c.MemoryLimit, true
+		}
+		if q, ok := usage.Quantity(cpuReq); ok {
 			c.CPURequestCores = q.AsApproximateFloat64()
 		}
-		if q, ok := usage.Quantity(c.MemoryRequest); ok {
+		if q, ok := usage.Quantity(memReq); ok {
 			c.MemoryRequestBytes = q.AsApproximateFloat64()
 		}
 		if enough {
@@ -127,9 +167,8 @@ func (s *Server) usageReport(w http.ResponseWriter, r *http.Request) {
 			if q, ok := usage.Quantity(c.MemoryLimit); ok && st.SuggestMemory.Cmp(q) > 0 {
 				c.AboveLimit = true
 			}
-			if !c.AboveLimit && st.Kind != "Pod" && wl.obj != nil {
-				c.Command = fmt.Sprintf("kubectl -n %s set resources %s/%s -c %s --requests=cpu=%s,memory=%s",
-					st.Namespace, lowerKind(st.Kind), st.Workload, st.Container, c.SuggestCPU, c.SuggestMemory)
+			if !c.AboveLimit && wl.obj != nil {
+				c.Command = usage.SetResourcesCommand(st.Namespace, st.Kind, st.Workload, st.Container, c.SuggestCPU, c.SuggestMemory)
 			}
 		}
 		result = append(result, c)
@@ -137,12 +176,17 @@ func (s *Server) usageReport(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, map[string]any{"since": since, "minHours": minHours, "containers": result})
 }
 
-func lowerKind(kind string) string {
-	if gvr, ok := usage.WorkloadResources[kind]; ok {
-		if gvr.Group == "" || gvr.Group == "apps" || gvr.Group == "batch" {
-			return gvr.Resource
-		}
-		return gvr.Resource + "." + gvr.Group
+// workloadRef returns the Deployment a Rollout takes its pod template
+// from (spec.workloadRef).
+func workloadRef(kind string, obj map[string]any) (string, bool) {
+	if kind != "Rollout" || obj == nil {
+		return "", false
 	}
-	return kind
+	spec, _ := obj["spec"].(map[string]any)
+	ref, _ := spec["workloadRef"].(map[string]any)
+	name, _ := ref["name"].(string)
+	if ref["kind"] != "Deployment" || name == "" {
+		return "", false
+	}
+	return name, true
 }

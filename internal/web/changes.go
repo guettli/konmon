@@ -26,6 +26,9 @@ type Change struct {
 	Paths []string `json:"paths,omitempty"`
 	// StatusOnly: only status (and noisy metadata) changed.
 	StatusOnly bool `json:"statusOnly,omitempty"`
+	// PreviousPruned: the revision before was pruned (--retention), the
+	// change is not known.
+	PreviousPruned bool `json:"previousPruned,omitempty"`
 }
 
 const (
@@ -38,7 +41,8 @@ const (
 // changes lists stored revisions, newest first: ?resource=, ?namespace=,
 // ?q=, ?since= (a duration, default 24h) or ?from= (RFC3339), ?until=
 // (RFC3339), ?status=1 (also status-only changes), ?first=1 (also first
-// revisions), ?before= (the cursor of the last row), ?limit=.
+// revisions), ?cluster=1 (with namespace: also cluster-scoped objects),
+// ?before= (the cursor of the last row), ?limit=.
 func (s *Server) changes(w http.ResponseWriter, r *http.Request) {
 	v := r.URL.Query()
 	now := s.now()
@@ -77,58 +81,91 @@ func (s *Server) changes(w http.ResponseWriter, r *http.Request) {
 		limit = min(l, maxChanges)
 	}
 	withStatus, withFirst := v.Get("status") == "1", v.Get("first") == "1"
+	q.ClusterScoped = v.Get("cluster") == "1"
 
-	result := []Change{}
-	scanned := 0
-	next := ""
-	for len(result) < limit && scanned < maxScan {
-		q.Limit = min(limit, maxScan-scanned)
-		batch, err := s.Store.Changes(r.Context(), q)
+	page, err := s.changePage(r, q, limit, withStatus, withFirst)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.writeJSON(w, page)
+}
+
+type changePage struct {
+	Changes []Change `json:"changes"`
+	// Next is the cursor to continue with; "" if there are no more.
+	Next string `json:"next"`
+	// Scanned revisions; Partial: the page is not full because maxScan
+	// revisions were read (most were filtered out), Next continues.
+	Scanned int  `json:"scanned"`
+	Partial bool `json:"partial,omitempty"`
+}
+
+// changePage reads batches of revisions until limit of them pass the
+// filters, maxScan were read, or there are no more.
+func (s *Server) changePage(r *http.Request, q store.ChangeQuery, limit int, withStatus, withFirst bool) (changePage, error) {
+	ctx := r.Context()
+	page := changePage{Changes: []Change{}}
+	// prev: the revision before the last one handled, by uid: usually
+	// the current revision of the next row of the same object.
+	type known struct {
+		rowid int64
+		rev   *store.Revision
+	}
+	prevOf := map[string]known{}
+	for {
+		q.Limit = min(limit, maxScan-page.Scanned)
+		batch, err := s.Store.Changes(ctx, q)
 		if err != nil {
-			s.fail(w, err)
-			return
+			return page, err
 		}
 		for i := range batch {
 			c := &batch[i]
-			scanned++
+			page.Scanned++
 			q.Before = c.Cursor
-			next = formatCursor(c.Cursor)
+			page.Next = formatCursor(c.Cursor)
 			if c.First && !withFirst {
 				continue
 			}
 			ch := Change{Object: toObject(&c.ObjectRow), ResourceVersion: c.ResourceVersion, ObservedAt: c.ObservedAt, First: c.First}
 			if !c.First {
-				cur, prev, err := s.Store.RevisionPair(r.Context(), c.UID, c.Cursor.RowID)
+				var cur *store.Revision
+				if k, ok := prevOf[c.UID]; ok && k.rowid == c.Cursor.RowID {
+					cur = k.rev
+				} else if cur, err = s.Store.RevisionAt(ctx, c.UID, c.Cursor.RowID); err != nil {
+					return page, err
+				}
+				prev, prevRow, err := s.Store.PreviousRevision(ctx, c.UID, c.Cursor)
 				if err != nil {
-					s.fail(w, err)
-					return
+					return page, err
 				}
 				if prev != nil {
+					prevOf[c.UID] = known{prevRow, prev}
 					ch.Paths, ch.StatusOnly = changedPaths(prev.Object, cur.Object)
+				} else {
+					ch.PreviousPruned = true
 				}
 			}
 			if ch.StatusOnly && !withStatus {
 				continue
 			}
-			result = append(result, ch)
-			if len(result) == limit {
-				break
+			page.Changes = append(page.Changes, ch)
+			if len(page.Changes) == limit {
+				if i == len(batch)-1 && len(batch) < q.Limit {
+					page.Next = "" // the last revision
+				}
+				return page, nil
 			}
 		}
 		if len(batch) < q.Limit {
-			next = "" // no more revisions
-			break
+			page.Next = "" // no more revisions
+			return page, nil
+		}
+		if page.Scanned >= maxScan {
+			page.Partial = true
+			return page, nil
 		}
 	}
-	if len(result) < limit && scanned >= maxScan {
-		// Stopped scanning: more may follow.
-		s.writeJSON(w, map[string]any{"changes": result, "next": next, "scanned": scanned, "partial": true})
-		return
-	}
-	if len(result) < limit {
-		next = ""
-	}
-	s.writeJSON(w, map[string]any{"changes": result, "next": next, "scanned": scanned})
 }
 
 func formatCursor(c store.Cursor) string {
@@ -147,7 +184,7 @@ func parseCursor(s string) (store.Cursor, error) {
 
 // changedPaths returns the paths of the fields which differ between two
 // versions of an object (a list is one field), without the noisy metadata,
-// and whether only status changed.
+// and whether only status (or only noisy metadata) changed.
 func changedPaths(a, b []byte) ([]string, bool) {
 	var x, y map[string]any
 	if json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil {
@@ -163,7 +200,8 @@ func changedPaths(a, b []byte) ([]string, bool) {
 	var paths []string
 	diffMaps("", x, y, &paths)
 	slices.Sort(paths)
-	statusOnly := len(paths) > 0 && !slices.ContainsFunc(paths, func(p string) bool {
+	// No path: only noisy metadata changed; noise like status-only.
+	statusOnly := !slices.ContainsFunc(paths, func(p string) bool {
 		return p != "status" && !strings.HasPrefix(p, "status.")
 	})
 	return paths, statusOnly

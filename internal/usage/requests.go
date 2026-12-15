@@ -27,6 +27,12 @@ type ContainerResources struct {
 	MemoryRequest string `json:"memoryRequest,omitempty"`
 	CPULimit      string `json:"cpuLimit,omitempty"`
 	MemoryLimit   string `json:"memoryLimit,omitempty"`
+	// Init: an init container which runs before the others (not a
+	// sidecar): its requests do not add to the Pod's.
+	Init bool `json:"init,omitempty"`
+	// Sidecar: an init container with restartPolicy Always, which runs
+	// along the others.
+	Sidecar bool `json:"sidecar,omitempty"`
 }
 
 // podSpecPaths are the paths of the pod spec in the workloads.
@@ -53,9 +59,11 @@ func ContainerResourcesOf(obj map[string]any, container string) ContainerResourc
 				}
 				req, _, _ := unstructured.NestedMap(cm, "resources", "requests")
 				lim, _, _ := unstructured.NestedMap(cm, "resources", "limits")
+				sidecar := field == "initContainers" && cm["restartPolicy"] == "Always"
 				return ContainerResources{
 					CPURequest: quantityString(req["cpu"]), MemoryRequest: quantityString(req["memory"]),
 					CPULimit: quantityString(lim["cpu"]), MemoryLimit: quantityString(lim["memory"]),
+					Init: field == "initContainers" && !sidecar, Sidecar: sidecar,
 				}
 			}
 		}
@@ -102,6 +110,28 @@ func number(obj map[string]any, fields ...string) (int64, bool) {
 		return int64(n), true
 	}
 	return 0, false
+}
+
+// commandKinds are the kinds `kubectl set resources` can change, by their
+// resource name: not Jobs (their pod template cannot be changed), not
+// Pods, not custom resources like Rollouts.
+var commandKinds = map[string]string{
+	"Deployment":  "deployments",
+	"StatefulSet": "statefulsets",
+	"DaemonSet":   "daemonsets",
+	"ReplicaSet":  "replicasets",
+	"CronJob":     "cronjobs",
+}
+
+// SetResourcesCommand returns a kubectl command which sets the requests of
+// a container; "" for a kind kubectl cannot change.
+func SetResourcesCommand(namespace, kind, name, container, cpu, memory string) string {
+	resource, ok := commandKinds[kind]
+	if !ok {
+		return ""
+	}
+	return fmt.Sprintf("kubectl -n %s set resources %s/%s -c %s --requests=cpu=%s,memory=%s",
+		namespace, resource, name, container, cpu, memory)
 }
 
 // FormatCPU formats cores as a quantity of millicores (rounded).
