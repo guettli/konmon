@@ -80,6 +80,7 @@ input, select, button {
 input[type="search"] { min-width: 260px; }
 select { max-width: 260px; }
 button { cursor: pointer; }
+form.inline { display: inline-flex; gap: 6px; }
 .table-wrap { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; }
 th, td {
@@ -101,7 +102,8 @@ th.sorted-asc::after { content: " ▲"; font-size: 10px; }
 th.sorted-desc::after { content: " ▼"; font-size: 10px; }
 tbody tr:hover { background: var(--hover); }
 td.nowrap { white-space: nowrap; }
-td.msg { min-width: 300px; }
+td.msg { min-width: 320px; }
+td.wrap { min-width: 140px; max-width: 340px; overflow-wrap: break-word; }
 tr.resolved td { color: var(--muted); }
 tr.ignored td { opacity: 0.6; }
 .level { font-weight: 700; font-family: ui-monospace, monospace; font-size: 12px; }
