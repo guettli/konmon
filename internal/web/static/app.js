@@ -2225,6 +2225,14 @@ async function viewNodes(params) {
   render(params);
 }
 
+// lowestFree: the lower of free space and free inodes, in words.
+function lowestFree(v) {
+  const space = v.freePercent,
+    inodes = v.inodesFreePercent;
+  if (inodes !== undefined && (space === undefined || inodes < space)) return `${inodes.toFixed(0)}% inodes free`;
+  return space !== undefined ? `${space.toFixed(0)}% free` : "";
+}
+
 function card(title, href, ...body) {
   return el("section", { class: "card" }, el("h2", {}, href ? el("a", { href }, title) : title), ...body);
 }
@@ -2284,13 +2292,7 @@ async function viewOverview() {
           "p",
           { class: "big" },
           `${o.pods} Pods`,
-          o.podProblems.length
-            ? el(
-                "span",
-                { class: "level-WARN" },
-                ` · ${o.podProblems.length}${o.podProblems.length === 8 ? "+" : ""} with problems`,
-              )
-            : "",
+          o.podProblemCount ? el("span", { class: "level-WARN" }, ` · ${o.podProblemCount} with problems`) : "",
         ),
         el(
           "ul",
@@ -2360,11 +2362,7 @@ async function viewOverview() {
               "li",
               {},
               objectLink(v.uid, `${v.namespace}/${v.pvc}`),
-              el(
-                "span",
-                { class: "muted" },
-                ` ${v.freePercent !== undefined ? v.freePercent.toFixed(0) + "% free" : ""}${v.fullAt ? ", full " + ago(v.fullAt, o.now) : ""}`,
-              ),
+              el("span", { class: "muted" }, ` ${lowestFree(v)}${v.fullAt ? ", full " + ago(v.fullAt, o.now) : ""}`),
             ),
           ),
         ),

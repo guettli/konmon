@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -11,17 +12,21 @@ import (
 type overview struct {
 	Now       time.Time `json:"now"`
 	LastWrite time.Time `json:"lastWrite,omitzero"`
-	LastSeen  time.Time `json:"lastSeen,omitzero"`
 
 	// Levels: open findings by level (not those of ignore rules);
 	// Checks: the checks with open findings, the worst first.
 	Levels map[string]int `json:"levels"`
 	Checks []checkCount   `json:"checks"`
-	// Opened24h: findings opened in the last day.
+	// Opened24h: findings opened in the last day (also those of ignore
+	// rules).
 	Opened24h int `json:"opened24h"`
 
-	Pods        int   `json:"pods"`
-	PodProblems []Pod `json:"podProblems"`
+	// PodProblems: the first maxListed of PodProblemCount Pods with
+	// problems, the most restarted and the newest first; Failed Pods of
+	// Jobs (kept by failedJobsHistoryLimit) last.
+	Pods            int   `json:"pods"`
+	PodProblems     []Pod `json:"podProblems"`
+	PodProblemCount int   `json:"podProblemCount"`
 	// Restarted24h: Pods with a container which terminated in the last
 	// day (not by a reboot of the node).
 	Restarted24h int `json:"restarted24h"`
@@ -66,9 +71,6 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	checks := map[string]*checkCount{}
 	for i := range open {
 		f := &open[i].Finding
-		if open[i].LastSeen.After(o.LastSeen) {
-			o.LastSeen = open[i].LastSeen
-		}
 		if s.Config != nil && s.Config.Ignored(f, now) != nil {
 			continue
 		}
@@ -113,7 +115,16 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 			o.PodProblems = append(o.PodProblems, p)
 		}
 	}
-	slices.SortFunc(o.PodProblems, func(a, b Pod) int { return cmp.Compare(b.Restarts, a.Restarts) })
+	o.PodProblemCount = len(o.PodProblems)
+	oldJob := func(p Pod) int {
+		if p.Phase == "Failed" && (strings.HasPrefix(p.Owner, "Job/") || strings.HasPrefix(p.Owner, "CronJob/")) {
+			return 1
+		}
+		return 0
+	}
+	slices.SortFunc(o.PodProblems, func(a, b Pod) int {
+		return cmp.Or(cmp.Compare(oldJob(a), oldJob(b)), cmp.Compare(b.Restarts, a.Restarts), b.CreatedAt.Compare(a.CreatedAt))
+	})
 	o.PodProblems = o.PodProblems[:min(len(o.PodProblems), maxListed)]
 
 	if o.Nodes, err = s.nodeRows(ctx); err != nil {
