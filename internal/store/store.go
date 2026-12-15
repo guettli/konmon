@@ -1937,3 +1937,15 @@ func (s *Store) LastWrite(ctx context.Context) (time.Time, error) {
 	}
 	return t, nil
 }
+
+// CountChanges returns the number of stored changes since then (not the
+// revisions stored when konmon first saw an object).
+func (s *Store) CountChanges(ctx context.Context, since time.Time) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM revisions r JOIN objects o ON o.uid = r.uid
+		WHERE r.observed_at >= ? AND r.observed_at > o.first_seen`, ms(since)).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("count changes: %w", err)
+	}
+	return n, nil
+}
