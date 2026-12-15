@@ -64,11 +64,22 @@ func (s *Server) volumes(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	// The PV of a PVC by its volumeName; by its claimRef for PVCs which
+	// are not stored (bound ones first: a Released PV may still point to
+	// a deleted PVC of the same name).
+	pvByName := map[string]*corev1.PersistentVolume{}
 	pvOf := map[checks.VolumeKey]*corev1.PersistentVolume{}
-	err = s.Store.LiveObjectsOf(ctx, pvResource, func(_ store.ObjectRow, data []byte) error {
+	err = s.Store.LiveObjectsOf(ctx, pvResource, func(row store.ObjectRow, data []byte) error {
 		var pv corev1.PersistentVolume
-		if json.Unmarshal(data, &pv) == nil && pv.Spec.ClaimRef != nil {
-			pvOf[checks.VolumeKey{Namespace: pv.Spec.ClaimRef.Namespace, PVC: pv.Spec.ClaimRef.Name}] = &pv
+		if err := json.Unmarshal(data, &pv); err != nil {
+			return nil //nolint:nilerr // not decodable: no PV, the volume is listed anyway
+		}
+		pvByName[row.Name] = &pv
+		if ref := pv.Spec.ClaimRef; ref != nil {
+			k := checks.VolumeKey{Namespace: ref.Namespace, PVC: ref.Name}
+			if old, ok := pvOf[k]; !ok || old.Status.Phase != corev1.VolumeBound {
+				pvOf[k] = &pv
+			}
 		}
 		return nil
 	})
@@ -78,9 +89,12 @@ func (s *Server) volumes(w http.ResponseWriter, r *http.Request) {
 	}
 	result := []Volume{}
 	seen := map[checks.VolumeKey]bool{}
-	add := func(k checks.VolumeKey, v Volume) {
+	add := func(k checks.VolumeKey, v Volume, pv *corev1.PersistentVolume) {
 		seen[k] = true
-		v.NodeFilesystem = volumestats.NodeFilesystem(pvOf[k])
+		if pv == nil {
+			pv = pvOf[k]
+		}
+		v.NodeFilesystem = volumestats.NodeFilesystem(pv)
 		if st, ok := stats[k]; ok {
 			v.Mounted, v.Node, v.Pod, v.SampledAt = true, st.Node, st.Pod, st.Time
 			v.CapacityBytes, v.UsedBytes, v.AvailableBytes = st.CapacityBytes, st.UsedBytes, st.AvailableBytes
@@ -108,7 +122,7 @@ func (s *Server) volumes(w http.ResponseWriter, r *http.Request) {
 		if q, ok := pvc.Spec.Resources.Requests[corev1.ResourceStorage]; ok {
 			v.Requested = q.String()
 		}
-		add(checks.VolumeKey{Namespace: row.Namespace, PVC: row.Name}, v)
+		add(checks.VolumeKey{Namespace: row.Namespace, PVC: row.Name}, v, pvByName[pvc.Spec.VolumeName])
 		return nil
 	})
 	if err != nil {
@@ -118,17 +132,11 @@ func (s *Server) volumes(w http.ResponseWriter, r *http.Request) {
 	// Stats of PVCs which are not stored (excluded types or namespaces).
 	for k := range stats {
 		if !seen[k] {
-			add(k, Volume{Namespace: k.Namespace, PVC: k.PVC})
+			add(k, Volume{Namespace: k.Namespace, PVC: k.PVC}, nil)
 		}
 	}
 	// The fullest first, of space or inodes; unknown last.
-	low := func(v Volume) *float64 {
-		a, b := v.FreePercent, v.InodesFreePercent
-		if a == nil || b != nil && *b < *a {
-			return b
-		}
-		return a
-	}
+	low := func(v Volume) *float64 { return volumestats.Lowest(v.FreePercent, v.InodesFreePercent) }
 	slices.SortFunc(result, func(a, b Volume) int {
 		la, lb := low(a), low(b)
 		switch {

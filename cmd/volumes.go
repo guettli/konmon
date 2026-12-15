@@ -145,13 +145,6 @@ func (r *volumeReport) keepBelow(minFree float64) {
 	r.NodeDisks = disks
 }
 
-func lowest(a, b *float64) *float64 {
-	if a == nil || b != nil && *b < *a {
-		return b
-	}
-	return a
-}
-
 // volumeTotal sums the volumes which are not on a node's filesystem and
 // whose numbers are known.
 type volumeTotal struct {
@@ -250,6 +243,7 @@ func printNodeDisks(w io.Writer, rows []nodeDiskRow) error {
 }
 
 var (
+	lowest         = volumestats.Lowest
 	freePercent    = volumestats.FreePercent
 	nodeFilesystem = volumestats.NodeFilesystem
 )

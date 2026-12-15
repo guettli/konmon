@@ -568,7 +568,7 @@ async function viewVolumes(params) {
       { key: "used", label: "Used", value: (v) => v.usedBytes ?? -1, cell: (v) => el("td", { class: "nowrap" }, v.usedBytes !== undefined ? bytes(v.usedBytes) : "") },
       { key: "free", label: "Free", value: (v) => v.freePercent ?? 101, cell: (v) => percentCell(v.freePercent) },
       { key: "inodes", label: "Inodes free", value: (v) => v.inodesFreePercent ?? 101, cell: (v) => percentCell(v.inodesFreePercent) },
-      { key: "growth", label: "Growth/day", value: (v) => v.growthBytesPerDay ?? 0,
+      { key: "growth", label: "Growth/day", value: (v) => v.growthBytesPerDay,
         cell: (v) => el("td", { class: "nowrap", title: v.growthSince ? `a line through the hourly samples since ${new Date(v.growthSince).toLocaleString()}` : "" },
           v.growthBytesPerDay === undefined ? "" : v.growthBytesPerDay < 0 ? "-" + bytes(-v.growthBytesPerDay) : bytes(v.growthBytesPerDay)) },
       { key: "fullAt", label: "Full at", value: (v) => v.fullAt || "9999",
@@ -580,7 +580,7 @@ async function viewVolumes(params) {
     show(
       el("h1", {}, "Volumes"),
       el("p", { class: "muted" }, "The usage of the volumes of PersistentVolumeClaims from the kubelets, as konmon run stored it (hourly); the growth is a line through the samples of the last 3 days, full at is when no byte is free at that growth (only for steady growth)."),
-      data.note ? el("p", { class: "error" }, data.note) : null,
+      data.note ? el("p", { class: "error" }, data.note, data.volumes.length ? " The PVCs are listed under \u201cnot mounted\u201d." : "") : null,
       data.newest && !data.note && new Date(data.now) - new Date(data.newest) > 2 * 3600000
         ? el("p", { class: "error" }, `The newest sample is from ${new Date(data.newest).toLocaleString()}: is konmon run running?`) : null,
       el("div", { class: "controls" },

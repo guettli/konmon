@@ -75,10 +75,24 @@ func FreePercent(used, free, total *uint64) *float64 {
 		p = 100 * float64(*free) / float64(*used+*free)
 	case free != nil && total != nil && *total > 0:
 		p = 100 * float64(*free) / float64(*total)
+	case used != nil && total != nil && *total > 0:
+		// No available bytes reported (over-full): what is left of total.
+		if *used < *total {
+			p = 100 * float64(*total-*used) / float64(*total)
+		}
 	default:
 		return nil
 	}
 	return &p
+}
+
+// Lowest returns the lower of two percentages, of space and of inodes:
+// full is full; nil if both are unknown.
+func Lowest(a, b *float64) *float64 {
+	if a == nil || b != nil && *b < *a {
+		return b
+	}
+	return a
 }
 
 // NodeFilesystem: the PV is a directory on the node's filesystem, made by
