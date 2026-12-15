@@ -371,10 +371,15 @@ async function viewFindings(params) {
       ns = p.get("namespace") || "",
       res = p.get("resource") || "";
     const showIgnored = p.get("ignored") === "1";
+    // new: only findings first seen within this duration before now (or
+    // the time shown).
+    const newWithin = { "1h": 3600000, "24h": 86400000, "168h": 7 * 86400000 }[p.get("new")] || 0;
+    const ref = Date.parse(data.at || data.now);
     const byCheck = p.get("group") === "check";
     let hidden = 0;
     const rows = all.filter((f) => {
       if (!showIgnored && f.ignored) return false;
+      if (newWithin && ref - Date.parse(f.firstSeen) > newWithin) return false;
       if (check && f.check !== check) return false;
       if (ns && f.namespace !== ns) return false;
       if (res && f.resource !== res) return false;
@@ -574,6 +579,22 @@ async function viewFindings(params) {
           onchange: (e) => update({ group: e.target.checked ? "check" : null }),
         }),
         "by check",
+      ),
+      el(
+        "label",
+        { title: "Only findings first seen recently: what is new" },
+        "First seen",
+        select(
+          "new",
+          p.get("new") || "",
+          [
+            ["", "any time"],
+            ["1h", "in the last hour"],
+            ["24h", "in the last day"],
+            ["168h", "in the last 7 days"],
+          ],
+          (v) => update({ new: v }),
+        ),
       ),
       el("button", { onclick: () => route() }, "Reload"),
     );
@@ -3231,6 +3252,19 @@ async function route() {
 }
 
 window.addEventListener("hashchange", route);
+
+// Auto-refresh: every 30 s the page is loaded again, keeping the URL (its
+// filters) and the scroll position; not while the tab is hidden or a time
+// in the past is shown, and not on object pages (open diffs would close).
+const autoRefresh = document.getElementById("autorefresh");
+setInterval(async () => {
+  if (!autoRefresh.checked || document.hidden) return;
+  const { view, params } = parseHash();
+  if (view === "object" || params.get("at") || params.get("until")) return;
+  const y = window.scrollY;
+  await route();
+  window.scrollTo(0, y);
+}, 30000);
 // "/" jumps to the search box of the page, as on many sites.
 window.addEventListener("keydown", (e) => {
   if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
