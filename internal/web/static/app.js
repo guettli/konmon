@@ -125,7 +125,7 @@ function renderTable(columns, rows, params, onSort) {
 function localTable(columns, rows, sort, dir) {
   const box = el("div", {});
   const p = new URLSearchParams({ sort: sort || "", dir: dir || "asc" });
-  const render = () => box.replaceChildren(renderTable(columns, rows, p, (key, d) => {
+  const render = () => fill(box, renderTable(columns, rows, p, (key, d) => {
     p.set("sort", key);
     p.set("dir", d);
     render();
@@ -163,18 +163,37 @@ function searchBox(value, placeholder, onchange) {
 
 const main = () => document.getElementById("main");
 
+// fill replaces the children of node, skipping null, undefined and false.
+function fill(node, ...children) {
+  node.replaceChildren(...children.flat(Infinity).filter((n) => n !== null && n !== undefined && n !== false));
+}
+
 function show(...nodes) {
-  main().replaceChildren(...nodes.flat(Infinity).filter((n) => n !== null && n !== undefined && n !== false));
+  fill(main(), ...nodes);
+}
+
+// localInput formats a time for an input of type datetime-local.
+function localInput(t) {
+  const d = new Date(t);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 async function viewFindings(params) {
   const since = params.get("since") || "";
+  const at = params.get("at") || "";
   const token = routing;
-  const data = await api("/api/findings" + (since ? "?since=" + encodeURIComponent(since) : ""));
+  const qs = new URLSearchParams();
+  if (at) qs.set("at", at);
+  else if (since) qs.set("since", since);
+  const data = await api("/api/findings" + (qs.toString() ? "?" + qs : ""));
   const all = data.findings.map((f) => ({
     ...f,
-    _class: [f.resolved ? "resolved" : "", f.ignored ? "ignored" : ""].join(" "),
+    // Resolved after the time shown: it was open then.
+    _class: [f.resolved && !at ? "resolved" : "", f.ignored ? "ignored" : ""].join(" "),
   }));
+  const showValue = at ? "at" : since;
+  const refetch = (u) => { setParams(u, () => {}); route(); };
   const render = (p) => {
     const minLevel = p.get("level") || "WARN";
     const q = p.get("q") || "";
@@ -209,8 +228,12 @@ async function viewFindings(params) {
       { key: "resolved", label: "Resolved", value: (f) => f.resolved || "", cell: (f) => timeCell(f.resolved, data.now) },
     ];
     const controls = el("div", { class: "controls" },
-      el("label", {}, "Show", select("since", since, [["", "open now"], ["24h", "open or resolved in 24h"], ["168h", "… in 7 days"], ["720h", "… in 30 days"]],
-        (v) => { setParams({ since: v }, () => {}); route(); })),
+      el("label", {}, "Show", select("since", showValue, [["", "open now"], ["24h", "open or resolved in 24h"], ["168h", "… in 7 days"], ["720h", "… in 30 days"], ["at", "open at a time…"]],
+        (v) => refetch(v === "at" ? { since: null, at: new Date(Date.now() - 3600000).toISOString() } : { since: v, at: null }))),
+      at ? el("input", {
+        type: "datetime-local", value: localInput(data.at), title: "Local time",
+        onchange: (e) => e.target.value && refetch({ at: new Date(e.target.value).toISOString() }),
+      }) : null,
       el("label", {}, "Level", select("level", minLevel, [["all", "all"], ["WARN", "WARN and above"], ["CRIT", "CRIT and UNKNOWN"]], (v) => update({ level: v === "WARN" ? null : v }))),
       el("label", {}, "Check", select("check", check, facetOptions(all, (f) => f.check, "all"), (v) => update({ check: v }))),
       el("label", {}, "Namespace", select("namespace", ns, facetOptions(all, (f) => f.namespace, "all"), (v) => update({ namespace: v }))),
@@ -221,7 +244,7 @@ async function viewFindings(params) {
     );
     const counts = LEVELS.map((l) => [l, rows.filter((f) => f.level === l).length]).filter(([, n]) => n > 0);
     show(
-      el("h1", {}, since ? "Findings" : "Open findings"),
+      el("h1", {}, at ? `Findings open at ${new Date(data.at).toLocaleString()}` : since ? "Findings" : "Open findings"),
       controls,
       el("p", { class: "count" }, `${rows.length} findings`,
         counts.length ? " (" : "", counts.map(([l, n], i) => [i ? ", " : "", el("span", { class: `level-${l}` }, `${n} ${l}`)]), counts.length ? ")" : "",
@@ -313,6 +336,29 @@ async function viewTypes(params) {
   render(params);
 }
 
+// timeline returns the events of an object, newest first.
+function timeline(o) {
+  const ev = [];
+  const add = (at, kind, text, extra) => at && ev.push({ at, kind, text, ...extra });
+  add(o.createdAt, "object", "created (creationTimestamp)");
+  add(o.firstSeen, "object", "first seen by konmon");
+  add(o.deletedAt, "object", "deleted");
+  for (const c of o.conditions) {
+    const text = c.change === "removed" ? `condition ${c.type} removed`
+      : `condition ${c.type}=${c.status}${c.reason ? " " + c.reason : ""}${c.message ? ": " + c.message : ""}`;
+    add(c.observedAt, "condition", text, { bad: c.status !== "True" && c.change !== "removed" });
+  }
+  for (const f of o.findings) {
+    add(f.firstSeen, "finding", `finding opened: ${f.message} [${f.check}]`, { level: f.level });
+    add(f.resolved, "finding", `finding resolved: ${f.message} [${f.check}]`, { level: "resolved" });
+  }
+  o.revisions.forEach((r, i) => {
+    const first = i === o.revisions.length - 1 && o.revisionCount === o.revisions.length;
+    add(r.observedAt, "revision", first ? `first stored revision ${r.resourceVersion}` : `changed: resourceVersion ${r.resourceVersion}`, { rv: r.resourceVersion });
+  });
+  return ev.sort((a, b) => new Date(b.at) - new Date(a.at));
+}
+
 function diffPre(text) {
   const pre = el("pre", {});
   for (const line of text.split("\n")) {
@@ -331,18 +377,39 @@ async function viewObject(args, params) {
   const o = await api("/api/objects/" + encodeURIComponent(uid));
   if (token !== routing) return;
   const findingRows = o.findings.map((f) => ({ ...f, _class: f.resolved ? "resolved" : "" }));
+  const events = timeline(o);
+  const kinds = ["condition", "finding", "revision", "object"];
+  const shown = new Set(kinds);
+  const timelineBox = el("div", {});
+  const renderTimeline = () => {
+    const rows = events.filter((e) => shown.has(e.kind));
+    fill(timelineBox, 
+      el("div", { class: "controls" }, kinds.map((k) => el("label", {},
+        el("input", { type: "checkbox", checked: shown.has(k), onchange: (e) => { e.target.checked ? shown.add(k) : shown.delete(k); renderTimeline(); } }),
+        `${k}s (${events.filter((e) => e.kind === k).length})`))),
+      rows.length ? el("div", { class: "table-wrap" }, el("table", { class: "timeline" }, el("tbody", {}, rows.slice(0, 500).map((e) =>
+        el("tr", { class: e.level === "resolved" ? "resolved" : "" },
+          el("td", { class: "nowrap", title: new Date(e.at).toISOString() }, new Date(e.at).toLocaleString()),
+          el("td", { class: "nowrap muted" }, ago(e.at)),
+          el("td", {}, e.level && e.level !== "resolved" ? [levelSpan(e.level), " "] : null,
+            e.bad ? el("span", { class: "level-WARN" }, e.text) : e.text,
+            e.rv ? [" ", el("a", { href: "#", onclick: (ev) => { ev.preventDefault(); showRevision(e.rv); revBox.scrollIntoView(); } }, "diff")] : null),
+        ))))) : el("p", { class: "muted" }, "Nothing recorded."),
+      rows.length > 500 ? el("p", { class: "muted" }, `The newest 500 of ${rows.length} events.`) : null,
+    );
+  };
   const revBox = el("div", {});
   const showRevision = async (rv) => {
-    revBox.replaceChildren(el("p", { class: "muted" }, "Loading…"));
+    fill(revBox, el("p", { class: "muted" }, "Loading…"));
     try {
       const r = await api(`/api/objects/${encodeURIComponent(uid)}/revisions/${encodeURIComponent(rv)}`);
-      revBox.replaceChildren(
+      fill(revBox, 
         el("h2", {}, `Revision ${r.resourceVersion}`, el("span", { class: "muted" }, ` observed ${ago(r.observedAt)}`)),
         r.diff ? diffPre(r.diff) : el("p", { class: "muted" }, r.previous ? "No change besides metadata." : "The first stored revision."),
         el("details", {}, el("summary", {}, "Full YAML of this revision"), el("pre", {}, r.yaml)),
       );
     } catch (e) {
-      revBox.replaceChildren(el("p", { class: "error" }, e.message));
+      fill(revBox, el("p", { class: "error" }, e.message));
     }
   };
   show(
@@ -351,6 +418,7 @@ async function viewObject(args, params) {
       el("dt", {}, "Resource"), el("dd", {}, el("a", { href: hashFor("objects", [], new URLSearchParams({ resource: o.resource })) }, o.resource), " ", el("span", { class: "muted" }, o.apiVersion)),
       o.namespace ? [el("dt", {}, "Namespace"), el("dd", {}, el("a", { href: hashFor("objects", [], new URLSearchParams({ namespace: o.namespace })) }, o.namespace))] : null,
       el("dt", {}, "UID"), el("dd", { class: "mono" }, o.uid),
+      o.createdAt ? [el("dt", {}, "Created"), el("dd", { title: o.createdAt }, ago(o.createdAt))] : null,
       el("dt", {}, "First seen"), el("dd", { title: o.firstSeen }, ago(o.firstSeen)),
       el("dt", {}, "Changed"), el("dd", { title: o.updatedAt }, ago(o.updatedAt)),
       o.deletedAt ? [el("dt", {}, "Deleted"), el("dd", { title: o.deletedAt }, ago(o.deletedAt))] : null,
@@ -363,14 +431,8 @@ async function viewObject(args, params) {
       { key: "firstSeen", label: "First seen", value: (f) => f.firstSeen, cell: (f) => timeCell(f.firstSeen) },
       { key: "resolved", label: "Resolved", value: (f) => f.resolved || "", cell: (f) => timeCell(f.resolved) },
     ], findingRows, "level") : el("p", { class: "muted" }, "None recorded."),
-    el("h2", {}, `Condition changes (${o.conditions.length})`),
-    o.conditions.length ? localTable([
-      { key: "observedAt", label: "Observed", value: (c) => c.observedAt, cell: (c) => timeCell(c.observedAt) },
-      { key: "type", label: "Type", value: (c) => c.type },
-      { key: "status", label: "Status", value: (c) => (c.change === "removed" ? "removed" : c.status) },
-      { key: "reason", label: "Reason", value: (c) => c.reason },
-      { key: "message", label: "Message", value: (c) => c.message, cls: "msg" },
-    ], o.conditions, "observedAt", "desc") : el("p", { class: "muted" }, "None recorded."),
+    el("h2", {}, "Timeline"),
+    timelineBox,
     el("h2", {}, `Revisions (${o.revisionCount})`),
     o.revisionCount > o.revisions.length ? el("p", { class: "muted" }, `The newest ${o.revisions.length} of ${o.revisionCount}.`) : null,
     o.revisions.length ? el("select", { size: Math.min(o.revisions.length, 8), class: "revisions", onchange: (e) => showRevision(e.target.value) },
@@ -381,6 +443,7 @@ async function viewObject(args, params) {
     el("h2", {}, "Current object"),
     el("pre", {}, o.yaml),
   );
+  renderTimeline();
 }
 
 // --- main ---

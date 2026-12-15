@@ -230,12 +230,21 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 }
 
 // findings returns the open findings, with ?since= (a duration like 24h)
-// also those resolved since then.
+// also those resolved since then, with ?at= (RFC3339, or a duration ago)
+// those open at that time.
 func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 	now := s.now()
 	var rows []store.FindingRow
 	var err error
-	if v := r.URL.Query().Get("since"); v != "" {
+	at := now
+	if v := r.URL.Query().Get("at"); v != "" {
+		var ok bool
+		if at, ok = parseAt(v, now); !ok {
+			http.Error(w, "at: an RFC3339 time or a duration ago like 2h", http.StatusBadRequest)
+			return
+		}
+		rows, err = s.Store.FindingsAt(r.Context(), at)
+	} else if v := r.URL.Query().Get("since"); v != "" {
 		d, perr := time.ParseDuration(v)
 		if perr != nil || d < 0 {
 			http.Error(w, "since: a duration like 24h", http.StatusBadRequest)
@@ -251,10 +260,21 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 	}
 	result := make([]Finding, 0, len(rows))
 	for i := range rows {
-		result = append(result, s.toFinding(&rows[i], now))
+		result = append(result, s.toFinding(&rows[i], at))
 	}
 	sortFindings(result)
-	s.writeJSON(w, map[string]any{"now": now, "findings": result})
+	s.writeJSON(w, map[string]any{"now": now, "at": at, "findings": result})
+}
+
+// parseAt parses an RFC3339 time or a duration ago (2h).
+func parseAt(v string, now time.Time) (time.Time, bool) {
+	if d, err := time.ParseDuration(v); err == nil && d >= 0 {
+		return now.Add(-d), true
+	}
+	if t, err := time.Parse(time.RFC3339, v); err == nil {
+		return t, true
+	}
+	return time.Time{}, false
 }
 
 // Resource is a stored type with its number of objects.
@@ -359,6 +379,8 @@ type RevisionInfo struct {
 
 type objectDetail struct {
 	Object
+	// CreatedAt is metadata.creationTimestamp; zero if not known.
+	CreatedAt  time.Time         `json:"createdAt,omitzero"`
 	YAML       string            `json:"yaml"`
 	Findings   []Finding         `json:"findings"`
 	Conditions []ConditionChange `json:"conditions"`
@@ -382,6 +404,14 @@ func (s *Server) object(w http.ResponseWriter, r *http.Request) {
 	now := s.now()
 	d := objectDetail{Object: toObject(&row), Findings: []Finding{}, Conditions: []ConditionChange{}, Revisions: []RevisionInfo{}}
 	d.YAML = toYAML(data)
+	var meta struct {
+		Metadata struct {
+			CreationTimestamp time.Time `json:"creationTimestamp"`
+		} `json:"metadata"`
+	}
+	if json.Unmarshal(data, &meta) == nil {
+		d.CreatedAt = meta.Metadata.CreationTimestamp
+	}
 	findings, err := s.Store.FindingsOfObject(ctx, uid, time.Time{})
 	if err != nil {
 		s.fail(w, err)

@@ -33,7 +33,7 @@ func testServer(t *testing.T) *Server {
 	}
 	ref := store.ObjectRef{GVR: deployGVR, Kind: "Deployment", Namespace: "shop", Name: "web", UID: "uid-web"}
 	obj := func(rv string, replicas int) []byte {
-		return []byte(`{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"web","namespace":"shop","uid":"uid-web","resourceVersion":"` +
+		return []byte(`{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"web","namespace":"shop","uid":"uid-web","creationTimestamp":"2026-10-01T00:00:00Z","resourceVersion":"` +
 			rv + `"},"spec":{"replicas":` + strconv.Itoa(replicas) + `}}`)
 	}
 	err = st.Update(ctx, func(tx *store.Tx) error {
@@ -114,6 +114,21 @@ func TestFindings(t *testing.T) {
 	if len(all.Findings) != 3 || all.Findings[0].Check != "old" || all.Findings[0].Resolved.IsZero() {
 		t.Errorf("since: %+v", all.Findings)
 	}
+	var then struct {
+		At       time.Time
+		Findings []Finding
+	}
+	get(t, h, "/api/findings?at=2026-10-24T12:01:00Z", &then)
+	if len(then.Findings) != 3 || !then.At.Equal(t0.Add(time.Minute)) {
+		t.Errorf("at: %+v", then)
+	}
+	get(t, h, "/api/findings?at=30m", &then)
+	if len(then.Findings) != 2 {
+		t.Errorf("at, a duration ago: %+v", then)
+	}
+	if rec := get(t, h, "/api/findings?at=noon", nil); rec.Code != http.StatusBadRequest {
+		t.Errorf("bad at: %d", rec.Code)
+	}
 	if rec := get(t, h, "/api/findings?since=yesterday", nil); rec.Code != http.StatusBadRequest {
 		t.Errorf("bad since: %d", rec.Code)
 	}
@@ -162,7 +177,7 @@ func TestObjects(t *testing.T) {
 
 	var d objectDetail
 	get(t, h, "/api/objects/uid-web", &d)
-	if d.Kind != "Deployment" || !strings.Contains(d.YAML, "replicas: 3") || len(d.Findings) != 3 ||
+	if d.Kind != "Deployment" || !d.CreatedAt.Equal(time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)) || !strings.Contains(d.YAML, "replicas: 3") || len(d.Findings) != 3 ||
 		len(d.Conditions) != 1 || len(d.Revisions) != 2 || d.RevisionCount != 2 || d.Revisions[0].ResourceVersion != "2" {
 		t.Errorf("object: %+v", d)
 	}
