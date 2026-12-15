@@ -857,3 +857,15 @@ func TestStaticFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestOverview(t *testing.T) {
+	h := testServer(t).Handler()
+	var o overview
+	get(t, h, "/api/overview", &o)
+	// The test server: 2 open findings (WARN conditions, INFO ignored by
+	// the config), a Deployment and a Pod, 1 change after the first seen.
+	if o.Levels["WARN"] != 1 || o.Levels["INFO"] != 0 || len(o.Checks) != 1 || o.Checks[0].Check != "conditions" ||
+		o.Opened24h != 3 || o.Pods != 1 || o.Changes24h != 1 || o.VolumeNote == "" || !o.LastWrite.Equal(t0.Add(time.Minute)) {
+		t.Errorf("got %+v", o)
+	}
+}

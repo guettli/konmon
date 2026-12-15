@@ -311,3 +311,33 @@ details.commands {
 details.commands code {
   font-size: 12px;
 }
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: 14px;
+}
+.card {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 14px;
+}
+.card h2 {
+  margin-top: 0;
+}
+.big {
+  font-size: 16px;
+  margin: 4px 0 8px;
+}
+ul.plain {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 6px;
+}
+ul.plain li {
+  padding: 2px 0;
+}
+table.compact td {
+  padding: 2px 6px;
+}
