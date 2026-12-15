@@ -1568,6 +1568,13 @@ type Change struct {
 	// First: stored when konmon first saw the object (not a change). After
 	// pruning, the oldest kept revision of an object is not First.
 	First bool
+	// objectGz: the revision, compressed; see Object.
+	objectGz []byte
+}
+
+// Object returns the JSON of the revision.
+func (c *Change) Object() ([]byte, error) {
+	return gunzipBytes(c.objectGz)
 }
 
 // Changes returns stored revisions, newest first, joined with their
@@ -1604,7 +1611,7 @@ func (s *Store) Changes(ctx context.Context, q ChangeQuery) ([]Change, error) {
 		limit = 200
 	}
 	//nolint:gosec // the conditions are constant fragments, the values are bound
-	rows, err := s.db.QueryContext(ctx, `SELECT r.rowid, r.resource_version, r.observed_at,
+	rows, err := s.db.QueryContext(ctx, `SELECT r.rowid, r.resource_version, r.observed_at, r.object_gz,
 		o.uid, o.api_group, o.api_version, o.resource, o.kind, o.namespace, o.name, o.first_seen, o.updated_at, o.deleted_at,
 		r.observed_at <= o.first_seen
 		FROM revisions r JOIN objects o ON o.uid = r.uid
@@ -1619,7 +1626,7 @@ func (s *Store) Changes(ctx context.Context, q ChangeQuery) ([]Change, error) {
 		var c Change
 		var observed, first, updated int64
 		var deleted sql.NullInt64
-		if err := rows.Scan(&c.Cursor.RowID, &c.ResourceVersion, &observed,
+		if err := rows.Scan(&c.Cursor.RowID, &c.ResourceVersion, &observed, &c.objectGz,
 			&c.UID, &c.GVR.Group, &c.GVR.Version, &c.GVR.Resource, &c.Kind, &c.Namespace, &c.Name, &first, &updated, &deleted,
 			&c.First); err != nil {
 			return nil, err

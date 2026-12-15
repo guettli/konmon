@@ -101,23 +101,46 @@ type changePage struct {
 	Partial bool `json:"partial,omitempty"`
 }
 
+// changeBatch is the number of revisions read at once: the revision
+// before a change is often in the same batch.
+const changeBatch = 1000
+
 // changePage reads batches of revisions until limit of them pass the
 // filters, maxScan were read, or there are no more.
 func (s *Server) changePage(r *http.Request, q store.ChangeQuery, limit int, withStatus, withFirst bool) (changePage, error) {
 	ctx := r.Context()
 	page := changePage{Changes: []Change{}}
-	// prev: the revision before the last one handled, by uid: usually
-	// the current revision of the next row of the same object.
-	type known struct {
-		rowid int64
-		rev   *store.Revision
-	}
-	prevOf := map[string]known{}
 	for {
-		q.Limit = min(limit, maxScan-page.Scanned)
+		q.Limit = min(changeBatch, maxScan-page.Scanned)
 		batch, err := s.Store.Changes(ctx, q)
 		if err != nil {
 			return page, err
+		}
+		// The next older revision of the same object in the batch is
+		// the one before; only otherwise it is read on its own.
+		prevIndex := make([]int, len(batch))
+		next := map[string]int{}
+		for i := len(batch) - 1; i >= 0; i-- {
+			prevIndex[i] = -1
+			if j, ok := next[batch[i].UID]; ok {
+				prevIndex[i] = j
+			}
+			next[batch[i].UID] = i
+		}
+		// Each revision is decompressed and parsed once: it is the
+		// current one of a change and the previous one of the next.
+		parsed := map[int]map[string]any{}
+		object := func(i int) (map[string]any, error) {
+			if m, ok := parsed[i]; ok {
+				return m, nil
+			}
+			b, err := batch[i].Object()
+			if err != nil {
+				return nil, err
+			}
+			m := parseQuiet(b)
+			parsed[i] = m
+			return m, nil
 		}
 		for i := range batch {
 			c := &batch[i]
@@ -129,19 +152,28 @@ func (s *Server) changePage(r *http.Request, q store.ChangeQuery, limit int, wit
 			}
 			ch := Change{Object: toObject(&c.ObjectRow), ResourceVersion: c.ResourceVersion, ObservedAt: c.ObservedAt, First: c.First}
 			if !c.First {
-				var cur *store.Revision
-				if k, ok := prevOf[c.UID]; ok && k.rowid == c.Cursor.RowID {
-					cur = k.rev
-				} else if cur, err = s.Store.RevisionAt(ctx, c.UID, c.Cursor.RowID); err != nil {
-					return page, err
-				}
-				prev, prevRow, err := s.Store.PreviousRevision(ctx, c.UID, c.Cursor)
+				cur, err := object(i)
 				if err != nil {
 					return page, err
 				}
-				if prev != nil {
-					prevOf[c.UID] = known{prevRow, prev}
-					ch.Paths, ch.StatusOnly = changedPaths(prev.Object, cur.Object)
+				var prev map[string]any
+				known := false
+				if j := prevIndex[i]; j >= 0 {
+					if prev, err = object(j); err != nil {
+						return page, err
+					}
+					known = true
+				} else {
+					rev, _, err := s.Store.PreviousRevision(ctx, c.UID, c.Cursor)
+					if err != nil {
+						return page, err
+					}
+					if rev != nil {
+						prev, known = parseQuiet(rev.Object), true
+					}
+				}
+				if known {
+					ch.Paths, ch.StatusOnly = changedMapPaths(prev, cur)
 				} else {
 					ch.PreviousPruned = true
 				}
@@ -186,16 +218,28 @@ func parseCursor(s string) (store.Cursor, error) {
 // versions of an object (a list is one field), without the noisy metadata,
 // and whether only status (or only noisy metadata) changed.
 func changedPaths(a, b []byte) ([]string, bool) {
-	var x, y map[string]any
-	if json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil {
-		return nil, false
+	return changedMapPaths(parseQuiet(a), parseQuiet(b))
+}
+
+// parseQuiet parses a revision without the noisy metadata; nil if it is
+// not JSON.
+func parseQuiet(data []byte) map[string]any {
+	var m map[string]any
+	if json.Unmarshal(data, &m) != nil {
+		return nil
 	}
-	for _, m := range []map[string]any{x, y} {
-		if md, ok := m["metadata"].(map[string]any); ok {
-			for _, f := range noisyFields {
-				delete(md, f)
-			}
+	if md, ok := m["metadata"].(map[string]any); ok {
+		for _, f := range noisyFields {
+			delete(md, f)
 		}
+	}
+	return m
+}
+
+// changedMapPaths is changedPaths of parsed revisions (see parseQuiet).
+func changedMapPaths(x, y map[string]any) ([]string, bool) {
+	if x == nil || y == nil {
+		return nil, false
 	}
 	var paths []string
 	diffMaps("", x, y, &paths)
