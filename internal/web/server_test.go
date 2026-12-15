@@ -716,6 +716,12 @@ func TestCompareAndAt(t *testing.T) {
 	if rev.Previous != "1" || !strings.Contains(rev.Diff, "+  replicas: 3") {
 		t.Errorf("compare: %+v", rev)
 	}
+	// A newer base: still from the older to the newer one.
+	var newer revisionDetail
+	get(t, h, "/api/objects/uid-web/revisions/1?base=2", &newer)
+	if newer.Previous != "2" || !strings.Contains(newer.Diff, "-  replicas: 1\n+  replicas: 3") || !strings.HasPrefix(newer.Diff, "--- resourceVersion 1\n") {
+		t.Errorf("newer base: %+v", newer)
+	}
 	if rec := get(t, h, "/api/objects/uid-web/revisions/2?base=9", nil); rec.Code != http.StatusNotFound {
 		t.Errorf("missing base: %d", rec.Code)
 	}

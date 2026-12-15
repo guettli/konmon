@@ -207,7 +207,8 @@ type summary struct {
 	Types   int            `json:"types"`
 	// LastSeen is the newest last_seen of a finding: when 'konmon run'
 	// evaluated last (zero if there are no findings).
-	LastSeen  time.Time `json:"lastSeen,omitzero"` // LastWrite: when konmon run last stored a change (zero: never).
+	LastSeen time.Time `json:"lastSeen,omitzero"`
+	// LastWrite: when konmon run last stored a change (zero: never).
 	LastWrite time.Time `json:"lastWrite,omitzero"`
 }
 
@@ -487,8 +488,12 @@ type revisionDetail struct {
 	YAML string `json:"yaml"`
 	// Previous is the revision before; empty for the first one.
 	Previous string `json:"previous,omitempty"`
-	// Diff is a unified diff from the previous revision.
+	// Diff is a unified diff from the previous revision (from the older of
+	// the two with ?base=).
 	Diff string `json:"diff,omitempty"`
+	// DeletedAt: for an object as of a time, the object is deleted since;
+	// the diff goes to its last state.
+	DeletedAt time.Time `json:"deletedAt,omitzero"`
 }
 
 // objectAt serves the stored revision of an object at ?t= (RFC3339): the
@@ -501,7 +506,7 @@ func (s *Server) objectAt(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "t: an RFC3339 time", http.StatusBadRequest)
 		return
 	}
-	_, current, err := s.Store.ObjectByUID(ctx, uid)
+	obj, current, err := s.Store.ObjectByUID(ctx, uid)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -521,7 +526,13 @@ func (s *Server) objectAt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := revisionDetail{RevisionInfo: RevisionInfo{ResourceVersion: rev.ResourceVersion, ObservedAt: rev.ObservedAt}, YAML: toYAML(rev.Object)}
-	if d.Diff, err = diff(rev.Object, current, rev.ResourceVersion, "now"); err != nil {
+	target := "now"
+	if !obj.DeletedAt.IsZero() {
+		// The stored object is its last state.
+		target = "deleted " + obj.DeletedAt.UTC().Format(time.RFC3339)
+		d.DeletedAt = obj.DeletedAt
+	}
+	if d.Diff, err = diff(rev.Object, current, rev.ResourceVersion, target); err != nil {
 		s.fail(w, err)
 		return
 	}
@@ -536,26 +547,40 @@ var noisyFields = []string{"resourceVersion", "managedFields", "generation"}
 func (s *Server) revision(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	uid, rv := r.PathValue("uid"), r.PathValue("rv")
-	cur, prev, err := s.Store.RevisionWithPrevious(ctx, uid, rv)
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
+	var cur, prev *store.Revision
+	var err error
 	if base := r.URL.Query().Get("base"); base != "" {
-		rowid, err := s.Store.RevisionRowID(ctx, uid, base)
+		rowid, err := s.Store.RevisionRowID(ctx, uid, rv)
 		if err != nil {
 			s.fail(w, err)
 			return
 		}
-		if prev, err = s.Store.RevisionAt(ctx, uid, rowid); err != nil {
+		baseRow, err := s.Store.RevisionRowID(ctx, uid, base)
+		if err != nil {
 			s.fail(w, err)
 			return
 		}
+		if cur, err = s.Store.RevisionAt(ctx, uid, rowid); err != nil {
+			s.fail(w, err)
+			return
+		}
+		if prev, err = s.Store.RevisionAt(ctx, uid, baseRow); err != nil {
+			s.fail(w, err)
+			return
+		}
+	} else if cur, prev, err = s.Store.RevisionWithPrevious(ctx, uid, rv); err != nil {
+		s.fail(w, err)
+		return
 	}
 	d := revisionDetail{RevisionInfo: RevisionInfo{ResourceVersion: rv, ObservedAt: cur.ObservedAt}, YAML: toYAML(cur.Object)}
 	if prev != nil {
 		d.Previous = prev.ResourceVersion
-		d.Diff, err = diff(prev.Object, cur.Object, d.Previous, rv)
+		// Always from the older to the newer one.
+		older, newer := prev, cur
+		if prev.ObservedAt.After(cur.ObservedAt) {
+			older, newer = cur, prev
+		}
+		d.Diff, err = diff(older.Object, newer.Object, older.ResourceVersion, newer.ResourceVersion)
 		if err != nil {
 			s.fail(w, err)
 			return

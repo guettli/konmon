@@ -914,6 +914,7 @@ async function viewObject(args, params) {
       // Compare with any stored revision, not only the one before.
       const compare = el("select", { onchange: (e) => showRevision(rv, e.target.value) },
         el("option", { value: "" }, "the revision before"),
+        // Only the listed (newest) revisions.
         o.revisions.filter((x) => x.resourceVersion !== rv).map((x) =>
           el("option", { value: x.resourceVersion, selected: x.resourceVersion === base }, `${new Date(x.observedAt).toLocaleString()} · ${x.resourceVersion}`)));
       fill(revBox,
@@ -937,7 +938,7 @@ async function viewObject(args, params) {
       const r = await api(`/api/objects/${encodeURIComponent(uid)}/at?t=${encodeURIComponent(new Date(v).toISOString())}`);
       fill(revBox,
         el("h2", {}, `As of ${new Date(v).toLocaleString()}: revision ${r.resourceVersion}`, el("span", { class: "muted" }, ` observed ${ago(r.observedAt)}`)),
-        el("h3", {}, "What changed since then"),
+        el("h3", {}, r.deletedAt ? `What changed until it was deleted (${new Date(r.deletedAt).toLocaleString()})` : "What changed since then"),
         r.diff ? diffPre(r.diff) : el("p", { class: "muted" }, "Nothing besides metadata."),
         el("details", {}, el("summary", {}, "Full YAML then"), el("pre", {}, r.yaml)),
       );
@@ -995,10 +996,13 @@ async function refreshSummary() {
   try {
     const s = await api("/api/summary");
     const banner = document.getElementById("stale");
-    const age = s.lastWrite ? new Date(s.now) - new Date(s.lastWrite) : 0;
+    // A sign of life: a stored change, or an evaluation (it updates the
+    // open findings).
+    const last = [s.lastWrite, s.lastSeen].filter(Boolean).map(Date.parse).reduce((a, b) => Math.max(a, b), 0);
+    const age = last ? Date.parse(s.now) - last : 0;
     if (age > staleAfter) {
       banner.hidden = false;
-      fill(banner, `konmon run stored the last change ${ago(s.lastWrite, s.now)} (${new Date(s.lastWrite).toLocaleString()}): is it running? The data may be old.`);
+      fill(banner, `konmon run stored nothing since ${new Date(last).toLocaleString()} (${ago(new Date(last).toISOString(), s.now)}): is it running? The data may be old. (In a quiet cluster without findings this can be normal.)`);
     } else {
       banner.hidden = true;
     }
