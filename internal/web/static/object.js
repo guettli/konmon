@@ -103,6 +103,25 @@ function copyButton(text, label) {
   );
 }
 
+// downloadButton saves text as a file.
+function downloadButton(text, filename) {
+  return el(
+    "button",
+    {
+      onclick: () => {
+        const url = URL.createObjectURL(new Blob([text], { type: "application/yaml" }));
+        const a = el("a", { href: url, download: filename });
+        document.body.append(a);
+        a.click();
+        a.remove();
+        // Later: some browsers start the download after the click returns.
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
+      },
+    },
+    "download",
+  );
+}
+
 // kubectlCommands for an object: to look at it live in the cluster.
 function kubectlCommands(o) {
   const ns = o.namespace ? ` -n ${o.namespace}` : "";
@@ -550,7 +569,13 @@ async function viewObject(args, params) {
         r.diff
           ? diffPre(r.diff)
           : el("p", { class: "muted" }, r.previous ? "No change besides metadata." : "The first stored revision."),
-        el("details", {}, el("summary", {}, "Full YAML of this revision"), el("pre", {}, r.yaml)),
+        el(
+          "details",
+          {},
+          el("summary", {}, "Full YAML of this revision"),
+          copyButton(r.yaml, "copy YAML"),
+          el("pre", {}, r.yaml),
+        ),
       );
     } catch (e) {
       fill(revBox, el("p", { class: "error" }, e.message));
@@ -692,7 +717,15 @@ async function viewObject(args, params) {
           "None stored: the type is in --no-revisions-for, or they are older than --retention.",
         ),
     revBox,
-    el("h2", {}, "Current object"),
+    el(
+      "h2",
+      {},
+      "Current object",
+      " ",
+      copyButton(o.yaml, "copy YAML"),
+      " ",
+      downloadButton(o.yaml, `${o.kind.toLowerCase()}-${o.namespace ? o.namespace + "-" : ""}${o.name}.yaml`),
+    ),
     el("pre", {}, o.yaml),
   );
   renderTimeline();

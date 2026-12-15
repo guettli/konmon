@@ -3,6 +3,7 @@ package web
 import (
 	"cmp"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -41,6 +42,19 @@ type overview struct {
 
 	Changes1h  int `json:"changes1h"`
 	Changes24h int `json:"changes24h"`
+
+	// Coverage: what the database holds, per table: usage and
+	// volume_usage count hours with samples.
+	Coverage []coverage `json:"coverage"`
+	// DBBytes: the size of the database file (0 if not known).
+	DBBytes int64 `json:"dbBytes,omitempty"`
+}
+
+type coverage struct {
+	Table  string    `json:"table"`
+	Oldest time.Time `json:"oldest,omitzero"`
+	Newest time.Time `json:"newest,omitzero"`
+	Rows   int       `json:"rows"`
 }
 
 type checkCount struct {
@@ -157,6 +171,20 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	if o.Changes24h, err = s.Store.CountChanges(ctx, now.Add(-24*time.Hour)); err != nil {
 		s.fail(w, err)
 		return
+	}
+	cov, err := s.Store.Coverage(ctx)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	for _, c := range cov {
+		o.Coverage = append(o.Coverage, coverage{Table: c.Table, Oldest: c.Oldest, Newest: c.Newest, Rows: c.Rows})
+	}
+	// With the write-ahead log, which can be large on a busy database.
+	for _, path := range []string{s.DB, s.DB + "-wal"} {
+		if info, err := os.Stat(path); err == nil {
+			o.DBBytes += info.Size()
+		}
 	}
 	s.writeJSON(w, o)
 }

@@ -153,6 +153,55 @@ async function viewOverview() {
           link("changes", { since: "1h" }, "the last hour"),
         ),
       ),
+      card("Recorded data", null, coverageTable(o)),
     ),
   );
+}
+
+// coverageLabels say what a table of the database holds, and what it is
+// needed for.
+const coverageLabels = {
+  objects: ["objects", "stored, also deleted ones"],
+  revisions: ["revisions", "for diffs, changes and as-of views"],
+  condition_history: ["condition changes", "for timelines and events"],
+  findings: ["finding periods", "open and resolved"],
+  usage: ["hours of usage", "suggestions need 24 h (Resources)"],
+  volume_usage: ["hours of volume usage", "growth needs a day of samples"],
+  node_boots: ["node boots", "for reboots"],
+};
+
+// coverageTable: what konmon run recorded, since when; why a page may be
+// empty yet.
+function coverageTable(o) {
+  return [
+    el(
+      "table",
+      { class: "compact" },
+      el(
+        "tbody",
+        {},
+        o.coverage.map((c) => {
+          const [what, why] = coverageLabels[c.table] || [c.table, ""];
+          return el(
+            "tr",
+            { title: why },
+            el("td", { class: "nowrap" }, `${c.rows} ${what}`),
+            el(
+              "td",
+              { class: "nowrap muted" },
+              c.oldest ? `since ${ago(c.oldest, o.now)}` : "none yet",
+              // A table which stopped getting data: konmon run cannot collect it any more.
+              c.newest &&
+                Date.parse(o.now) - Date.parse(c.newest) > 2 * 3600000 &&
+                c.table !== "node_boots" &&
+                c.table !== "objects"
+                ? el("div", { class: "level-WARN" }, `the newest ${ago(c.newest, o.now)}`)
+                : null,
+            ),
+          );
+        }),
+      ),
+    ),
+    o.dbBytes ? el("p", { class: "muted" }, `Database: ${bytes(o.dbBytes)}`) : null,
+  ];
 }
