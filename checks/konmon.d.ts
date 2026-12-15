@@ -414,6 +414,32 @@ declare module "konmon" {
    */
   export function podRequests(spec: any): { cpu: number; memory: number };
 
+  /** Whether a pod spec tolerates a taint of a Node (its key, value and effect). */
+  export function toleratesTaint(spec: any, taint: { key?: string; value?: string; effect?: string }): boolean;
+
+  /**
+   * Whether a Node matches NodeSelectorTerms (of a required node affinity
+   * or of the node affinity of a PersistentVolume): one of the terms
+   * matches, a term matches if all its matchExpressions and matchFields
+   * (metadata.name) do. No terms or an empty term match nothing.
+   */
+  export function matchesNodeSelectorTerms(node: KubeObject, terms: readonly any[] | null | undefined): boolean;
+
+  /**
+   * Whether a Node matches the nodeSelector and the required node affinity
+   * of a pod spec. Taints and the state of the Node are not considered.
+   */
+  export function matchesNodeAffinity(spec: any, node: KubeObject): boolean;
+
+  /**
+   * Whether the scheduler may place a Pod with this spec on a Node, apart
+   * from free resources and Pod (anti-)affinity: the Node is Ready, not
+   * cordoned nor being deleted, the Pod tolerates its NoSchedule and
+   * NoExecute taints, and it matches the nodeSelector and the required node
+   * affinity (matchesNodeAffinity).
+   */
+  export function schedulableOn(spec: any, node: KubeObject): boolean;
+
   /** The labels of a Pod or of the pod template of a workload. */
   export function podLabels(obj: KubeObject, resource: string): Readonly<Record<string, string>>;
 }

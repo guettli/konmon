@@ -103,6 +103,56 @@ export function podRequests(spec) {
   }
   return result;
 }
+export function toleratesTaint(spec, taint) {
+  return ((spec && spec.tolerations) || []).some((t) => {
+    if (t.effect && t.effect !== taint.effect) return false;
+    if (!t.key) return t.operator === "Exists";
+    if (t.key !== taint.key) return false;
+    return t.operator === "Exists" || (t.value || "") === (taint.value || "");
+  });
+}
+function matchesNodeSelectorTerm(node, term) {
+  const labels = (node.metadata && node.metadata.labels) || {};
+  const exprs = [];
+  for (const e of term.matchExpressions || []) exprs.push({ e, value: labels[e.key] });
+  for (const e of term.matchFields || []) exprs.push({ e, value: e.key === "metadata.name" ? node.metadata.name : undefined });
+  if (exprs.length === 0) return false;
+  return exprs.every(({ e, value }) => {
+    const values = e.values || [];
+    switch (e.operator) {
+      case "In": return value !== undefined && values.includes(value);
+      case "NotIn": return value === undefined || !values.includes(value);
+      case "Exists": return value !== undefined;
+      case "DoesNotExist": return value === undefined;
+      case "Gt": return value !== undefined && Number(value) > Number(values[0]);
+      case "Lt": return value !== undefined && Number(value) < Number(values[0]);
+      default: return false;
+    }
+  });
+}
+export function matchesNodeSelectorTerms(node, terms) {
+  return Array.isArray(terms) && terms.some((t) => t != null && matchesNodeSelectorTerm(node, t));
+}
+export function matchesNodeAffinity(spec, node) {
+  const labels = (node.metadata && node.metadata.labels) || {};
+  const sel = (spec && spec.nodeSelector) || {};
+  for (const k of Object.keys(sel)) if (labels[k] !== sel[k]) return false;
+  const terms = spec && spec.affinity && spec.affinity.nodeAffinity &&
+    spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution &&
+    spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms;
+  if (Array.isArray(terms) && terms.length > 0 && !matchesNodeSelectorTerms(node, terms)) return false;
+  return true;
+}
+export function schedulableOn(spec, node) {
+  const ns = node.spec || {};
+  if (ns.unschedulable || node.metadata.deletionTimestamp) return false;
+  const ready = ((node.status && node.status.conditions) || []).some((c) => c.type === "Ready" && c.status === "True");
+  if (!ready) return false;
+  for (const t of ns.taints || []) {
+    if ((t.effect === "NoSchedule" || t.effect === "NoExecute") && !toleratesTaint(spec, t)) return false;
+  }
+  return matchesNodeAffinity(spec, node);
+}
 export function podLabels(obj, resource) {
   if (resource === "pods") return (obj.metadata && obj.metadata.labels) || {};
   if (resource === "cronjobs") return (((obj.spec || {}).jobTemplate || {}).spec || {}).template?.metadata?.labels || {};

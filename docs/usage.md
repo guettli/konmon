@@ -72,6 +72,26 @@ kustomizations.kustomize.toolkit.fluxcd.io flux-system/infra uid=10cb7e5c-… fi
 
 
 
+## Draining a Node
+
+`konmon drain-check NODE` tells whether draining the Node (for an upgrade, or losing it) interrupts the workload. It lists the cluster once and runs two checks for that Node:
+
+- `pdb-blocks-drain`: PodDisruptionBudgets which make `kubectl drain` hang (the eviction API refuses with 429 and drain retries forever).
+- `node-loss-capacity`: Pods which fit on no other Node. konmon takes the Node away and places its Pods (not those of DaemonSets, static Pods or Pods without a controller) one by one on the other Nodes, like the scheduler: requests and free Pod slots per Node (not in total: 10 free CPUs on five Nodes do not take a Pod which requests 4), taints, nodeSelector and node affinity, the node affinity of bound PersistentVolumes (local and zonal volumes), required Pod (anti-)affinity and topology spread constraints.
+
+```console
+$ konmon drain-check worker-3
+PodDisruptionBudgets: ok
+Room for its Pods on the other Nodes:
+     nodes worker-3 losing this Node (drain, upgrade, failure) leaves 2 Pods unscheduled: data/db-0 (the PersistentVolume of its claim data-db-0 (bound to this Node) allows no other Node), app/web-1 (its topology spread constraint (kubernetes.io/hostname, DoNotSchedule) rules out every other Node) [node-loss-capacity]
+
+Draining worker-3 is not safe: Pods stay unscheduled.
+```
+
+Exit code 0 if the drain is safe, 1 if not, 2 if not everything could be listed, 3 if konmon could not check. Nothing is changed in the cluster.
+
+`node-loss-capacity` also runs in `konmon check` and `konmon run` for every Node, not only the largest: the cluster must survive the loss of any one. It stays quiet about what a new Node fixes when there is a cluster autoscaler (a lack of CPU, memory or Pod slots; anti-affinity and spread per hostname), and in a cluster with one Node for workloads. The simulation is an approximation (no preemption, no host ports, no scoring), see the header of [node-loss-capacity.ts](../checks/node-loss-capacity.ts).
+
 ## Volume usage
 
 `konmon volumes` shows how full the volumes of PersistentVolumeClaims are, the fullest first (by free space or free inodes in percent, whichever is lower), and the total:

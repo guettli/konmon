@@ -28,6 +28,7 @@ False positives: 'konmon triage' fixes them in your config file, and
 * [konmon certs](konmon_certs.md)	 - List the certificates and tokens of the cluster, the soonest expiring first
 * [konmon check](konmon_check.md)	 - Run all checks once and print the findings
 * [konmon checks](konmon_checks.md)	 - List, test and write checks
+* [konmon drain-check](konmon_drain-check.md)	 - Tell whether draining a Node is safe: PodDisruptionBudgets and room for its Pods elsewhere
 * [konmon findings](konmon_findings.md)	 - Show the findings which are open now, or were open at a given time
 * [konmon history](konmon_history.md)	 - Show the condition changes and findings of one object over time
 * [konmon report](konmon_report.md)	 - Tell the maintainers about a false positive, an idea or a bug

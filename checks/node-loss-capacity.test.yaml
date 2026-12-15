@@ -1,0 +1,710 @@
+check: node-loss-capacity
+cases:
+  - name: the Pods fit on the other Node
+    resource: nodes
+    object: &w1
+      metadata: {name: w1, labels: {kubernetes.io/hostname: w1, zone: a}}
+      status:
+        allocatable: {cpu: "4", memory: 16Gi, pods: "110"}
+        conditions: [{type: Ready, status: "True"}]
+    related:
+      - resource: nodes
+        object: &w2
+          metadata: {name: w2, labels: {kubernetes.io/hostname: w2, zone: b}}
+          status:
+            allocatable: {cpu: "4", memory: 16Gi, pods: "110"}
+            conditions: [{type: Ready, status: "True"}]
+      - resource: pods
+        object: &web1
+          metadata:
+            name: web-1
+            namespace: app
+            uid: u-web1
+            labels: {app: web}
+            ownerReferences: [{apiVersion: apps/v1, kind: ReplicaSet, name: web-5d8f, uid: rs, controller: true}]
+          spec:
+            nodeName: w1
+            containers: [{name: web, resources: {requests: {cpu: "1", memory: 1Gi}}}]
+          status: {phase: Running}
+      - resource: pods
+        object:
+          metadata:
+            name: db-0
+            namespace: data
+            uid: u-db
+            ownerReferences: [{apiVersion: apps/v1, kind: StatefulSet, name: db, uid: sts, controller: true}]
+          spec:
+            nodeName: w2
+            containers: [{name: db, resources: {requests: {cpu: "2", memory: 8Gi}}}]
+          status: {phase: Running}
+    expect: []
+
+  - name: not enough CPU left on the other Node
+    resource: nodes
+    object: *w1
+    related:
+      - resource: nodes
+        object: *w2
+      - resource: pods
+        object:
+          metadata:
+            name: api-1
+            namespace: app
+            uid: u-api
+            ownerReferences: [{apiVersion: apps/v1, kind: ReplicaSet, name: api-7c9d, uid: rs, controller: true}]
+          spec:
+            nodeName: w1
+            containers: [{name: api, resources: {requests: {cpu: "3", memory: 1Gi}}}]
+          status: {phase: Running}
+      - resource: pods
+        object:
+          metadata:
+            name: batch-1
+            namespace: jobs
+            uid: u-batch
+            ownerReferences: [{apiVersion: batch/v1, kind: Job, name: batch, uid: job, controller: true}]
+          spec:
+            nodeName: w2
+            containers: [{name: b, resources: {requests: {cpu: 2500m}}}]
+          status: {phase: Running}
+    expect:
+      - message: "losing this Node (drain, upgrade, failure) leaves 1 Pod unscheduled: app/api-1 (needs 3 CPU, at most 1.5 CPU free on a Node it may run on)"
+        details: {pods: app/api-1}
+
+  - name: the free CPU is split over two Nodes; Pods are placed one by one
+    resource: nodes
+    object: *w1
+    related:
+      - resource: nodes
+        object: *w2
+      - resource: nodes
+        object:
+          metadata: {name: w3}
+          status:
+            allocatable: {cpu: "4", memory: 16Gi}
+            conditions: [{type: Ready, status: "True"}]
+      - resource: pods
+        object:
+          metadata:
+            name: big
+            namespace: app
+            ownerReferences: [{apiVersion: apps/v1, kind: ReplicaSet, name: big-1, uid: rs1, controller: true}]
+          spec:
+            nodeName: w1
+            containers: [{name: big, resources: {requests: {cpu: "3", memory: 2Gi}}}]
+          status: {phase: Running}
+      - resource: pods
+        object:
+          metadata:
+            name: small
+            namespace: app
+            ownerReferences: [{apiVersion: apps/v1, kind: ReplicaSet, name: small-1, uid: rs2, controller: true}]
+          spec:
+            nodeName: w1
+            containers: [{name: small, resources: {requests: {cpu: "2", memory: 1Gi}}}]
+          status: {phase: Running}
+      - resource: pods
+        object:
+          metadata: {name: fill-2, namespace: app, ownerReferences: [{apiVersion: apps/v1, kind: ReplicaSet, name: fill, uid: rs3, controller: true}]}
+          spec:
+            nodeName: w2
+            containers: [{name: f, resources: {requests: {cpu: "2"}}}]
+          status: {phase: Running}
+      - resource: pods
+        object:
+          metadata: {name: fill-3, namespace: app, ownerReferences: [{apiVersion: apps/v1, kind: ReplicaSet, name: fill, uid: rs3, controller: true}]}
+          spec:
+            nodeName: w3
+            containers: [{name: f, resources: {requests: {cpu: "2"}}}]
+          status: {phase: Running}
+    expect:
+      - message: "losing this Node (drain, upgrade, failure) leaves 1 Pod unscheduled: app/big (needs 3 CPU, at most 2 CPU free on a Node it may run on)"
+        details: {pods: app/big}
+
+  - name: a local PersistentVolume pins the Pod to the Node
+    resource: nodes
+    object: *w1
+    related:
+      - resource: nodes
+        object: *w2
+      - resource: pods
+        object:
+          metadata:
+            name: db-0
+            namespace: data
+            ownerReferences: [{apiVersion: apps/v1, kind: StatefulSet, name: db, uid: sts, controller: true}]
+          spec:
+            nodeName: w1
+            containers: [{name: db, resources: {requests: {cpu: 100m, memory: 1Gi}}}]
+            volumes: [{name: data, persistentVolumeClaim: {claimName: data-db-0}}]
+          status: {phase: Running}
+      - resource: persistentvolumeclaims
+        object:
+          metadata: {name: data-db-0, namespace: data}
+          spec: {volumeName: pvc-123}
+      - resource: persistentvolumes
+        object:
+          metadata: {name: pvc-123}
+          spec:
+            nodeAffinity:
+              required:
+                nodeSelectorTerms:
+                  - matchExpressions: [{key: kubernetes.io/hostname, operator: In, values: [w1]}]
+    expect:
+      - message: "losing this Node (drain, upgrade, failure) leaves 1 Pod unscheduled: data/db-0 (the PersistentVolume of its claim data-db-0 (bound to this Node) allows no other Node)"
+        details: {pods: data/db-0}
+
+  - name: a zonal volume needs a Node in its zone
+    resource: nodes
+    object: *w1
+    related:
+      - resource: nodes
+        object: *w2
+      - resource: nodes
+        object:
+          metadata: {name: w3, labels: {zone: a}}
+          status:
+            allocatable: {cpu: "4", memory: 16Gi}
+            conditions: [{type: Ready, status: "True"}]
+      - resource: pods
+        object:
+          metadata:
+            name: db-0
+            namespace: data
+            ownerReferences: [{apiVersion: apps/v1, kind: StatefulSet, name: db, uid: sts, controller: true}]
+          spec:
+            nodeName: w1
+            containers: [{name: db}]
+            volumes: [{name: data, persistentVolumeClaim: {claimName: data-db-0}}]
+          status: {phase: Running}
+      - resource: persistentvolumeclaims
+        object:
+          metadata: {name: data-db-0, namespace: data}
+          spec: {volumeName: pvc-123}
+      - resource: persistentvolumes
+        object:
+          metadata: {name: pvc-123}
+          spec:
+            nodeAffinity:
+              required:
+                nodeSelectorTerms:
+                  - matchExpressions: [{key: zone, operator: In, values: [a]}]
+    expect: []
+
+  - name: required anti-affinity per hostname with a replica on each Node
+    resource: nodes
+    object: *w1
+    related:
+      - resource: nodes
+        object: *w2
+      - resource: pods
+        object: &anti1
+          metadata:
+            name: etcd-1
+            namespace: db
+            labels: {app: etcd}
+            ownerReferences: [{apiVersion: apps/v1, kind: StatefulSet, name: etcd, uid: sts, controller: true}]
+          spec:
+            nodeName: w1
+            affinity:
+              podAntiAffinity:
+                requiredDuringSchedulingIgnoredDuringExecution:
+                  - labelSelector: {matchLabels: {app: etcd}}
+                    topologyKey: kubernetes.io/hostname
+            containers: [{name: etcd}]
+          status: {phase: Running}
+      - resource: pods
+        object:
+          metadata:
+            name: etcd-2
+            namespace: db
+            labels: {app: etcd}
+            ownerReferences: [{apiVersion: apps/v1, kind: StatefulSet, name: etcd, uid: sts, controller: true}]
+          spec:
+            nodeName: w2
+            containers: [{name: etcd}]
+          status: {phase: Running}
+    expect:
+      - message: "losing this Node (drain, upgrade, failure) leaves 1 Pod unscheduled: db/etcd-1 (required Pod anti-affinity rules out every other Node)"
+        details: {pods: db/etcd-1}
+
+  - name: the anti-affinity of a Pod which stays counts too
+    resource: nodes
+    object: *w1
+    related:
+      - resource: nodes
+        object: *w2
+      - resource: pods
+        object:
+          metadata:
+            name: web-1
+            namespace: app
+            labels: {app: web}
+            ownerReferences: [{apiVersion: apps/v1, kind: ReplicaSet, name: web-5d8f, uid: rs, controller: true}]
+          spec:
+            nodeName: w1
+            containers: [{name: web}]
+          status: {phase: Running}
+      - resource: pods
+        object:
+          metadata:
+            name: loner
+            namespace: other
+            ownerReferences: [{apiVersion: apps/v1, kind: ReplicaSet, name: loner-1, uid: rs2, controller: true}]
+          spec:
+            nodeName: w2
+            affinity:
+              podAntiAffinity:
+                requiredDuringSchedulingIgnoredDuringExecution:
+                  - labelSelector: {matchLabels: {app: web}}
+                    namespaceSelector: {}
+                    topologyKey: zone
+            containers: [{name: loner}]
+          status: {phase: Running}
+    expect:
+      - message: "losing this Node (drain, upgrade, failure) leaves 1 Pod unscheduled: app/web-1 (required Pod anti-affinity rules out every other Node)"
+        details: {pods: app/web-1}
+
+  - name: required Pod affinity to a Pod on the lost Node only; the first Pod of a group may go anywhere
+    resource: nodes
+    object: *w1
+    related:
+      - resource: nodes
+        object: *w2
+      - resource: pods
+        object:
+          metadata:
+            name: cache
+            namespace: app
+            labels: {app: cache}
+            ownerReferences: [{apiVersion: apps/v1, kind: ReplicaSet, name: cache-1, uid: rs1, controller: true}]
+          spec:
+            nodeName: w1
+            affinity:
+              podAffinity:
+                requiredDuringSchedulingIgnoredDuringExecution:
+                  - labelSelector: {matchLabels: {app: cache}}
+                    topologyKey: kubernetes.io/hostname
+            containers: [{name: c, resources: {requests: {memory: 1Gi}}}]
+          status: {phase: Running}
+      - resource: pods
+        object:
+          metadata:
+            name: sidekick
+            namespace: app
+            ownerReferences: [{apiVersion: apps/v1, kind: ReplicaSet, name: sidekick-1, uid: rs2, controller: true}]
+          spec:
+            nodeName: w1
+            affinity:
+              podAffinity:
+                requiredDuringSchedulingIgnoredDuringExecution:
+                  - labelSelector: {matchLabels: {app: db}}
+                    topologyKey: kubernetes.io/hostname
+            containers: [{name: s}]
+          status: {phase: Running}
+      - resource: pods
+        object:
+          metadata:
+            name: db
+            namespace: app
+            labels: {app: db}
+            ownerReferences: [{apiVersion: apps/v1, kind: ReplicaSet, name: db-1, uid: rs3, controller: true}]
+          spec:
+            nodeName: w1
+            nodeSelector: {kubernetes.io/hostname: w1}
+            containers: [{name: d}]
+          status: {phase: Running}
+    expect:
+      - message: "losing this Node (drain, upgrade, failure) leaves 2 Pods unscheduled: app/db (no other Node matches its nodeSelector, node affinity and tolerations), app/sidekick (required Pod affinity rules out every other Node)"
+        details: {pods: "app/db,app/sidekick"}
+
+  - name: topology spread per hostname with maxSkew 1 on three Nodes; the lost Node counts as an empty domain
+    resource: nodes
+    object: *w1
+    related: &spread
+      - resource: nodes
+        object: *w2
+      - resource: nodes
+        object:
+          metadata: {name: w3, labels: {kubernetes.io/hostname: w3}}
+          status:
+            allocatable: {cpu: "4", memory: 16Gi}
+            conditions: [{type: Ready, status: "True"}]
+      - resource: pods
+        object:
+          metadata:
+            name: web-1
+            namespace: app
+            labels: {app: web, pod-template-hash: 5d8f}
+            ownerReferences: [{apiVersion: apps/v1, kind: ReplicaSet, name: web-5d8f, uid: rs, controller: true}]
+          spec:
+            nodeName: w1
+            topologySpreadConstraints:
+              - maxSkew: 1
+                topologyKey: kubernetes.io/hostname
+                whenUnsatisfiable: DoNotSchedule
+                labelSelector: {matchLabels: {app: web}}
+                matchLabelKeys: [pod-template-hash]
+            containers: [{name: web}]
+          status: {phase: Running}
+      - resource: pods
+        object:
+          metadata: {name: web-2, namespace: app, labels: {app: web, pod-template-hash: 5d8f}}
+          spec: {nodeName: w2, containers: [{name: web}]}
+          status: {phase: Running}
+      - resource: pods
+        object:
+          metadata: {name: web-3, namespace: app, labels: {app: web, pod-template-hash: 5d8f}}
+          spec: {nodeName: w3, containers: [{name: web}]}
+          status: {phase: Running}
+      - resource: pods
+        object:
+          metadata: {name: web-old, namespace: app, labels: {app: web, pod-template-hash: 0ld}}
+          spec: {nodeName: w3, containers: [{name: web}]}
+          status: {phase: Running}
+    expect:
+      - message: "losing this Node (drain, upgrade, failure) leaves 1 Pod unscheduled: app/web-1 (its topology spread constraint (kubernetes.io/hostname, DoNotSchedule) rules out every other Node)"
+        details: {pods: app/web-1}
+
+  - name: topology spread with nodeTaintsPolicy Honor leaves the lost Node out
+    resource: nodes
+    object: *w1
+    related:
+      - resource: nodes
+        object: *w2
+      - resource: pods
+        object:
+          metadata:
+            name: web-1
+            namespace: app
+            labels: {app: web}
+            ownerReferences: [{apiVersion: apps/v1, kind: ReplicaSet, name: web-5d8f, uid: rs, controller: true}]
+          spec:
+            nodeName: w1
+            topologySpreadConstraints:
+              - maxSkew: 1
+                topologyKey: kubernetes.io/hostname
+                whenUnsatisfiable: DoNotSchedule
+                nodeTaintsPolicy: Honor
+                labelSelector: {matchLabels: {app: web}}
+            containers: [{name: web}]
+          status: {phase: Running}
+      - resource: pods
+        object:
+          metadata: {name: web-2, namespace: app, labels: {app: web}}
+          spec: {nodeName: w2, containers: [{name: web}]}
+          status: {phase: Running}
+    expect: []
+
+  - name: DaemonSet, mirror, unmanaged, finished and terminating Pods do not move
+    resource: nodes
+    object: *w1
+    related:
+      - resource: nodes
+        object:
+          metadata: {name: tiny}
+          status:
+            allocatable: {cpu: 100m, memory: 128Mi, pods: "110"}
+            conditions: [{type: Ready, status: "True"}]
+      - resource: pods
+        object:
+          metadata:
+            name: agent
+            namespace: kube-system
+            ownerReferences: [{apiVersion: apps/v1, kind: DaemonSet, name: agent, uid: ds, controller: true}]
+          spec: {nodeName: w1, containers: [{name: a, resources: {requests: {cpu: "1"}}}]}
+          status: {phase: Running}
+      - resource: pods
+        object:
+          metadata:
+            name: kube-apiserver-w1
+            namespace: kube-system
+            annotations: {kubernetes.io/config.mirror: abc}
+            ownerReferences: [{apiVersion: v1, kind: Node, name: w1, uid: n, controller: true}]
+          spec: {nodeName: w1, containers: [{name: a, resources: {requests: {cpu: "1"}}}]}
+          status: {phase: Running}
+      - resource: pods
+        object:
+          metadata: {name: debug, namespace: default}
+          spec: {nodeName: w1, containers: [{name: a, resources: {requests: {cpu: "1"}}}]}
+          status: {phase: Running}
+      - resource: pods
+        object:
+          metadata:
+            name: job-done
+            namespace: jobs
+            ownerReferences: [{apiVersion: batch/v1, kind: Job, name: j, uid: j, controller: true}]
+          spec: {nodeName: w1, containers: [{name: a, resources: {requests: {cpu: "1"}}}]}
+          status: {phase: Succeeded}
+      - resource: pods
+        object:
+          metadata:
+            name: going
+            namespace: app
+            deletionTimestamp: "2025-12-31T23:59:00Z"
+            ownerReferences: [{apiVersion: apps/v1, kind: ReplicaSet, name: x, uid: x, controller: true}]
+          spec: {nodeName: w1, containers: [{name: a, resources: {requests: {cpu: "1"}}}]}
+          status: {phase: Running}
+    expect: []
+
+  - name: taints and a cordoned Node rule out the others; no free Pod slot
+    resource: nodes
+    object: *w1
+    related:
+      - resource: nodes
+        object:
+          metadata: {name: gpu}
+          spec: {taints: [{key: nvidia.com/gpu, effect: NoSchedule}]}
+          status:
+            allocatable: {cpu: "4", memory: 16Gi}
+            conditions: [{type: Ready, status: "True"}]
+      - resource: nodes
+        object:
+          metadata: {name: cordoned}
+          spec: {unschedulable: true}
+          status:
+            allocatable: {cpu: "4", memory: 16Gi}
+            conditions: [{type: Ready, status: "True"}]
+      - resource: nodes
+        object:
+          metadata: {name: full}
+          status:
+            allocatable: {cpu: "4", memory: 16Gi, pods: "1"}
+            conditions: [{type: Ready, status: "True"}]
+      - resource: pods
+        object:
+          metadata: {name: x, namespace: app, ownerReferences: [{apiVersion: apps/v1, kind: ReplicaSet, name: x, uid: x, controller: true}]}
+          spec: {nodeName: full, containers: [{name: x}]}
+          status: {phase: Running}
+      - resource: pods
+        object:
+          metadata: {name: web-1, namespace: app, ownerReferences: [{apiVersion: apps/v1, kind: ReplicaSet, name: web, uid: rs, controller: true}]}
+          spec: {nodeName: w1, containers: [{name: web, resources: {requests: {cpu: 100m}}}]}
+          status: {phase: Running}
+    expect:
+      - message: "losing this Node (drain, upgrade, failure) leaves 1 Pod unscheduled: app/web-1 (no Node it may run on has a free Pod slot (allocatable pods))"
+        details: {pods: app/web-1}
+
+  - name: an extended resource only the lost Node has
+    resource: nodes
+    object:
+      metadata: {name: w1}
+      status:
+        allocatable: {cpu: "4", memory: 16Gi, nvidia.com/gpu: "1"}
+        conditions: [{type: Ready, status: "True"}]
+    related:
+      - resource: nodes
+        object: *w2
+      - resource: pods
+        object:
+          metadata: {name: train, namespace: ml, ownerReferences: [{apiVersion: batch/v1, kind: Job, name: train, uid: j, controller: true}]}
+          spec: {nodeName: w1, containers: [{name: t, resources: {limits: {nvidia.com/gpu: "1"}}}]}
+          status: {phase: Running}
+    expect:
+      - message: "losing this Node (drain, upgrade, failure) leaves 1 Pod unscheduled: ml/train (needs 1 nvidia.com/gpu, at most 0 nvidia.com/gpu free on a Node it may run on)"
+        details: {pods: ml/train}
+
+  - name: with a cluster autoscaler a lack of CPU is not reported, a pinned volume is
+    resource: nodes
+    object: *w1
+    related:
+      - resource: nodes
+        object: *w2
+      - resource: pods
+        object:
+          metadata: {name: cluster-autoscaler-6b7c, namespace: kube-system}
+          spec: {nodeName: w2, containers: [{name: ca}]}
+          status: {phase: Running}
+      - resource: pods
+        object:
+          metadata: {name: api-1, namespace: app, ownerReferences: [{apiVersion: apps/v1, kind: ReplicaSet, name: api, uid: rs, controller: true}]}
+          spec: {nodeName: w1, containers: [{name: api, resources: {requests: {cpu: "8"}}}]}
+          status: {phase: Running}
+      - resource: pods
+        object:
+          metadata: {name: db-0, namespace: data, ownerReferences: [{apiVersion: apps/v1, kind: StatefulSet, name: db, uid: sts, controller: true}]}
+          spec:
+            nodeName: w1
+            containers: [{name: db}]
+            volumes: [{name: data, persistentVolumeClaim: {claimName: data-db-0}}]
+          status: {phase: Running}
+      - resource: persistentvolumeclaims
+        object:
+          metadata: {name: data-db-0, namespace: data}
+          spec: {volumeName: pvc-123}
+      - resource: persistentvolumes
+        object:
+          metadata: {name: pvc-123}
+          spec:
+            nodeAffinity:
+              required:
+                nodeSelectorTerms:
+                  - matchFields: [{key: metadata.name, operator: In, values: [w1]}]
+    expect:
+      - message: "losing this Node (drain, upgrade, failure) leaves 1 Pod unscheduled: data/db-0 (the PersistentVolume of its claim data-db-0 (bound to this Node) allows no other Node)"
+        details: {pods: data/db-0}
+
+  - name: no other Node for workloads (not Ready, tainted)
+    resource: nodes
+    object: *w1
+    related:
+      - resource: nodes
+        object:
+          metadata: {name: w2}
+          status:
+            allocatable: {cpu: "4", memory: 16Gi}
+            conditions: [{type: Ready, status: "False"}]
+      - resource: nodes
+        object:
+          metadata: {name: virtual}
+          spec: {taints: [{key: virtual-node.liqo.io/not-allowed, value: "true", effect: NoExecute}]}
+          status:
+            allocatable: {cpu: "100", memory: 100Gi}
+            conditions: [{type: Ready, status: "True"}]
+      - resource: pods
+        object: *web1
+    expect: []
+
+  - name: Pod affinity to a Pod placed later; tried again
+    resource: nodes
+    object: *w1
+    related:
+      - resource: nodes
+        object: *w2
+      - resource: pods
+        object:
+          metadata:
+            name: app-1
+            namespace: a
+            labels: {app: app}
+            ownerReferences: [{apiVersion: apps/v1, kind: ReplicaSet, name: app, uid: rs1, controller: true}]
+          spec:
+            nodeName: w1
+            affinity:
+              podAffinity:
+                requiredDuringSchedulingIgnoredDuringExecution:
+                  - labelSelector: {matchLabels: {app: cache}}
+                    topologyKey: kubernetes.io/hostname
+            containers: [{name: c, resources: {requests: {cpu: "1", memory: 2Gi}}}]
+          status: {phase: Running}
+      - resource: pods
+        object:
+          metadata:
+            name: cache-1
+            namespace: a
+            labels: {app: cache}
+            ownerReferences: [{apiVersion: apps/v1, kind: ReplicaSet, name: cache, uid: rs2, controller: true}]
+          spec:
+            nodeName: w1
+            containers: [{name: c, resources: {requests: {cpu: "1", memory: 1Gi}}}]
+          status: {phase: Running}
+    expect: []
+
+  - name: with Karpenter anti-affinity per hostname is not reported, per zone it is
+    resource: nodes
+    object: *w1
+    available: [nodepools.karpenter.sh]
+    related:
+      - resource: nodes
+        object: *w2
+      - resource: pods
+        object:
+          metadata:
+            name: etcd-1
+            namespace: db
+            labels: {app: etcd}
+            ownerReferences: [{apiVersion: apps/v1, kind: StatefulSet, name: etcd, uid: sts, controller: true}]
+          spec:
+            nodeName: w1
+            affinity:
+              podAntiAffinity:
+                requiredDuringSchedulingIgnoredDuringExecution:
+                  - labelSelector: {matchLabels: {app: etcd}}
+                    topologyKey: kubernetes.io/hostname
+            containers: [{name: etcd}]
+          status: {phase: Running}
+      - resource: pods
+        object:
+          metadata:
+            name: zk-1
+            namespace: db
+            labels: {app: zk}
+            ownerReferences: [{apiVersion: apps/v1, kind: StatefulSet, name: zk, uid: sts2, controller: true}]
+          spec:
+            nodeName: w1
+            affinity:
+              podAntiAffinity:
+                requiredDuringSchedulingIgnoredDuringExecution:
+                  - labelSelector: {matchLabels: {app: zk}}
+                    topologyKey: zone
+            containers: [{name: zk}]
+          status: {phase: Running}
+      - resource: pods
+        object:
+          metadata: {name: etcd-2, namespace: db, labels: {app: etcd}}
+          spec: {nodeName: w2, containers: [{name: etcd}]}
+          status: {phase: Running}
+      - resource: pods
+        object:
+          metadata: {name: zk-2, namespace: db, labels: {app: zk}}
+          spec: {nodeName: w2, containers: [{name: zk}]}
+          status: {phase: Running}
+    expect:
+      - message: "losing this Node (drain, upgrade, failure) leaves 1 Pod unscheduled: db/zk-1 (required Pod anti-affinity rules out every other Node)"
+        details: {pods: db/zk-1}
+
+  - name: with Karpenter a lack of CPU is not reported
+    resource: nodes
+    object: *w1
+    available: [nodepools.karpenter.sh]
+    related:
+      - resource: nodes
+        object: *w2
+      - resource: pods
+        object:
+          metadata: {name: api-1, namespace: app, ownerReferences: [{apiVersion: apps/v1, kind: ReplicaSet, name: api, uid: rs, controller: true}]}
+          spec: {nodeName: w1, containers: [{name: api, resources: {requests: {cpu: "8"}}}]}
+          status: {phase: Running}
+    expect: []
+
+  - name: with the param node set, also without another Node for workloads
+    resource: nodes
+    object: *w1
+    params: {node: w1}
+    related:
+      - resource: pods
+        object: *web1
+    expect:
+      - message: "losing this Node (drain, upgrade, failure) leaves 1 Pod unscheduled: app/web-1 (no other Node matches its nodeSelector, node affinity and tolerations)"
+        details: {pods: app/web-1}
+
+  - name: a Node which is not Ready is skipped
+    resource: nodes
+    object:
+      metadata: {name: w1}
+      status:
+        allocatable: {cpu: "4", memory: 16Gi}
+        conditions: [{type: Ready, status: "Unknown"}]
+    related:
+      - resource: nodes
+        object: *w2
+      - resource: pods
+        object:
+          metadata: {name: api-1, namespace: app, ownerReferences: [{apiVersion: apps/v1, kind: ReplicaSet, name: api, uid: rs, controller: true}]}
+          spec: {nodeName: w1, containers: [{name: api, resources: {requests: {cpu: "8"}}}]}
+          status: {phase: Running}
+    expect: []
+
+  - name: the param node keeps only that Node
+    resource: nodes
+    object: *w1
+    params: {node: w2}
+    related:
+      - resource: nodes
+        object: *w2
+      - resource: pods
+        object:
+          metadata: {name: api-1, namespace: app, ownerReferences: [{apiVersion: apps/v1, kind: ReplicaSet, name: api, uid: rs, controller: true}]}
+          spec: {nodeName: w1, containers: [{name: api, resources: {requests: {cpu: "8"}}}]}
+          status: {phase: Running}
+    expect: []

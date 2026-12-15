@@ -23,7 +23,7 @@
 // are not considered, so the Node named is a likely one, not a sure one.
 // Also left out: Nodes at their Pod limit (allocatable pods), and Nodes
 // without an extended resource the Pod requests.
-import { defineCheck, parseQuantity, podRequests, KubeObject } from "konmon";
+import { defineCheck, parseQuantity, podRequests, schedulableOn, KubeObject } from "konmon";
 
 type Res = "cpu" | "memory";
 
@@ -31,64 +31,6 @@ function fmt(r: Res, v: number): string {
   if (r === "cpu") return `${Math.round(v * 1000)}m`;
   if (Math.abs(v) >= 2 ** 30) return `${(v / 2 ** 30).toFixed(1)} GiB`;
   return `${(v / 2 ** 20).toFixed(1)} MiB`;
-}
-
-function ready(node: KubeObject): boolean {
-  return (node.status?.conditions ?? []).some((c: any) => c.type === "Ready" && c.status === "True");
-}
-
-function tolerates(pod: KubeObject, taint: any): boolean {
-  return (pod.spec?.tolerations ?? []).some((t: any) => {
-    if (t.effect && t.effect !== taint.effect) return false;
-    if (!t.key) return t.operator === "Exists";
-    if (t.key !== taint.key) return false;
-    return t.operator === "Exists" || (t.value ?? "") === (taint.value ?? "");
-  });
-}
-
-function matchesTerm(node: KubeObject, term: any): boolean {
-  const labels = node.metadata.labels ?? {};
-  const exprs = [
-    ...(term.matchExpressions ?? []).map((e: any) => ({ e, value: labels[e.key] as string | undefined })),
-    ...(term.matchFields ?? []).map((e: any) => ({
-      e,
-      value: e.key === "metadata.name" ? node.metadata.name : undefined,
-    })),
-  ];
-  if (exprs.length === 0) return false;
-  return exprs.every(({ e, value }: { e: any; value: string | undefined }) => {
-    const values: string[] = e.values ?? [];
-    switch (e.operator) {
-      case "In":
-        return value !== undefined && values.includes(value);
-      case "NotIn":
-        return value === undefined || !values.includes(value);
-      case "Exists":
-        return value !== undefined;
-      case "DoesNotExist":
-        return value === undefined;
-      case "Gt":
-        return value !== undefined && Number(value) > Number(values[0]);
-      case "Lt":
-        return value !== undefined && Number(value) < Number(values[0]);
-      default:
-        return false;
-    }
-  });
-}
-
-function candidate(pod: KubeObject, node: KubeObject): boolean {
-  if (node.spec?.unschedulable || node.metadata.deletionTimestamp || !ready(node)) return false;
-  for (const t of node.spec?.taints ?? []) {
-    if ((t.effect === "NoSchedule" || t.effect === "NoExecute") && !tolerates(pod, t)) return false;
-  }
-  const labels = node.metadata.labels ?? {};
-  for (const [k, v] of Object.entries(pod.spec?.nodeSelector ?? {})) {
-    if (labels[k] !== v) return false;
-  }
-  const terms = pod.spec?.affinity?.nodeAffinity?.requiredDuringSchedulingIgnoredDuringExecution?.nodeSelectorTerms;
-  if (Array.isArray(terms) && terms.length > 0 && !terms.some((t: any) => matchesTerm(node, t))) return false;
-  return true;
 }
 
 // Extended resources the Pod requests (nvidia.com/gpu, ...).
@@ -185,7 +127,9 @@ export default defineCheck({
     const wants = extended(pod);
     const nodes = ctx
       .list("nodes")
-      .filter((n) => candidate(pod, n) && wants.every((k) => (parseQuantity(n.status?.allocatable?.[k]) ?? 0) > 0));
+      .filter(
+        (n) => schedulableOn(pod.spec, n) && wants.every((k) => (parseQuantity(n.status?.allocatable?.[k]) ?? 0) > 0),
+      );
     if (nodes.length === 0) return [];
     const byNode = loadsByNode(ctx);
 
