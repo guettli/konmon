@@ -67,20 +67,18 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	// oldest one returned: drop everything up to then, of all kinds, so
 	// the list is complete from there on.
 	cutoff := truncatedAt(list)
-	// Changes of objects (not of status only), unless ?changes=0.
+	// Changes of objects (not of status only), unless ?changes=0. They
+	// have their own cutoff: status-only noise may stop the scan early,
+	// that must not cut the other kinds.
 	var changed []Event
+	var changesCutoff time.Time
 	if v.Get("changes") != "0" {
-		page, err := s.changePage(r, store.ChangeQuery{Namespace: v.Get("namespace"), Since: from, Until: until}, maxEvents, false, false)
+		page, err := s.changePage(r, store.ChangeQuery{Namespace: v.Get("namespace"), Since: from, Until: until}, maxEvents+1, false, false)
 		if err != nil {
 			s.fail(w, err)
 			return
 		}
-		if page.Next != "" {
-			// More changes than read: complete after the last one read.
-			if c, err := parseCursor(page.Next); err == nil && c.At.After(cutoff) {
-				cutoff = c.At
-			}
-		}
+		changesCutoff = changesCompleteFrom(page)
 		for _, c := range page.Changes {
 			changed = append(changed, Event{
 				At: c.ObservedAt, Kind: "changed", UID: c.UID, Resource: c.Resource,
@@ -127,12 +125,15 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		result = append(result, ev)
 	}
 	for _, e := range changed {
-		if cutoff.IsZero() || e.At.After(cutoff) {
+		if (cutoff.IsZero() || e.At.After(cutoff)) && (changesCutoff.IsZero() || e.At.After(changesCutoff)) {
 			result = append(result, e)
 		}
 	}
 	slices.SortStableFunc(result, func(a, b Event) int { return b.At.Compare(a.At) })
 	resp := eventsResponse{From: from, Until: until, Events: result, CompleteFrom: cutoff}
+	if changesCutoff.After(cutoff) {
+		resp.ChangesCompleteFrom = changesCutoff
+	}
 	s.writeJSON(w, resp)
 }
 
@@ -143,6 +144,26 @@ type eventsResponse struct {
 	// CompleteFrom: there were more events than returned; the list is
 	// complete after this time only (zero: complete).
 	CompleteFrom time.Time `json:"completeFrom,omitzero"`
+	// ChangesCompleteFrom: the changes of objects are listed after this
+	// time only (more than maxEvents, or the scan stopped in status-only
+	// changes); the other kinds are not cut by it.
+	ChangesCompleteFrom time.Time `json:"changesCompleteFrom,omitzero"`
+}
+
+// changesCompleteFrom returns the time after which a page of changes,
+// read with limit maxEvents+1, is complete: the time of its last change
+// when it is full (that one is dropped), the cursor when the scan
+// stopped early; zero if all were read.
+func changesCompleteFrom(page changePage) time.Time {
+	if len(page.Changes) > maxEvents {
+		return page.Changes[len(page.Changes)-1].ObservedAt
+	}
+	if page.Partial && page.Next != "" {
+		if c, err := parseCursor(page.Next); err == nil {
+			return c.At
+		}
+	}
+	return time.Time{}
 }
 
 // truncatedAt returns the newest time up to which some kind of events is

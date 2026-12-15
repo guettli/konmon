@@ -875,3 +875,18 @@ func TestOverview(t *testing.T) {
 		t.Errorf("got %+v", o)
 	}
 }
+
+func TestChangesCompleteFrom(t *testing.T) {
+	full := changePage{Changes: make([]Change, maxEvents+1)}
+	full.Changes[maxEvents].ObservedAt = t0
+	if got := changesCompleteFrom(full); !got.Equal(t0) {
+		t.Errorf("full: %v", got)
+	}
+	partial := changePage{Partial: true, Next: formatCursor(store.Cursor{At: t0.Add(time.Minute), RowID: 7})}
+	if got := changesCompleteFrom(partial); !got.Equal(t0.Add(time.Minute)) {
+		t.Errorf("partial: %v", got)
+	}
+	if got := changesCompleteFrom(changePage{Changes: make([]Change, 3), Next: "x"}); !got.IsZero() {
+		t.Errorf("complete: %v", got)
+	}
+}
