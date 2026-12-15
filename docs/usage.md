@@ -71,8 +71,8 @@ Times are stored as Unix milliseconds.
 - **Namespaces**: per namespace the open findings by level, the changes of the last day (status-only changes included) and the number of objects, the most alarming first.
 - **Findings**: open now, open at a point in time ("what was wrong at 03:00?"; the input is local time, the URL has `at=` in UTC or as a duration ago like `at=2h`; ignore rules apply as of that time; before the first data konmon says so), or also those resolved in the last day, week or month, with their level, check, object and message. Filter by level (WARN and above by default, like the CLI), check, namespace and resource, search all columns, and sort by any column. With `--config`, findings that ignore rules match are marked and hidden unless "ignored" is ticked. "by check" shows one row per check with the number of findings per level. The column "Opened (7d)" counts how often a finding was opened in the 7 days before: a finding which comes and goes flaps. Each finding offers ignore rules from narrow to wide, like `konmon triage`, with the number of open findings each would hide, to copy into the config file.
 - **Pods**: like `kubectl get pods -A`, sortable: status as kubectl shows it (CrashLoopBackOff, Init:1/2, Evicted, Terminating, ...), ready containers (sidecars included), restarts (like kubectl: of init containers only while the Pod initializes), the last termination (OOMKilled with exit code and time), the workload (the Deployment, not its ReplicaSet), node and age, the newest termination first; a restart around a reboot of the node which konmon saw is marked as such; the ones with problems on request.
-- **Events**: what happened in the cluster in the last 15 minutes to 7 days, newest first: condition changes (not the conditions an object had when konmon first saw it, unless ticked), findings opened and resolved (WARN and above by default; those of ignore rules on request), deletions (konmon does not store Kubernetes Events). With more than 2000 events of a kind, the list says from when on it is complete and links to the older ones. Each finding links to the events of its namespace in the 30 minutes before it was first seen.
-- **Changes**: every stored change of an object in the last hour, 6 hours, day, week or month, newest first, like a `git log` of the cluster: the changed fields (`spec.replicas`; a list counts as one field) and a diff on a click. Changes of status only (heartbeats, timestamps) and the revision konmon stored when it first saw an object are hidden unless ticked. Filter by type, namespace (optionally with the cluster-scoped objects) and search words. Each finding links to the changes in its namespace and of cluster-scoped objects in the 30 minutes before it was first seen, new objects included: what changed before it broke? Deletions are not listed (the object pages show them).
+- **Events**: what happened in the cluster in the last 15 minutes to 7 days or in a time window (local time), newest first; every row links to the events of its namespace 15 minutes before and after it: condition changes (not the conditions an object had when konmon first saw it, unless ticked), findings opened and resolved (WARN and above by default; those of ignore rules on request), deletions (konmon does not store Kubernetes Events). With more than 2000 events of a kind, the list says from when on it is complete and links to the older ones. Each finding links to the events of its namespace in the 30 minutes before it was first seen.
+- **Changes**: every stored change of an object in the last hour, 6 hours, day, week or month or in a time window (local time), newest first, each linking to the events 15 minutes before and after it, like a `git log` of the cluster: the changed fields (`spec.replicas`; a list counts as one field) and a diff on a click. Changes of status only (heartbeats, timestamps) and the revision konmon stored when it first saw an object are hidden unless ticked. Filter by type, namespace (optionally with the cluster-scoped objects) and search words. Each finding links to the changes in its namespace and of cluster-scoped objects in the 30 minutes before it was first seen, new objects included: what changed before it broke? Deletions are not listed (the object pages show them).
 - **Resources**: requests against the observed use, per namespace and per container, with the requests `suggest-requests` would suggest, what they free (+: what they add) for all Pods of a workload, and a `kubectl set resources` command to copy for Deployments, StatefulSets, DaemonSets, ReplicaSets and CronJobs. A container without a request counts with its limit (as Kubernetes does). The namespace sums leave out Jobs, CronJobs and init containers, and add use only where there is a request. No command for a suggested request above the container's limit, for bare Pods, Jobs and Argo Rollouts (edit the pod template; a Rollout with `workloadRef` shows the requests of its Deployment).
 - **Volumes**: the PVCs with the usage of their volumes (space and inodes, from the hourly samples konmon run stores when a check uses volume-stats), the growth per day and the day they are full at that growth, the fullest first; like `konmon volumes --db`. Volumes on a node's filesystem (local-path) are marked: their numbers are the node's disk. PVCs which are not mounted are listed on request.
 - **Images**: the images of the Pods which are not finished (also of init and ephemeral containers; names normalized, `nginx` is `docker.io/library/nginx:latest`), with their Pods, workloads and the registry digests the kubelets report; images without a tag or with `latest`, and names which run as several different images (usually a tag pushed again), are marked. Image IDs without a registry digest (images loaded onto nodes) are counted apart.
@@ -85,6 +85,41 @@ Times are stored as Unix milliseconds.
 - **Types**: all stored types with their number of objects.
 
 A banner warns when konmon run has neither stored a change nor evaluated an open finding for 15 minutes: then it is probably not running, and the data is old (in a quiet cluster without findings this can be normal). The filters are part of the URL, so a view can be bookmarked or shared. Like `findings`, it only reads the database, also while `konmon run` writes it, and never talks to the cluster (a database in a read-only directory is opened as an immutable copy: fine for a copy, not for the database of a running `konmon run`). It answers only requests to localhost (the Host header), so other web sites cannot read it through DNS rebinding. Another `--listen` address serves the UI without authentication to everyone who can reach it.
+
+### JSON API
+
+The pages read a JSON API on the same address, also usable with `curl` and `jq` (read-only, GET; times are RFC3339, durations Go durations like `24h` or `168h`, not `7d`; the default windows: events 1h, changes 24h, usage 168h):
+
+| Path | What | Parameters |
+|---|---|---|
+| `/api/overview` | the start page in one response | |
+| `/api/summary` | open findings by level, objects, types, last evaluation and write | |
+| `/api/findings` | open findings | `since` (also resolved since then), `at` (open at a time, or a duration ago), `uids` (comma-separated) |
+| `/api/findings/{id}/rules` | ignore rules for a finding, with the open findings each hides | |
+| `/api/objects` | stored objects without content | `resource` (resource.group), `namespace`, `q`, `labels`, `contains`, `deleted=1`, `sort`, `dir`, `limit` |
+| `/api/objects/{uid}` | an object: YAML, findings, condition changes, revisions | |
+| `/api/objects/{uid}/revisions/{rv}` | a revision with a diff to the one before | `base` (another resourceVersion) |
+| `/api/objects/{uid}/at` | the object as it was | `t` |
+| `/api/objects/{uid}/related` | owners and owned objects | |
+| `/api/objects/{uid}/rollouts` | the revisions of a Deployment | |
+| `/api/changes` | stored changes, newest first | `since`, `from`, `until`, `resource`, `namespace`, `cluster=1`, `q`, `status=1`, `first=1`, `before` (cursor `next`), `limit` |
+| `/api/events` | condition changes, findings opened and resolved, deletions | `since`, `from`, `until`, `namespace`, `initial=1`, `ignored=1` |
+| `/api/pods` | Pods like kubectl get pods | `namespace`, `node`, `owner` (Kind/name), `selector` |
+| `/api/nodes`, `/api/nodes/{name}` | Nodes with requests and allocatable | |
+| `/api/namespaces` | findings, changes and objects per namespace | |
+| `/api/usage` | requests against use per container, suggestions | `since`, `namespace`, `minHours` |
+| `/api/volumes` | PVCs with usage and growth | |
+| `/api/images` | images of the running Pods | |
+| `/api/resources` | stored types with their number of objects | |
+
+```console
+# The open critical findings of a namespace, as text.
+curl -s 'http://127.0.0.1:8090/api/findings' | jq -r '.findings[] | select(.level == "CRIT" and .namespace == "shop") | "\(.name): \(.message)"'
+# What changed in the last 10 minutes, without status-only changes.
+curl -s 'http://127.0.0.1:8090/api/changes?since=10m' | jq -r '.changes[] | "\(.observedAt) \(.resource)/\(.name): \(.paths // [] | join(", "))"'
+```
+
+The API is not versioned yet: fields may change between releases.
 
 Example `history` output:
 

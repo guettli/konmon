@@ -332,6 +332,9 @@ function fill(node, ...children) {
 
 function show(...nodes) {
   fill(main(), ...nodes);
+  // Each page its title: several open tabs are told apart.
+  const h1 = main().querySelector("h1");
+  document.title = h1 ? `${h1.textContent} · konmon` : "konmon";
 }
 
 // localInput formats a time for an input of type datetime-local.
@@ -753,6 +756,67 @@ async function viewObjects(params) {
   render(params);
 }
 
+// timeWindow is the time control of Events and Changes: a preset ("the
+// last hour") or a window from/until in local time.
+function timeWindow(get, refetch, since, presets) {
+  const from = get("from"),
+    until = get("until");
+  const custom = !!from;
+  const sel = select("window", custom ? "custom" : since, [...presets, ["custom", "a time window…"]], (v) => {
+    if (v !== "custom") refetch({ since: v, from: null, until: null });
+    else {
+      // The window of the preset shown, to adjust.
+      const units = { m: 60000, h: 3600000 };
+      const m = /^(\d+)([mh])$/.exec(since || "1h");
+      const end = Date.now();
+      const span = m ? Number(m[1]) * units[m[2]] : 3600000;
+      refetch({ since: null, from: new Date(end - span).toISOString(), until: new Date(end).toISOString() });
+    }
+  });
+  if (!custom) return el("label", {}, "Last", sel);
+  return el(
+    "form",
+    {
+      class: "inline",
+      onsubmit: (e) => {
+        e.preventDefault();
+        const f = e.target.elements.from.value,
+          u = e.target.elements.until.value;
+        if (f) refetch({ from: new Date(f).toISOString(), until: u ? new Date(u).toISOString() : null });
+      },
+    },
+    sel,
+    el("label", {}, "From", el("input", { type: "datetime-local", name: "from", value: localInput(from) })),
+    el(
+      "label",
+      {},
+      "until",
+      el("input", {
+        type: "datetime-local",
+        name: "until",
+        value: until ? localInput(until) : "",
+        title: "Empty: now",
+      }),
+    ),
+    el("button", { type: "submit" }, "Show"),
+  );
+}
+
+// aroundLink links to the events of a namespace 15 minutes around a time.
+function aroundLink(at, namespace) {
+  const t = Date.parse(at);
+  const p = new URLSearchParams({
+    from: new Date(t - 15 * 60000).toISOString(),
+    until: new Date(t + 15 * 60000).toISOString(),
+  });
+  if (namespace) p.set("namespace", namespace);
+  return el(
+    "a",
+    { href: hashFor("events", [], p), title: "The events of the namespace 15 minutes before and after" },
+    "±15 min",
+  );
+}
+
 // changesBefore links to the changes in the namespace of a finding (all
 // namespaces for a cluster-scoped object) in the 30 minutes before it was
 // first seen.
@@ -833,7 +897,7 @@ async function viewChanges(params) {
           "td",
           { class: "nowrap", title: new Date(c.observedAt).toISOString() },
           new Date(c.observedAt).toLocaleString(),
-          el("div", { class: "muted" }, ago(c.observedAt)),
+          el("div", { class: "muted" }, ago(c.observedAt), " · ", aroundLink(c.observedAt, c.namespace)),
         ),
         el("td", { class: "wrap" }, c.resource),
         el("td", { class: "nowrap" }, c.namespace || ""),
@@ -917,42 +981,18 @@ async function viewChanges(params) {
   };
   addRows(rows);
   renderMore();
-  const from = get("from"),
-    until = get("until");
   show(
     el("h1", {}, "Changes"),
-    from
-      ? el(
-          "p",
-          {},
-          `From ${new Date(from).toLocaleString()}`,
-          until ? ` until ${new Date(until).toLocaleString()}` : "",
-          " ",
-          el("a", { href: hashFor("changes", [], new URLSearchParams()) }, "clear"),
-        )
-      : null,
     el(
       "div",
       { class: "controls" },
-      from
-        ? null
-        : el(
-            "label",
-            {},
-            "Last",
-            select(
-              "since",
-              since,
-              [
-                ["1h", "hour"],
-                ["6h", "6 hours"],
-                ["24h", "day"],
-                ["168h", "7 days"],
-                ["720h", "30 days"],
-              ],
-              (v) => refetch({ since: v }),
-            ),
-          ),
+      timeWindow(get, refetch, since, [
+        ["1h", "hour"],
+        ["6h", "6 hours"],
+        ["24h", "day"],
+        ["168h", "7 days"],
+        ["720h", "30 days"],
+      ]),
       el(
         "label",
         {},
@@ -1807,7 +1847,7 @@ async function viewEvents(params) {
             "td",
             { class: "nowrap", title: e.at },
             new Date(e.at).toLocaleString(),
-            el("div", { class: "muted" }, ago(e.at)),
+            el("div", { class: "muted" }, ago(e.at), " · ", aroundLink(e.at, e.namespace)),
           ),
       },
       {
@@ -1842,7 +1882,6 @@ async function viewEvents(params) {
           ),
       },
     ];
-    const from = get("from");
     show(
       el("h1", {}, "Events"),
       el(
@@ -1850,16 +1889,6 @@ async function viewEvents(params) {
         { class: "muted" },
         "What happened in the cluster, newest first: condition changes, findings opened and resolved, deletions (konmon does not store Kubernetes Events).",
       ),
-      from
-        ? el(
-            "p",
-            {},
-            `From ${new Date(from).toLocaleString()}`,
-            get("until") ? ` until ${new Date(get("until")).toLocaleString()}` : "",
-            " ",
-            el("a", { href: hashFor("events", [], new URLSearchParams()) }, "clear"),
-          )
-        : null,
       data.completeFrom
         ? el(
             "p",
@@ -1886,25 +1915,13 @@ async function viewEvents(params) {
       el(
         "div",
         { class: "controls" },
-        from
-          ? null
-          : el(
-              "label",
-              {},
-              "Last",
-              select(
-                "since",
-                since,
-                [
-                  ["15m", "15 minutes"],
-                  ["1h", "hour"],
-                  ["6h", "6 hours"],
-                  ["24h", "day"],
-                  ["168h", "7 days"],
-                ],
-                (v) => refetch({ since: v }),
-              ),
-            ),
+        timeWindow(get, refetch, since, [
+          ["15m", "15 minutes"],
+          ["1h", "hour"],
+          ["6h", "6 hours"],
+          ["24h", "day"],
+          ["168h", "7 days"],
+        ]),
         el(
           "label",
           {},
