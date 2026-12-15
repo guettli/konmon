@@ -86,6 +86,41 @@ Times are stored as Unix milliseconds.
 
 A banner warns when konmon run has neither stored a change nor evaluated an open finding for 15 minutes: then it is probably not running, and the data is old (in a quiet cluster without findings this can be normal). The filters are part of the URL, so a view can be bookmarked or shared. Like `findings`, it only reads the database, also while `konmon run` writes it, and never talks to the cluster (a database in a read-only directory is opened as an immutable copy: fine for a copy, not for the database of a running `konmon run`). It answers only requests to localhost (the Host header), so other web sites cannot read it through DNS rebinding. Another `--listen` address serves the UI without authentication to everyone who can reach it.
 
+### JSON API
+
+The pages read a JSON API on the same address, also usable with `curl` and `jq` (read-only, GET; times are RFC3339, durations like `24h`):
+
+| Path | What | Parameters |
+|---|---|---|
+| `/api/overview` | the start page in one response | |
+| `/api/summary` | open findings by level, objects, types, last evaluation and write | |
+| `/api/findings` | open findings | `since` (also resolved since then), `at` (open at a time, or a duration ago), `uids` (comma-separated) |
+| `/api/findings/{id}/rules` | ignore rules for a finding, with the open findings each hides | |
+| `/api/objects` | stored objects without content | `resource` (resource.group), `namespace`, `q`, `labels`, `contains`, `deleted=1`, `sort`, `dir`, `limit` |
+| `/api/objects/{uid}` | an object: YAML, findings, condition changes, revisions | |
+| `/api/objects/{uid}/revisions/{rv}` | a revision with a diff to the one before | `base` (another resourceVersion) |
+| `/api/objects/{uid}/at` | the object as it was | `t` |
+| `/api/objects/{uid}/related` | owners and owned objects | |
+| `/api/objects/{uid}/rollouts` | the revisions of a Deployment | |
+| `/api/changes` | stored changes, newest first | `since`, `from`, `until`, `resource`, `namespace`, `cluster=1`, `q`, `status=1`, `first=1`, `before` (cursor `next`), `limit` |
+| `/api/events` | condition changes, findings opened and resolved, deletions | `since`, `from`, `until`, `namespace`, `initial=1`, `ignored=1` |
+| `/api/pods` | Pods like kubectl get pods | `namespace`, `node`, `owner` (Kind/name), `selector` |
+| `/api/nodes`, `/api/nodes/{name}` | Nodes with requests and allocatable | |
+| `/api/namespaces` | findings, changes and objects per namespace | |
+| `/api/usage` | requests against use per container, suggestions | `since`, `namespace`, `minHours` |
+| `/api/volumes` | PVCs with usage and growth | |
+| `/api/images` | images of the running Pods | |
+| `/api/resources` | stored types with their number of objects | |
+
+```console
+# The open critical findings of a namespace, as text.
+curl -s 'http://127.0.0.1:8090/api/findings' | jq -r '.findings[] | select(.level == "CRIT" and .namespace == "shop") | "\(.name): \(.message)"'
+# What changed in the last 10 minutes, without status-only changes.
+curl -s 'http://127.0.0.1:8090/api/changes?since=10m' | jq -r '.changes[] | "\(.observedAt) \(.resource)/\(.name): \(.paths | join(", "))"'
+```
+
+The API is not versioned yet: fields may change between releases.
+
 Example `history` output:
 
 ```
