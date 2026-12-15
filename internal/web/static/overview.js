@@ -184,14 +184,9 @@ function coverageTable(o) {
           const [what, why] = coverageLabels[c.table] || [c.table, ""];
           return el(
             "tr",
-            {},
+            { title: why },
             el("td", { class: "nowrap" }, `${c.rows} ${what}`),
-            el(
-              "td",
-              { class: "nowrap", title: c.oldest || "" },
-              c.oldest ? `since ${ago(c.oldest, o.now)}` : "none yet",
-            ),
-            el("td", { class: "muted" }, why),
+            el("td", { class: "nowrap muted" }, c.oldest ? `since ${ago(c.oldest, o.now)}` : "none yet"),
           );
         }),
       ),

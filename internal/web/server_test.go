@@ -872,7 +872,8 @@ func TestOverview(t *testing.T) {
 	// The Pod has no status: a problem.
 	if o.Levels["WARN"] != 1 || o.Levels["INFO"] != 0 || len(o.Checks) != 1 || o.Checks[0].Check != "conditions" ||
 		o.Opened24h != 3 || o.Pods != 1 || o.PodProblemCount != 1 || len(o.PodProblems) != 1 || o.Changes24h != 1 || o.Changes1h != 1 ||
-		o.VolumeNote == "" || !o.LastWrite.Equal(t0.Add(time.Minute)) || len(o.Nodes) != 0 {
+		o.VolumeNote == "" || !o.LastWrite.Equal(t0.Add(time.Minute)) || len(o.Nodes) != 0 || len(o.Coverage) != 7 ||
+		o.Coverage[1].Table != "revisions" || o.Coverage[1].Rows != 2 || !o.Coverage[1].Newest.Equal(t0.Add(time.Minute)) {
 		t.Errorf("got %+v", o)
 	}
 }
