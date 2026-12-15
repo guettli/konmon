@@ -72,6 +72,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/pods", s.pods)
 	mux.HandleFunc("GET /api/events", s.events)
 	mux.HandleFunc("GET /api/images", s.images)
+	mux.HandleFunc("GET /api/objects/{uid}/rollouts", s.rollouts)
 	mux.HandleFunc("GET /api/nodes/{name}", s.node)
 	return s.guard(mux)
 }
@@ -571,7 +572,7 @@ func (s *Server) objectAt(w http.ResponseWriter, r *http.Request) {
 		target = "deleted " + obj.DeletedAt.UTC().Format(time.RFC3339)
 		d.DeletedAt = obj.DeletedAt
 	}
-	if d.Diff, err = diff(rev.Object, current, rev.ResourceVersion, target); err != nil {
+	if d.Diff, err = diff(rev.Object, current, "resourceVersion "+rev.ResourceVersion, target); err != nil {
 		s.fail(w, err)
 		return
 	}
@@ -619,7 +620,7 @@ func (s *Server) revision(w http.ResponseWriter, r *http.Request) {
 		if prev.ObservedAt.After(cur.ObservedAt) {
 			older, newer = cur, prev
 		}
-		d.Diff, err = diff(older.Object, newer.Object, older.ResourceVersion, newer.ResourceVersion)
+		d.Diff, err = diff(older.Object, newer.Object, "resourceVersion "+older.ResourceVersion, "resourceVersion "+newer.ResourceVersion)
 		if err != nil {
 			s.fail(w, err)
 			return
@@ -629,7 +630,8 @@ func (s *Server) revision(w http.ResponseWriter, r *http.Request) {
 }
 
 // diff returns a unified diff of two versions of an object as YAML,
-// without the fields which change on every write.
+// without the fields which change on every write; nameA and nameB label
+// them.
 func diff(a, b []byte, nameA, nameB string) (string, error) {
 	ya, err := quietYAML(a)
 	if err != nil {
@@ -641,7 +643,7 @@ func diff(a, b []byte, nameA, nameB string) (string, error) {
 	}
 	return difflib.GetUnifiedDiffString(difflib.UnifiedDiff{
 		A: difflib.SplitLines(ya), B: difflib.SplitLines(yb),
-		FromFile: "resourceVersion " + nameA, ToFile: "resourceVersion " + nameB, Context: 3,
+		FromFile: nameA, ToFile: nameB, Context: 3,
 	})
 }
 

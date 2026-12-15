@@ -120,6 +120,28 @@ function renderTable(columns, rows, params, onSort) {
   return table;
 }
 
+// checkSummary is one row per check of the findings: how many of each
+// level, in how many namespaces; a click shows the findings of the check.
+function checkSummary(findings, pick) {
+  const byCheck = new Map();
+  for (const f of findings) {
+    const c = byCheck.get(f.check) || { check: f.check, total: 0, levels: {}, namespaces: new Set(), worst: 9 };
+    c.total++;
+    c.levels[f.level] = (c.levels[f.level] || 0) + 1;
+    if (f.namespace) c.namespaces.add(f.namespace);
+    c.worst = Math.min(c.worst, LEVEL_RANK[f.level]);
+    byCheck.set(f.check, c);
+  }
+  return localTable([
+    { key: "worst", label: "Worst", value: (c) => c.worst, cell: (c) => el("td", {}, levelSpan(LEVELS[c.worst] || "INFO")) },
+    { key: "check", label: "Check", value: (c) => c.check,
+      cell: (c) => el("td", {}, el("a", { href: "#", onclick: (e) => { e.preventDefault(); pick(c.check); } }, c.check)) },
+    { key: "total", label: "Findings", value: (c) => c.total,
+      cell: (c) => el("td", {}, String(c.total), " ", LEVELS.filter((l) => c.levels[l]).map((l) => el("span", { class: `level-${l}` }, ` ${c.levels[l]} ${l}`))) },
+    { key: "namespaces", label: "Namespaces", value: (c) => c.namespaces.size },
+  ], [...byCheck.values()], "worst");
+}
+
 // localTable is a table which keeps its sort itself (not in the URL), for
 // tables on a page with others.
 function localTable(columns, rows, sort, dir) {
@@ -236,6 +258,7 @@ async function viewFindings(params) {
     const q = p.get("q") || "";
     const check = p.get("check") || "", ns = p.get("namespace") || "", res = p.get("resource") || "";
     const showIgnored = p.get("ignored") === "1";
+    const byCheck = p.get("group") === "check";
     let hidden = 0;
     const rows = all.filter((f) => {
       if (!showIgnored && f.ignored) return false;
@@ -286,6 +309,8 @@ async function viewFindings(params) {
       el("label", {}, "Resource", select("resource", res, facetOptions(shownLevels, (f) => f.resource, "all"), (v) => update({ resource: v }))),
       searchBox(q, "Search findings", (v) => update({ q: v })),
       all.some((f) => f.ignored) ? el("label", {}, el("input", { type: "checkbox", checked: showIgnored, onchange: (e) => update({ ignored: e.target.checked }) }), "ignored") : null,
+      el("label", { title: "One row per check, with the number of findings per level" },
+        el("input", { type: "checkbox", checked: byCheck, onchange: (e) => update({ group: e.target.checked ? "check" : null }) }), "by check"),
       el("button", { onclick: () => route() }, "Reload"),
     );
     const counts = LEVELS.map((l) => [l, rows.filter((f) => f.level === l).length]).filter(([, n]) => n > 0);
@@ -297,7 +322,7 @@ async function viewFindings(params) {
       el("p", { class: "count" }, `${rows.length} findings`,
         counts.length ? " (" : "", counts.map(([l, n], i) => [i ? ", " : "", el("span", { class: `level-${l}` }, `${n} ${l}`)]), counts.length ? ")" : "",
         hidden ? `, ${hidden} below the level` : ""),
-      renderTable(columns, rows, p, (key, dir) => update({ sort: key, dir })),
+      byCheck ? checkSummary(rows, (check) => update({ check, group: null })) : renderTable(columns, rows, p, (key, dir) => update({ sort: key, dir })),
     );
   };
   if (token === routing) render(params);
@@ -928,6 +953,33 @@ function kubectlCommands(o) {
   return el("ul", { class: "objects" }, cmds.map((c) => el("li", {}, el("code", {}, c), " ", copyButton(c))));
 }
 
+// rollouts shows the revisions of a Deployment: its ReplicaSets, the
+// newest first, with what changed in the pod template.
+function rollouts(o) {
+  const box = el("div", {}, el("h2", {}, "Rollouts"), el("p", { class: "muted" }, "Loading…"));
+  api(`/api/objects/${encodeURIComponent(o.uid)}/rollouts`).then((revs) => {
+    fill(box, el("h2", {}, `Rollouts (${revs.length})`),
+      revs.length ? el("div", { class: "table-wrap" }, el("table", {},
+        el("thead", {}, el("tr", {}, ["Revision", "ReplicaSet", "Pods", "Created", "Images", ""].map((h) => el("th", { class: "plain" }, h)))),
+        el("tbody", {}, revs.map((x, i) => {
+          const row = el("tr", { class: x.replicas ? "" : "resolved" },
+            el("td", {}, String(x.revision)),
+            el("td", { class: "wrap" }, objectLink(x.uid, x.name)),
+            el("td", {}, `${x.readyReplicas}/${x.replicas}`),
+            timeCell(x.createdAt),
+            el("td", { class: "mono wrap" }, x.images.join(", ")),
+            el("td", {}, x.diff ? el("button", { onclick: () => {
+              const next = row.nextSibling;
+              if (next && next.classList.contains("diff-row")) { next.remove(); return; }
+              row.after(el("tr", { class: "diff-row" }, el("td", { colspan: "6" }, diffPre(x.diff))));
+            } }, "what changed") : (i === revs.length - 1 ? el("span", { class: "muted" }, "oldest known") : "")),
+          );
+          return row;
+        })))) : el("p", { class: "muted" }, "No ReplicaSet stored."));
+  }).catch((err) => fill(box, el("h2", {}, "Rollouts"), el("p", { class: "error" }, err.message)));
+  return box;
+}
+
 // workloadPods shows the Pods of a workload (by owner) or of a Service
 // (by its selector), the open findings of the workload and its Pods, and
 // the usage of its containers; null for other objects.
@@ -986,6 +1038,7 @@ async function viewObject(args, params) {
   const findingRows = o.findings.map((f) => ({ ...f, _class: f.resolved ? "resolved" : "" }));
   const relatedBox = el("div", {}, el("p", { class: "muted" }, "Loading…"));
   const podsBox = workloadPods(o);
+  const rolloutBox = o.resource === "deployments.apps" ? rollouts(o) : null;
   const commands = kubectlCommands(o);
   const nodeBox = o.resource === "nodes" && !o.deletedAt ? el("div", {}, el("p", { class: "muted" }, "Loading…")) : null;
   if (nodeBox) {
@@ -1092,6 +1145,7 @@ async function viewObject(args, params) {
     ),
     nodeBox ? [el("h2", {}, "Node"), nodeBox] : null,
     podsBox,
+    rolloutBox,
     el("details", { class: "commands" }, el("summary", {}, "kubectl commands"), commands),
     el("h2", {}, `Findings (${o.findings.length})`),
     o.findings.length ? localTable([
