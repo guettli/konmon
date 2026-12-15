@@ -13,6 +13,8 @@ import (
 	"github.com/dop251/goja"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
+	"github.com/guettli/kubenorm/podselector"
+
 	"github.com/guettli/konmon/internal/certs"
 )
 
@@ -510,6 +512,9 @@ func (rt *jsRuntime) newContextBase(lc *loadedCheck) *goja.Object {
 		rt.freeze(o)
 		return o
 	})
+	rt.set(ctx, "podSelectors", func(obj goja.Value, resource string) goja.Value {
+		return rt.podSelectors(obj, resource)
+	})
 	rt.set(ctx, "certificates", func(data goja.Value) goja.Value {
 		if data == nil || goja.IsUndefined(data) || goja.IsNull(data) {
 			return rt.certArray(nil)
@@ -687,6 +692,84 @@ func volumeKeyOf(vm *goja.Runtime, v goja.Value) VolumeKey {
 		panic(vm.NewTypeError("volumeStats: expected a PersistentVolumeClaim with metadata.namespace and metadata.name"))
 	}
 	return key
+}
+
+// workloadKinds are the apiVersion and kind of the resources podSelectors
+// knows; the object of a check need not have them.
+var workloadKinds = map[string][2]string{
+	"pods":                   {"v1", "Pod"},
+	"replicationcontrollers": {"v1", "ReplicationController"},
+	"deployments":            {"apps/v1", "Deployment"},
+	"statefulsets":           {"apps/v1", "StatefulSet"},
+	"daemonsets":             {"apps/v1", "DaemonSet"},
+	"replicasets":            {"apps/v1", "ReplicaSet"},
+	"jobs":                   {"batch/v1", "Job"},
+	"cronjobs":               {"batch/v1", "CronJob"},
+}
+
+// podSelectors returns the pod template of a Pod or a built-in workload
+// with the selectors of its pod affinity, anti-affinity and topology
+// spread constraints which select Pods of its namespace (see package
+// podselector of kubenorm), or null.
+func (rt *jsRuntime) podSelectors(obj goja.Value, resource string) goja.Value {
+	kind, ok := workloadKinds[resource]
+	if !ok || obj == nil || goja.IsUndefined(obj) || goja.IsNull(obj) {
+		return goja.Null()
+	}
+	var exported map[string]any
+	switch e := obj.Export().(type) {
+	case *roObject: // an object of the cluster, see wrap
+		exported = e.m
+	case map[string]any: // an object the check built
+		exported = e
+	default:
+		return goja.Null()
+	}
+	m := make(map[string]any, len(exported)+2)
+	for k, v := range exported {
+		m[k] = v
+	}
+	m["apiVersion"], m["kind"] = kind[0], kind[1]
+	t, ok := podselector.TemplateOf(m)
+	if !ok {
+		return goja.Null()
+	}
+	vm := rt.vm
+	podLabels := vm.NewObject()
+	for k, v := range t.Labels {
+		must(podLabels.Set(k, v))
+	}
+	rt.freeze(podLabels)
+	selectors := make([]any, 0)
+	for _, s := range podselector.SelectorsOf(t.Spec, joinPath(t.Path, "spec"), t.Namespace) {
+		data, err := json.Marshal(s.LabelSelector)
+		if err != nil {
+			continue
+		}
+		var ls any
+		if err := json.Unmarshal(data, &ls); err != nil {
+			continue
+		}
+		o := vm.NewObject()
+		must(o.Set("path", s.Path))
+		must(o.Set("labelSelector", vm.ToValue(ls)))
+		must(o.Set("selector", s.Selector.String()))
+		rt.freeze(o)
+		selectors = append(selectors, o)
+	}
+	o := vm.NewObject()
+	must(o.Set("path", t.Path))
+	must(o.Set("labels", podLabels))
+	must(o.Set("selectors", vm.NewArray(selectors...)))
+	rt.freeze(o)
+	return o
+}
+
+func joinPath(path, key string) string {
+	if path == "" {
+		return key
+	}
+	return path + "." + key
 }
 
 // certArray converts certificates for a check: a frozen array of frozen
