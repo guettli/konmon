@@ -41,3 +41,42 @@ export default defineCheck({
 		t.Fatalf("got %+v\nwant %s", res.Findings, want)
 	}
 }
+
+// The node helpers of the konmon module.
+func TestModuleNodes(t *testing.T) {
+	e := load(t, `
+import { defineCheck, matchesNodeAffinity, matchesNodeSelectorTerms, schedulableOn, toleratesTaint } from "konmon";
+export default defineCheck({
+  name: "nodes",
+  match: { resources: ["pods"] },
+  check() {
+    const ready = { conditions: [{ type: "Ready", status: "True" }] };
+    const node = { metadata: { name: "w1", labels: { zone: "a", size: "8" } }, status: ready };
+    const tainted = { ...node, spec: { taints: [{ key: "gpu", value: "yes", effect: "NoSchedule" }] } };
+    const affinity = (terms) => ({ affinity: { nodeAffinity: { requiredDuringSchedulingIgnoredDuringExecution: { nodeSelectorTerms: terms } } } });
+    const got = {
+      termIn: matchesNodeSelectorTerms(node, [{ matchExpressions: [{ key: "zone", operator: "In", values: ["a"] }] }]),
+      termGt: matchesNodeSelectorTerms(node, [{ matchExpressions: [{ key: "size", operator: "Gt", values: ["4"] }] }]),
+      termField: matchesNodeSelectorTerms(node, [{ matchFields: [{ key: "metadata.name", operator: "In", values: ["w2"] }] }]),
+      termEmpty: matchesNodeSelectorTerms(node, [{}]),
+      termNone: matchesNodeSelectorTerms(node, []),
+      selector: matchesNodeAffinity({ nodeSelector: { zone: "b" } }, node),
+      affinity: matchesNodeAffinity(affinity([{ matchExpressions: [{ key: "zone", operator: "NotIn", values: ["b"] }] }]), node),
+      tolerated: toleratesTaint({ tolerations: [{ key: "gpu", operator: "Exists" }] }, tainted.spec.taints[0]),
+      wrongValue: toleratesTaint({ tolerations: [{ key: "gpu", value: "no", effect: "NoSchedule" }] }, tainted.spec.taints[0]),
+      plain: schedulableOn({}, node),
+      taint: schedulableOn({}, tainted),
+      cordoned: schedulableOn({}, { ...node, spec: { unschedulable: true } }),
+      notReady: schedulableOn({}, { ...node, status: {} }),
+      tolerateAll: schedulableOn({ tolerations: [{ operator: "Exists" }] }, tainted),
+    };
+    return [{ message: JSON.stringify(got) }];
+  },
+});`)
+	res := evaluate(t, e, []Item{pod("p")})
+	const want = `{"termIn":true,"termGt":true,"termField":false,"termEmpty":false,"termNone":false,"selector":false,` +
+		`"affinity":true,"tolerated":true,"wrongValue":false,"plain":true,"taint":false,"cordoned":false,"notReady":false,"tolerateAll":true}`
+	if len(res.Findings) != 1 || res.Findings[0].Message != want {
+		t.Fatalf("got %+v\nwant %s", res.Findings, want)
+	}
+}

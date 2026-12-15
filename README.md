@@ -86,6 +86,10 @@ konmon certs --within 30d   # exit code 1 if one expires within 30 days
 konmon volumes --context prod
 konmon volumes --db konmon.db --sort full
 
+# Can I drain this Node? PodDisruptionBudgets, and room for its Pods
+# on the other Nodes (requests, affinity, local volumes, spread).
+konmon drain-check worker-3 --context prod
+
 # Which CPU and memory requests fit what the containers really use?
 konmon suggest-requests --db konmon.db
 konmon suggest-requests --context prod --live 30m -n my-app   # without a database
@@ -95,7 +99,7 @@ In a cluster: `kubectl apply -k 'github.com/guettli/konmon/deploy?ref=main'` to 
 
 ## Documentation
 
-- [Using konmon](docs/usage.md): `check`, `findings`, `history`, `volumes`, `certs`, `suggest-requests`, the database
+- [Using konmon](docs/usage.md): `check`, `findings`, `history`, `drain-check`, `volumes`, `certs`, `suggest-requests`, the database
 - [Checks](docs/checks.md): the core checks, and how to write your own in TypeScript
 - [Ignoring findings](docs/config.md): the config file, teaching condition polarity, escalating findings which stay, `konmon triage`
 - [Running in a cluster](docs/deploy.md): manifests, flags, alerts, memory

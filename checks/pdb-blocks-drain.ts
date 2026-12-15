@@ -23,7 +23,8 @@
 // hangs as soon as this is true. Rollouts and drains themselves can open it
 // for a while.
 //
-// Ad hoc, before draining a node (`konmon check` ignores forSeconds):
+// Ad hoc, before draining a node (`konmon check` ignores forSeconds; or
+// konmon drain-check NODE, which also checks the room for its Pods):
 //
 //   konmon check pdb-blocks-drain --check-param pdb-blocks-drain.node=NODE
 //
