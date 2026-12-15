@@ -765,8 +765,12 @@ function timeWindow(get, refetch, since, presets) {
   const sel = select("window", custom ? "custom" : since, [...presets, ["custom", "a time window…"]], (v) => {
     if (v !== "custom") refetch({ since: v, from: null, until: null });
     else {
+      // The window of the preset shown, to adjust.
+      const units = { m: 60000, h: 3600000 };
+      const m = /^(\d+)([mh])$/.exec(since || "1h");
       const end = Date.now();
-      refetch({ since: null, from: new Date(end - 3600000).toISOString(), until: new Date(end).toISOString() });
+      const span = m ? Number(m[1]) * units[m[2]] : 3600000;
+      refetch({ since: null, from: new Date(end - span).toISOString(), until: new Date(end).toISOString() });
     }
   });
   if (!custom) return el("label", {}, "Last", sel);
