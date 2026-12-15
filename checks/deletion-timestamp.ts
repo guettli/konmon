@@ -12,9 +12,7 @@ export default defineCheck({
     // konmon watch (and store) events, configmaps and the like.
     exclude: [
       "bindings",
-      "componentstatuses",
       "configmaps",
-      "endpoints",
       "events",
       "limitranges",
       "persistentvolumes",

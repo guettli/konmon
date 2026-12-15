@@ -5,14 +5,33 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/dop251/goja"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
+	"github.com/guettli/kubenorm/podselector"
+
 	"github.com/guettli/konmon/internal/certs"
 )
+
+// maxGroupLen is the length a group title is cut to.
+const maxGroupLen = 200
+
+// oneLine makes a title from a check fit on one line: quoted (Go syntax)
+// if it holds a control character, cut to limit runes ("…" at the end).
+func oneLine(s string, limit int) string {
+	if strings.IndexFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
+		s = strconv.Quote(s)
+	}
+	if r := []rune(s); len(r) > limit {
+		s = string(r[:limit-1]) + "…"
+	}
+	return s
+}
 
 // maxFindingsPerCall protects against a check that returns one finding per
 // array element of something large.
@@ -50,6 +69,9 @@ type jsRuntime struct {
 	// which are not known (see mustCover); a failure is uncovered only if
 	// the call ended with it, not if the check caught it.
 	uncovered *goja.Object
+	// uncoveredErr is the error of uncovered, without "TypeError" and the
+	// stack of the exception.
+	uncoveredErr error
 	// pendingHas: the current call asked ctx.has about a pending type and
 	// got false, or caught the error of reading one.
 	pendingHas error
@@ -211,6 +233,30 @@ func (rt *jsRuntime) newContextBase(lc *loadedCheck) *goja.Object {
 		rt.freeze(a)
 		return a
 	})
+	rt.set(ctx, "apiserverReadyz", func() goja.Value {
+		if !lc.def.uses("apiserver-readyz") {
+			panic(vm.NewTypeError(fmt.Sprintf("check %s uses ctx.apiserverReadyz but does not declare uses: [\"apiserver-readyz\"]", lc.def.Name)))
+		}
+		r := rt.snap.apiserverReadyz
+		if r == nil {
+			rt.throwUncovered(errors.New("the readiness of the API server is not known (yet)"))
+		}
+		failed := make([]any, 0, len(r.Failed))
+		for _, f := range r.Failed {
+			o := vm.NewObject()
+			rt.set(o, "name", f.Name)
+			rt.set(o, "message", f.Message)
+			rt.freeze(o)
+			failed = append(failed, o)
+		}
+		fa := vm.NewArray(failed...)
+		rt.freeze(fa)
+		o := vm.NewObject()
+		rt.set(o, "time", rt.newDate(r.Time))
+		rt.set(o, "failed", fa)
+		rt.freeze(o)
+		return o
+	})
 	rt.set(ctx, "has", func(resource string) bool {
 		gr := rt.resource(lc, resource)
 		if err := rt.snap.pendingErr(gr); err != nil {
@@ -333,7 +379,7 @@ func (rt *jsRuntime) newContextBase(lc *loadedCheck) *goja.Object {
 		case ok && st.Stale:
 			rt.throwUncovered(fmt.Errorf("volume stats of %s/%s are out of date: the kubelet of node %s could not be asked", key.Namespace, key.PVC, st.Node))
 		case !ok && !rt.snap.volumesComplete:
-			rt.throwUncovered(errors.New("volume stats are not known: the kubelet of some node could not be asked"))
+			rt.throwUncovered(errStatsMissing)
 		case !ok:
 			return goja.Null()
 		}
@@ -373,7 +419,7 @@ func (rt *jsRuntime) newContextBase(lc *loadedCheck) *goja.Object {
 		case ok && d.Stale:
 			rt.throwUncovered(fmt.Errorf("disk stats of node %s are out of date: its kubelet could not be asked", name))
 		case !ok && !rt.snap.nodeDisksComplete:
-			rt.throwUncovered(errors.New("node disk stats are not known: the kubelet of some node could not be asked"))
+			rt.throwUncovered(errStatsMissing)
 		case !ok, d.Root == nil:
 			return goja.Null()
 		}
@@ -434,6 +480,40 @@ func (rt *jsRuntime) newContextBase(lc *loadedCheck) *goja.Object {
 		must(o.Set("containers", containers))
 		rt.freeze(o)
 		return o
+	})
+	rt.set(ctx, "usageHistory", func(namespace, kind, name string) goja.Value {
+		if !lc.def.uses("usage-history") {
+			panic(vm.NewTypeError(fmt.Sprintf("check %s uses ctx.usageHistory but does not declare uses: [\"usage-history\"]", lc.def.Name)))
+		}
+		if rt.snap.usageHistoryFailed {
+			rt.throwUncovered(errors.New("the usage history could not be read from the database"))
+		}
+		if rt.snap.usageHistory == nil {
+			return goja.Null()
+		}
+		wu, ok := rt.snap.usageHistory[WorkloadKey{Namespace: namespace, Kind: kind, Name: name}]
+		if !ok {
+			return goja.Null()
+		}
+		containers := vm.NewObject()
+		for cname, ch := range wu.Containers {
+			c := vm.NewObject()
+			must(c.Set("hours", ch.Hours))
+			must(c.Set("cpuCores", ch.CPU))
+			must(c.Set("cpuMaxCores", ch.CPUMax))
+			must(c.Set("memoryPeakBytes", float64(ch.MemoryPeak)))
+			rt.freeze(c)
+			must(containers.Set(cname, c))
+		}
+		rt.freeze(containers)
+		o := vm.NewObject()
+		must(o.Set("since", rt.newDate(wu.Since)))
+		must(o.Set("containers", containers))
+		rt.freeze(o)
+		return o
+	})
+	rt.set(ctx, "podSelectors", func(obj goja.Value, resource string) goja.Value {
+		return rt.podSelectors(obj, resource)
 	})
 	rt.set(ctx, "certificates", func(data goja.Value) goja.Value {
 		if data == nil || goja.IsUndefined(data) || goja.IsNull(data) {
@@ -530,10 +610,16 @@ func (rt *jsRuntime) mustNotBePending(gr schema.GroupResource) {
 	}
 }
 
-// throwUncovered throws err as a TypeError and remembers it (see uncovered).
+// errStatsMissing: ctx.volumeStats and ctx.nodeDisk of an object on a
+// node whose kubelet could not be asked. One text, so that the checks
+// which need the stats are named in one note.
+var errStatsMissing = errors.New("the kubelet of some node could not be asked for volume and disk stats")
+
+// throwUncovered throws err as a TypeError and remembers it (see uncovered
+// and uncoveredErr).
 func (rt *jsRuntime) throwUncovered(err error) {
 	e := rt.vm.NewTypeError(err.Error())
-	rt.uncovered = e
+	rt.uncovered, rt.uncoveredErr = e, err
 	panic(e)
 }
 
@@ -606,6 +692,84 @@ func volumeKeyOf(vm *goja.Runtime, v goja.Value) VolumeKey {
 		panic(vm.NewTypeError("volumeStats: expected a PersistentVolumeClaim with metadata.namespace and metadata.name"))
 	}
 	return key
+}
+
+// workloadKinds are the apiVersion and kind of the resources podSelectors
+// knows; the object of a check need not have them.
+var workloadKinds = map[string][2]string{
+	"pods":                   {"v1", "Pod"},
+	"replicationcontrollers": {"v1", "ReplicationController"},
+	"deployments":            {"apps/v1", "Deployment"},
+	"statefulsets":           {"apps/v1", "StatefulSet"},
+	"daemonsets":             {"apps/v1", "DaemonSet"},
+	"replicasets":            {"apps/v1", "ReplicaSet"},
+	"jobs":                   {"batch/v1", "Job"},
+	"cronjobs":               {"batch/v1", "CronJob"},
+}
+
+// podSelectors returns the pod template of a Pod or a built-in workload
+// with the selectors of its pod affinity, anti-affinity and topology
+// spread constraints which select Pods of its namespace (see package
+// podselector of kubenorm), or null.
+func (rt *jsRuntime) podSelectors(obj goja.Value, resource string) goja.Value {
+	kind, ok := workloadKinds[resource]
+	if !ok || obj == nil || goja.IsUndefined(obj) || goja.IsNull(obj) {
+		return goja.Null()
+	}
+	var exported map[string]any
+	switch e := obj.Export().(type) {
+	case *roObject: // an object of the cluster, see wrap
+		exported = e.m
+	case map[string]any: // an object the check built
+		exported = e
+	default:
+		return goja.Null()
+	}
+	m := make(map[string]any, len(exported)+2)
+	for k, v := range exported {
+		m[k] = v
+	}
+	m["apiVersion"], m["kind"] = kind[0], kind[1]
+	t, ok := podselector.TemplateOf(m)
+	if !ok {
+		return goja.Null()
+	}
+	vm := rt.vm
+	podLabels := vm.NewObject()
+	for k, v := range t.Labels {
+		must(podLabels.Set(k, v))
+	}
+	rt.freeze(podLabels)
+	selectors := make([]any, 0)
+	for _, s := range podselector.SelectorsOf(t.Spec, joinPath(t.Path, "spec"), t.Namespace) {
+		data, err := json.Marshal(s.LabelSelector)
+		if err != nil {
+			continue
+		}
+		var ls any
+		if err := json.Unmarshal(data, &ls); err != nil {
+			continue
+		}
+		o := vm.NewObject()
+		must(o.Set("path", s.Path))
+		must(o.Set("labelSelector", vm.ToValue(ls)))
+		must(o.Set("selector", s.Selector.String()))
+		rt.freeze(o)
+		selectors = append(selectors, o)
+	}
+	o := vm.NewObject()
+	must(o.Set("path", t.Path))
+	must(o.Set("labels", podLabels))
+	must(o.Set("selectors", vm.NewArray(selectors...)))
+	rt.freeze(o)
+	return o
+}
+
+func joinPath(path, key string) string {
+	if path == "" {
+		return key
+	}
+	return path + "." + key
 }
 
 // certArray converts certificates for a check: a frozen array of frozen
@@ -725,12 +889,15 @@ func (rt *jsRuntime) run(t task) taskResult {
 	rt.freeze(resource)
 	for _, d := range t.defs {
 		lc := rt.byName[d.Name]
-		rt.uncovered, rt.pendingHas = nil, nil
+		rt.uncovered, rt.uncoveredErr, rt.pendingHas = nil, nil, nil
 		findings, err := rt.call(lc, obj, resource, t.item)
 		res.calls++
 		failure := Failure{Check: d.Name, UID: string(t.item.Obj.GetUID()), Object: t.item.Obj.GetNamespace() + "/" + t.item.Obj.GetName()}
 		if err != nil {
 			failure.Err, failure.Uncovered = err, rt.isUncovered(err)
+			if failure.Uncovered {
+				failure.Err = rt.uncoveredErr
+			}
 			res.failures = append(res.failures, failure)
 			continue
 		}
@@ -832,6 +999,10 @@ func toFindings(d *Definition, item Item, v goja.Value) ([]Finding, error) {
 		if f.Container, err = stringField(m, "container"); err != nil {
 			return nil, fmt.Errorf("finding %d: %w", i, err)
 		}
+		if f.Group, err = stringField(m, "group"); err != nil {
+			return nil, fmt.Errorf("finding %d: %w", i, err)
+		}
+		f.Group = oneLine(f.Group, maxGroupLen)
 		if sev, err := stringField(m, "severity"); err != nil {
 			return nil, fmt.Errorf("finding %d: %w", i, err)
 		} else if sev != "" {

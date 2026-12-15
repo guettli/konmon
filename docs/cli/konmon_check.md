@@ -6,9 +6,10 @@ Run all checks once and print the findings
 
 List all objects of the cluster once, run the checks and print the
 findings, like check-conditions does. Nothing is stored. Severities are
-like log levels: critical and warning alert in 'konmon run', info (best
-practice) never alerts and is hidden unless --min-severity info; then it
-comes below the others.
+like log levels: crit (critical) and warn (warning) alert in 'konmon run',
+info (best practice) never alerts and is hidden unless --min-severity info.
+Each line starts with its level: INFO, UNKNOWN (a condition whose status
+is Unknown), WARN, CRIT, in that order, so the most severe come last.
 
 With CHECK arguments (names, glob patterns allowed) only these checks run,
 and only the resource types they need are listed. A check which is off by
@@ -17,7 +18,7 @@ them); a glob pattern does not turn it on.
 
 Exit codes: 0 no such findings as for 1; 1 warning or critical findings,
 or any finding of a check named as an argument (of the findings shown:
-with --min-severity critical, warnings do not count); 2 no such findings, but some
+with --min-severity crit, warnings do not count); 2 no such findings, but some
 resource types or API groups could not be listed (other than forbidden
 ones, which are printed); 3 konmon could not check (invalid flags, cluster
 not reachable, --timeout). A glob pattern does not name a check: 'konmon
@@ -57,7 +58,8 @@ konmon check [CHECK...] [flags]
       --disable-check strings              Checks to disable, by name. Comma-separated, glob patterns allowed. Wins over --enable-check.
       --enable-check strings               Checks to enable which are off by default, by name. Comma-separated, glob patterns allowed. 'konmon checks list --all' shows them.
       --exclude-namespace strings          Namespaces to ignore (not stored, not checked). Comma-separated, glob patterns allowed.
-      --exclude-resource strings           Resource types not to check or store, as resource.group (core: resource). Comma-separated, glob patterns allowed. A check can still read them if it lists them in reads. Of Secrets, only the metadata is read, and only for a check which names them. (default [leases.coordination.k8s.io,endpointslices.discovery.k8s.io,events.events.k8s.io])
+      --exclude-resource strings           Resource types not to check or store, as resource.group (core: resource). Comma-separated, glob patterns allowed. A check can still read them if it lists them in reads. Of Secrets and the tokens of Rancher, only the metadata is read, and only for a check which names them. (default [leases.coordination.k8s.io,endpointslices.discovery.k8s.io,events.events.k8s.io])
+      --group                              Show findings which a check groups (e.g. the objects of one Helm release) as one line; --group=false shows each. -o wide and -o json are never grouped. (default true)
   -h, --help                               help for check
       --history-window duration            How much condition history checks can see. (default 24h0m0s)
       --ignore-finding-regex stringArray   Drop findings matching this regex (Go syntax). Matched against: 'check resource namespace/name message'. Can be given multiple times.
@@ -65,14 +67,14 @@ konmon check [CHECK...] [flags]
       --ignore-younger-than string         Hide findings whose problem started more recently than this: a duration (5m: started in the last 5 minutes) or an RFC3339 timestamp. Findings without a start time (e.g. a missing resource request) are always shown.
       --interval duration                  With --while or --repeat: pause between two runs. (default 15s)
       --kubeconfig string                  Path of the kubeconfig file. Default: $KUBECONFIG or ~/.kube/config, or the in-cluster config.
-      --min-severity string                Only show findings of this severity or higher: critical, warning or info (best practice, never alerts). Findings of a check named as an argument and failing checks are always shown. (default "warning")
+      --min-severity string                Only show findings of this severity or higher: crit (critical), warn (warning) or info (best practice, never alerts). Findings of a check named as an argument and failing checks are always shown. (default "warning")
       --name string                        Text for the summary line, to tell several terminals apart.
   -n, --namespace strings                  Only show findings of objects in these namespaces (cluster-scoped objects are left out; failing checks are always shown). Comma-separated, glob patterns allowed. A type which may not be listed in all namespaces (RBAC) is listed in each of them, if there is no glob pattern.
   -o, --output string                      Output format: text, wide (text with resource.group, as in ignore rules) or json. (default "text")
       --repeat                             Repeat forever (until Ctrl-C).
       --retry-count int                    Network errors before the first successful run: retry this often, a second apart. Later runs of --repeat and --while retry forever. 0: retry forever. (default 5)
       --timeout duration                   Give up after this time, exit code 3. 0: no limit.
-      --use-db                             Read condition history and the reboots of Nodes for checks from --db.
+      --use-db                             Read condition history, the reboots of Nodes and the usage history for checks from --db.
       --while string                       Repeat while a warning or critical finding matches this regular expression, then exit 0. It is matched against the line as shown (with -o wide: resource.group). Only matching findings are shown. '.' waits until there are no warning or critical findings.
 ```
 

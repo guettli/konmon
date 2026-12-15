@@ -1,0 +1,82 @@
+package checks
+
+import "testing"
+
+// The helpers parseQuantity and podRequests of the konmon module.
+func TestModuleQuantities(t *testing.T) {
+	e := load(t, `
+import { defineCheck, parseQuantity, podRequests } from "konmon";
+export default defineCheck({
+  name: "quantities",
+  match: { resources: ["pods"] },
+  check() {
+    const got = {
+      m: parseQuantity("250m"),
+      gi: parseQuantity("1.5Gi"),
+      dot: parseQuantity(".5Ki"),
+      exp: parseQuantity("1e3"),
+      k: parseQuantity("2k"),
+      num: parseQuantity(3),
+      bad: String(parseQuantity("1 GB")),
+      empty: String(parseQuantity(undefined)),
+      // max(app 1 + sidecar 0.1, init 3 + the sidecar before it 0.1) + overhead 0.01
+      init: podRequests({
+        initContainers: [
+          { name: "side", restartPolicy: "Always", resources: { requests: { cpu: "100m" } } },
+          { name: "migrate", resources: { requests: { cpu: "3" } } },
+        ],
+        containers: [{ name: "app", resources: { requests: { cpu: "1" }, limits: { memory: "1Gi" } } }],
+        overhead: { cpu: "10m" },
+      }),
+      podLevel: podRequests({ resources: { requests: { memory: "2Gi" } }, containers: [{ name: "a" }] }),
+      none: podRequests(undefined),
+    };
+    return [{ message: JSON.stringify(got) }];
+  },
+});`)
+	res := evaluate(t, e, []Item{pod("p")})
+	const want = `{"m":0.25,"gi":1610612736,"dot":512,"exp":1000,"k":2000,"num":3,"bad":"undefined","empty":"undefined",` +
+		`"init":{"cpu":3.11,"memory":1073741824},"podLevel":{"cpu":0,"memory":2147483648},"none":{"cpu":0,"memory":0}}`
+	if len(res.Findings) != 1 || res.Findings[0].Message != want {
+		t.Fatalf("got %+v\nwant %s", res.Findings, want)
+	}
+}
+
+// The node helpers of the konmon module.
+func TestModuleNodes(t *testing.T) {
+	e := load(t, `
+import { defineCheck, matchesNodeAffinity, matchesNodeSelectorTerms, schedulableOn, toleratesTaint } from "konmon";
+export default defineCheck({
+  name: "nodes",
+  match: { resources: ["pods"] },
+  check() {
+    const ready = { conditions: [{ type: "Ready", status: "True" }] };
+    const node = { metadata: { name: "w1", labels: { zone: "a", size: "8" } }, status: ready };
+    const tainted = { ...node, spec: { taints: [{ key: "gpu", value: "yes", effect: "NoSchedule" }] } };
+    const affinity = (terms) => ({ affinity: { nodeAffinity: { requiredDuringSchedulingIgnoredDuringExecution: { nodeSelectorTerms: terms } } } });
+    const got = {
+      termIn: matchesNodeSelectorTerms(node, [{ matchExpressions: [{ key: "zone", operator: "In", values: ["a"] }] }]),
+      termGt: matchesNodeSelectorTerms(node, [{ matchExpressions: [{ key: "size", operator: "Gt", values: ["4"] }] }]),
+      termField: matchesNodeSelectorTerms(node, [{ matchFields: [{ key: "metadata.name", operator: "In", values: ["w2"] }] }]),
+      termEmpty: matchesNodeSelectorTerms(node, [{}]),
+      termNone: matchesNodeSelectorTerms(node, []),
+      selector: matchesNodeAffinity({ nodeSelector: { zone: "b" } }, node),
+      affinity: matchesNodeAffinity(affinity([{ matchExpressions: [{ key: "zone", operator: "NotIn", values: ["b"] }] }]), node),
+      tolerated: toleratesTaint({ tolerations: [{ key: "gpu", operator: "Exists" }] }, tainted.spec.taints[0]),
+      wrongValue: toleratesTaint({ tolerations: [{ key: "gpu", value: "no", effect: "NoSchedule" }] }, tainted.spec.taints[0]),
+      plain: schedulableOn({}, node),
+      taint: schedulableOn({}, tainted),
+      cordoned: schedulableOn({}, { ...node, spec: { unschedulable: true } }),
+      notReady: schedulableOn({}, { ...node, status: {} }),
+      tolerateAll: schedulableOn({ tolerations: [{ operator: "Exists" }] }, tainted),
+    };
+    return [{ message: JSON.stringify(got) }];
+  },
+});`)
+	res := evaluate(t, e, []Item{pod("p")})
+	const want = `{"termIn":true,"termGt":true,"termField":false,"termEmpty":false,"termNone":false,"selector":false,` +
+		`"affinity":true,"tolerated":true,"wrongValue":false,"plain":true,"taint":false,"cordoned":false,"notReady":false,"tolerateAll":true}`
+	if len(res.Findings) != 1 || res.Findings[0].Message != want {
+		t.Fatalf("got %+v\nwant %s", res.Findings, want)
+	}
+}

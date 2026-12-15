@@ -1,0 +1,68 @@
+check: rancher-token-hashing
+cases:
+  - name: off by default
+    resource: features.management.cattle.io
+    object:
+      metadata: {name: token-hashing, creationTimestamp: "2026-01-01T00:00:00Z"}
+      spec: {value: null}
+      status: {default: false, dynamic: true, lockedValue: null}
+    expect:
+      - message: "token hashing is off: Rancher stores its API tokens in plain text"
+        since: "2026-01-01T00:00:00Z"
+
+  - name: turned off explicitly
+    resource: features.management.cattle.io
+    object:
+      metadata: {name: token-hashing, creationTimestamp: "2026-01-01T00:00:00Z"}
+      spec: {value: false}
+      status: {default: false}
+    expect:
+      - message: "token hashing is off: Rancher stores its API tokens in plain text"
+        since: "2026-01-01T00:00:00Z"
+
+  - name: turned on
+    resource: features.management.cattle.io
+    object:
+      metadata: {name: token-hashing}
+      spec: {value: true}
+      status: {default: false}
+    expect: []
+
+  - name: on by default (a newer Rancher)
+    resource: features.management.cattle.io
+    object:
+      metadata: {name: token-hashing}
+      spec: {value: null}
+      status: {default: true}
+    expect: []
+
+  - name: locked on, whatever spec says
+    resource: features.management.cattle.io
+    object:
+      metadata: {name: token-hashing}
+      spec: {value: false}
+      status: {default: false, lockedValue: true}
+    expect: []
+
+  - name: locked off
+    resource: features.management.cattle.io
+    object:
+      metadata: {name: token-hashing}
+      spec: {value: true}
+      status: {default: true, lockedValue: false}
+    expect:
+      - message: "token hashing is off: Rancher stores its API tokens in plain text"
+
+  - name: another feature
+    resource: features.management.cattle.io
+    object:
+      metadata: {name: fleet}
+      spec: {value: false}
+      status: {default: false}
+    expect: []
+
+  - name: no status yet
+    resource: features.management.cattle.io
+    object:
+      metadata: {name: token-hashing}
+    expect: []

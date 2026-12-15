@@ -2,6 +2,7 @@ package checks
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -525,6 +526,33 @@ func TestSecretsOnlyForChecksWhichNameThem(t *testing.T) {
 	}
 }
 
+func TestDeprecatedTypesOnlyForChecksWhichNameThem(t *testing.T) {
+	endpoints := schema.GroupResource{Resource: "endpoints"}
+	slices := schema.GroupResource{Group: "discovery.k8s.io", Resource: "endpointslices"}
+	for _, tc := range []struct {
+		name, def string
+		watch     bool
+	}{
+		{"match *", `match: { resources: ["*"] }`, false},
+		{"match endpoints", `match: { resources: ["endpoints"] }`, true},
+		{"reads endpoints", `match: { resources: ["pods"] }, reads: ["endpoints"]`, true},
+	} {
+		e, err := Load(nil, []Source{{Path: "x.ts", Code: `export default { name: "x", ` + tc.def + `, check() { return []; } };`}}, Options{})
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if got := e.Watch(endpoints); got != tc.watch {
+			t.Errorf("%s: Watch(endpoints) = %v", tc.name, got)
+		}
+		if tc.name == "match *" && e.Watch(schema.GroupResource{Resource: "componentstatuses"}) {
+			t.Errorf(`"*" must not include componentstatuses`)
+		}
+		if tc.name == "match *" && !e.Watch(slices) {
+			t.Errorf(`"*" must include endpointslices`)
+		}
+	}
+}
+
 func TestCheckOnAllTypesMayNotReadSecrets(t *testing.T) {
 	e := load(t, `
 import { defineCheck } from "konmon";
@@ -772,6 +800,59 @@ export default defineCheck({
 	}
 }
 
+func TestStaleTypes(t *testing.T) {
+	e := load(t, `
+import { defineCheck } from "konmon";
+export default defineCheck({
+  name: "stale",
+  match: { resources: ["pods"] },
+  reads: ["services"],
+  check(obj, ctx) {
+    if (obj.metadata.name === "has") return ctx.has("services") ? [] : [{ message: "no services" }];
+    return ctx.get("services", "default", "s") ? [{ message: "old service" }] : [];
+  },
+});`)
+	since := time.Date(2025, 12, 31, 23, 50, 0, 0, time.UTC)
+	svc := Item{GVR: servicesGVR, Obj: &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "v1", "kind": "Service", "metadata": map[string]any{"namespace": "default", "name": "s", "uid": "s1"},
+	}}}
+	evaluate := func(stale bool) map[string]Failure {
+		t.Helper()
+		snap := NewSnapshot([]Item{pod("has"), pod("get"), svc}, []schema.GroupVersionResource{podsGVR, servicesGVR})
+		if stale {
+			snap.SetStale(servicesGVR.GroupResource(), since)
+		}
+		res, err := e.Evaluate(context.Background(), snap, nil, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+		if err != nil {
+			t.Fatal(err)
+		}
+		failed := map[string]Failure{}
+		for _, f := range res.Failures {
+			failed[f.Object] = f
+		}
+		for _, f := range res.Findings {
+			// ctx.has: false, like for a pending type; the uncovered failure
+			// keeps the previous findings of the object.
+			if stale && f.Name != "has" || !stale && f.Message != "old service" {
+				t.Errorf("stale %v: finding %+v", stale, f)
+			}
+		}
+		return failed
+	}
+	if failed := evaluate(false); len(failed) != 0 {
+		t.Errorf("not stale: failures %v", failed)
+	}
+	// Reads of a stale type throw (or ctx.has is false) and keep the
+	// previous findings, like for a pending type.
+	failed := evaluate(true)
+	want := "resource services may be out of date: listing and watching it fails since 2025-12-31T23:50:00Z"
+	for _, name := range []string{"default/has", "default/get"} {
+		if f := failed[name]; !f.Uncovered || f.Err == nil || !strings.Contains(f.Err.Error(), want) {
+			t.Errorf("%s: %+v", name, f)
+		}
+	}
+}
+
 func TestTestItemStripsSecretsToMetadata(t *testing.T) {
 	it, err := testItem("secrets", "", map[string]any{
 		"apiVersion": "v1", "kind": "Secret",
@@ -914,10 +995,10 @@ export default defineCheck({
 	if len(res.Findings) != 1 || res.Findings[0].Name != "a" || len(failed) != 2 {
 		t.Fatalf("findings %+v, failures %+v", res.Findings, res.Failures)
 	}
-	if f := failed["default/b"]; !f.Uncovered || !strings.Contains(f.Err.Error(), "some node could not be asked") {
+	if f := failed["default/b"]; !f.Uncovered || !errors.Is(f.Err, errStatsMissing) {
 		t.Errorf("b: %+v", f)
 	}
-	if f := failed["default/c"]; !f.Uncovered || !strings.Contains(f.Err.Error(), "out of date: the kubelet of node n2") {
+	if f := failed["default/c"]; !f.Uncovered || !strings.HasPrefix(f.Err.Error(), "volume stats of default/") {
 		t.Errorf("c: %+v", f)
 	}
 }
@@ -1012,5 +1093,36 @@ export default defineCheck({
 	want := "0 true true true CN=ca-2027-01-01 CN=ca-2027-01-01 true true 2027-01-01T00:00:00.000Z 0"
 	if len(res.Findings) != 1 || res.Findings[0].Message != want {
 		t.Errorf("findings: %+v, want message %q", res.Findings, want)
+	}
+}
+
+func TestAPIServerReadyzNeedsUses(t *testing.T) {
+	e := load(t, `
+import { defineCheck } from "konmon";
+export default defineCheck({
+  name: "readyz",
+  match: { resources: ["pods"] },
+  check(obj, ctx) { return ctx.apiserverReadyz().failed.map((f) => ({ message: f.name })); },
+});`)
+	snap := NewSnapshot([]Item{pod("p")}, []schema.GroupVersionResource{podsGVR})
+	snap.SetAPIServerReadyz(&APIServerReadyz{Failed: []ReadyzFailure{{Name: "etcd"}}})
+	res, err := e.Evaluate(context.Background(), snap, nil, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Failures) != 1 || !strings.Contains(res.Failures[0].Err.Error(), `does not declare uses: ["apiserver-readyz"]`) {
+		t.Errorf("failures: %+v", res.Failures)
+	}
+}
+
+func TestOneLine(t *testing.T) {
+	if got := oneLine("a\nb", 200); got != `"a\nb"` {
+		t.Errorf("got %q", got)
+	}
+	if got := oneLine("äbcdef", 4); got != "äbc…" {
+		t.Errorf("got %q", got)
+	}
+	if got := oneLine("plain", 200); got != "plain" {
+		t.Errorf("got %q", got)
 	}
 }

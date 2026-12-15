@@ -21,6 +21,7 @@ konmon check -n 'my-app-*' --min-severity info  # one app, also best practice
 konmon check conditions 'pod-*'                 # only some checks (and the types they need)
 konmon check -o json | jq '.findings[] | select(.severity == "critical")'
 konmon check -o wide                            # resource.group (widgets.example.com), as in ignore rules
+konmon check orphaned --group=false             # each object, not one line per Helm release
 
 # Again and again, like check-conditions forever / while.
 konmon check --repeat --interval 30s
@@ -40,7 +41,7 @@ konmon check pdb-blocks-drain --check-param pdb-blocks-drain.node=NODE --while .
 konmon findings --db konmon.db
 konmon findings --db konmon.db --at 2h
 konmon findings --db konmon.db --at 2026-10-24T03:00:00Z
-konmon findings --db konmon.db -n my-app --min-severity critical -o json
+konmon findings --db konmon.db -n my-app --min-severity crit -o json
 konmon findings --db konmon.db -o wide                    # resource.group, as in ignore rules
 
 # What happened to one object?
@@ -70,6 +71,26 @@ kustomizations.kustomize.toolkit.fluxcd.io flux-system/infra uid=10cb7e5c-… fi
 ```
 
 
+
+## Draining a Node
+
+`konmon drain-check NODE` tells whether draining the Node (for an upgrade, or losing it) interrupts the workload. It lists the cluster once and runs two checks for that Node:
+
+- `pdb-blocks-drain`: PodDisruptionBudgets which make `kubectl drain` hang (the eviction API refuses with 429 and drain retries forever).
+- `node-loss-capacity`: Pods which fit on no other Node. konmon takes the Node away and places its Pods (not those of DaemonSets, static Pods or Pods without a controller) one by one on the other Nodes, like the scheduler: requests and free Pod slots per Node (not in total: 10 free CPUs on five Nodes do not take a Pod which requests 4), taints, nodeSelector and node affinity, the node affinity of bound PersistentVolumes (local and zonal volumes), required Pod (anti-)affinity and topology spread constraints.
+
+```console
+$ konmon drain-check worker-3
+PodDisruptionBudgets: ok
+Room for its Pods on the other Nodes:
+  WARN    nodes worker-3 losing this Node (drain, upgrade, failure) leaves 2 Pods unscheduled: data/db-0 (the PersistentVolume of its claim data-db-0 (bound to this Node) allows no other Node), app/web-1 (its topology spread constraint (kubernetes.io/hostname, DoNotSchedule) rules out every other Node) [node-loss-capacity]
+
+Draining worker-3 is not safe: Pods stay unscheduled.
+```
+
+Exit code 0 if the drain is safe, 1 if not, 2 if not everything could be listed, 3 if konmon could not check. Nothing is changed in the cluster.
+
+`node-loss-capacity` also runs in `konmon check` and `konmon run` for every Node, not only the largest: the cluster must survive the loss of any one. It stays quiet about what a new Node fixes when there is a cluster autoscaler (a lack of CPU, memory or Pod slots; anti-affinity and spread per hostname), and in a cluster with one Node for workloads. The simulation is an approximation (no preemption, no host ports, no scoring), see the header of [node-loss-capacity.ts](../checks/node-loss-capacity.ts).
 
 ## Volume usage
 
@@ -160,6 +181,6 @@ konmon contains all checks of [check-conditions](https://github.com/guettli/chec
 Differences:
 
 - `--while` ends only after a run which could list everything: during an API server restart it goes on.
-- `-n` filters the findings; konmon still lists all namespaces, so a check can see objects in other namespaces (a Gateway of an HTTPRoute). If you may only read some namespaces (a Role, no ClusterRole), `konmon check -n my-ns` lists each type which it may not list in all namespaces in `my-ns` only, like check-conditions (namespace names, not glob patterns; a namespace of `-n` which you may not read is named and skipped). A check which then needs objects of another namespace (the Gateway of an HTTPRoute in `gateway-system`) cannot check that object: it is listed under "Not checked (not allowed to list)", and is neither a finding nor changes the exit code.
+- `-n` filters the findings; konmon still lists all namespaces, so a check can see objects in other namespaces (a Gateway of an HTTPRoute). If you may only read some namespaces (a Role, no ClusterRole), `konmon check -n my-ns` lists each type which it may not list in all namespaces in `my-ns` only, like check-conditions (namespace names, not glob patterns; a namespace of `-n` which you may not read is named and skipped). A check which then needs objects of another namespace (the Gateway of an HTTPRoute in `gateway-system`) cannot check that object: it is listed under "Not checked because resource … is only listed in namespace …", and is neither a finding nor changes the exit code.
 - A false positive is fixed in a [config file](config.md) (`konmon triage`), not with a regex.
 - konmon has more checks: `konmon checks list`. `konmon check conditions deletion-timestamp pod-container-restarts` runs only the ones of check-conditions.

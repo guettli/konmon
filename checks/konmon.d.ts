@@ -56,6 +56,14 @@ declare module "konmon" {
     details?: Record<string, string | number | boolean>;
     /** Overrides the severity of the check for this finding. */
     severity?: "critical" | "warning" | "info";
+    /**
+     * A one-line title for findings of this check which belong together,
+     * like the objects of one Helm release ("helm release ns/name is not
+     * managed ..."). The text output of check and findings shows two or more
+     * findings with the same group and severity as one line, unless
+     * --group=false. JSON output and alerts stay one per finding.
+     */
+    group?: string;
   }
 
   /** The resource type of the checked object. */
@@ -134,6 +142,31 @@ declare module "konmon" {
     >;
   }
 
+  /**
+   * The use of the containers of a workload over the last 7 days (as far as
+   * the database has it), from the hourly samples konmon run records.
+   */
+  export interface WorkloadUsage {
+    /** The start of the first hour with samples. */
+    readonly since: Date;
+    /** By container name. */
+    readonly containers: Readonly<
+      Record<
+        string,
+        {
+          /** Hours with samples. */
+          readonly hours: number;
+          /** The 95th percentile of the hourly average CPU use. */
+          readonly cpuCores: number;
+          /** The highest CPU sample. */
+          readonly cpuMaxCores: number;
+          /** The highest working set seen. */
+          readonly memoryPeakBytes: number;
+        }
+      >
+    >;
+  }
+
   /** A certificate, as ctx.certificates reads it: no keys. */
   export interface Certificate {
     /** Distinguished name, e.g. "CN=example.com,O=Example". */
@@ -203,6 +236,14 @@ declare module "konmon" {
      */
     serverVersions(): string[];
     /**
+     * The readiness of the API server konmon is connected to, from
+     * /readyz?verbose: its failing items (e.g. {name: "etcd", message:
+     * "reason withheld"}), none if it is ready. Throws if not known (yet):
+     * the previous findings of the object stay. Needs uses:
+     * ["apiserver-readyz"].
+     */
+    apiserverReadyz(): { time: Date; failed: { name: string; message: string }[] };
+    /**
      * When konmon saw the Node (by name) come back with a new boot ID
      * (status.nodeInfo.bootID): its reboots, oldest first, as far back as
      * the database keeps them; [] if none was seen. null if not known
@@ -248,6 +289,28 @@ declare module "konmon" {
      */
     containerUsage(pod: KubeObject): PodUsage | null;
     /**
+     * The use of the containers of a workload over the last 7 days, by
+     * namespace, kind (as konmon attributes Pods: "Deployment",
+     * "StatefulSet", "DaemonSet", "CronJob", ...) and name; every Pod
+     * counts. null if there is no database (konmon check without
+     * --use-db) or no sample of the workload. Throws if the database could
+     * not be read: the previous findings of the object stay. Needs uses:
+     * ["usage-history"].
+     */
+    usageHistory(namespace: string, kind: string, name: string): WorkloadUsage | null;
+    /**
+     * The pod template of a Pod or a workload (resource is
+     * ctx.resource.resource: pods, deployments, statefulsets, daemonsets,
+     * replicasets, replicationcontrollers, jobs, cronjobs), with the label
+     * selectors of its pod affinity, pod
+     * anti-affinity and topology spread constraints which select Pods of
+     * its own namespace; null for other objects. Selectors of other
+     * namespaces (namespaces, namespaceSelector), with labels a controller
+     * adds (pod-template-hash, job-name, ...), empty or invalid ones are
+     * left out. The rules are those of kubenorm (package podselector).
+     */
+    podSelectors(obj: KubeObject, resource: string): PodSelectors | null;
+    /**
      * The certificates in data: PEM (CERTIFICATE blocks; other blocks are
      * skipped) or base64 of PEM or DER (a caBundle). [] if there is none.
      */
@@ -278,8 +341,9 @@ declare module "konmon" {
     match: {
       /**
        * "*", "pods", "deployments.apps", "ingresses.networking.k8s.io", ...
-       * "*" does not include "secrets": name them. Secrets are metadata only
-       * (apiVersion, kind, metadata; no data).
+       * "*" does not include "secrets", nor the deprecated "endpoints" (use
+       * "endpointslices.discovery.k8s.io") and "componentstatuses": name
+       * them. Secrets are metadata only (apiVersion, kind, metadata; no data).
        */
       resources: string[];
       exclude?: string[];
@@ -289,13 +353,28 @@ declare module "konmon" {
      * are metadata only (apiVersion, kind, metadata; no data).
      */
     reads?: string[];
-    uses?: ("history" | "volume-stats" | "container-usage" | "credentials" | "server-version" | "node-boots")[];
+    uses?: (
+      | "history"
+      | "volume-stats"
+      | "container-usage"
+      | "usage-history"
+      | "credentials"
+      | "server-version"
+      | "node-boots"
+      | "apiserver-readyz"
+    )[];
     /**
      * How long a finding must be open before it fires, for this check;
      * default: konmon's --for (2m). For states which are normal for a
      * while, e.g. Pods starting during a rollout.
      */
     forSeconds?: number;
+    /**
+     * Least time between two runs of the check in `konmon run`; default:
+     * every evaluation (--eval-interval, 30s). For expensive checks of
+     * slow changes. Between runs the findings stay as they are.
+     */
+    intervalSeconds?: number;
     /** Defaults; override with --check-param name.key=value. */
     params?: P;
     check(obj: KubeObject, ctx: Context<P>): Finding[] | void;
@@ -309,6 +388,19 @@ declare module "konmon" {
    * local time). Returns undefined for anything else.
    */
   export function parseTime(s: unknown): Date | undefined;
+
+  export interface PodSelectors {
+    /** Path of the pod template in the object: "" for a Pod, "spec.template", ... */
+    readonly path: string;
+    readonly labels: Readonly<Record<string, string>>;
+    readonly selectors: readonly {
+      /** e.g. "spec.template.spec.topologySpreadConstraints[0].labelSelector" */
+      readonly path: string;
+      readonly labelSelector: LabelSelector;
+      /** The selector as text: "app=web,tier in (a,b)". */
+      readonly selector: string;
+    }[];
+  }
 
   export interface LabelSelector {
     readonly matchLabels?: Readonly<Record<string, string>>;
@@ -334,6 +426,50 @@ declare module "konmon" {
    * cronjobs); resource is ctx.resource.resource. undefined otherwise.
    */
   export function podSpec(obj: KubeObject, resource: string): any;
+
+  /**
+   * A Kubernetes quantity ("100m", "1Gi", "1e3") as a number (cores, bytes);
+   * undefined if it is none.
+   */
+  export function parseQuantity(v: unknown): number | undefined;
+
+  /**
+   * The CPU (cores) and memory (bytes) a Pod spec requests, like the
+   * scheduler counts it: the pod-level request (spec.resources) if set,
+   * else the larger of its containers plus sidecars (init containers with
+   * restartPolicy Always) and of each init container plus the sidecars
+   * started before it; plus the Pod overhead. A container without a
+   * request counts its limit (the API server sets the request so). Not
+   * covered: the status of an in-place resize, which the scheduler counts
+   * too while it is in progress.
+   */
+  export function podRequests(spec: any): { cpu: number; memory: number };
+
+  /** Whether a pod spec tolerates a taint of a Node (its key, value and effect). */
+  export function toleratesTaint(spec: any, taint: { key?: string; value?: string; effect?: string }): boolean;
+
+  /**
+   * Whether a Node matches NodeSelectorTerms (of a required node affinity
+   * or of the node affinity of a PersistentVolume): one of the terms
+   * matches, a term matches if all its matchExpressions and matchFields
+   * (metadata.name) do. No terms or an empty term match nothing.
+   */
+  export function matchesNodeSelectorTerms(node: KubeObject, terms: readonly any[] | null | undefined): boolean;
+
+  /**
+   * Whether a Node matches the nodeSelector and the required node affinity
+   * of a pod spec. Taints and the state of the Node are not considered.
+   */
+  export function matchesNodeAffinity(spec: any, node: KubeObject): boolean;
+
+  /**
+   * Whether the scheduler may place a Pod with this spec on a Node, apart
+   * from free resources and Pod (anti-)affinity: the Node is Ready, not
+   * cordoned nor being deleted, the Pod tolerates its NoSchedule and
+   * NoExecute taints, and it matches the nodeSelector and the required node
+   * affinity (matchesNodeAffinity).
+   */
+  export function schedulableOn(spec: any, node: KubeObject): boolean;
 
   /** The labels of a Pod or of the pod template of a workload. */
   export function podLabels(obj: KubeObject, resource: string): Readonly<Record<string, string>>;

@@ -9,10 +9,36 @@ import (
 )
 
 // metadataOnly resource types are only read as metadata (apiVersion, kind
-// and metadata, without the last-applied-configuration annotation), and only
-// for a check which names them: "*" never includes them.
+// and metadata, without the annotations which hold a copy of the object),
+// and only for a check which names them: "*" never includes them. They hold
+// credentials: Secrets, and the tokens of Rancher. Rancher keeps its API
+// tokens (Token, SamlToken) in plain text while its feature token-hashing
+// is off, and a ClusterRegistrationToken holds the token which registers a
+// cluster, also in its commands and manifest URL.
 var metadataOnly = []schema.GroupResource{
 	{Resource: "secrets"},
+	{Group: "management.cattle.io", Resource: "tokens"},
+	{Group: "management.cattle.io", Resource: "samltokens"},
+	{Group: "management.cattle.io", Resource: "clusterregistrationtokens"},
+}
+
+// deprecated resource types are never included by "*": reading them makes
+// the API server log a deprecation warning, and a newer type holds the same
+// data. A check which names one still gets it.
+var deprecated = []schema.GroupResource{
+	{Resource: "endpoints"},         // v1.33: discovery.k8s.io/v1 EndpointSlice
+	{Resource: "componentstatuses"}, // v1.19: /livez and /readyz
+}
+
+// Deprecated reports whether "*" leaves out a type because the API server
+// marks it as deprecated (the list above).
+func Deprecated(gr schema.GroupResource) bool {
+	for _, d := range deprecated {
+		if d == gr {
+			return true
+		}
+	}
+	return false
 }
 
 // Denied reports whether a resource type must never be read: subresources.
@@ -21,8 +47,8 @@ func Denied(gr schema.GroupResource) bool {
 }
 
 // MetadataOnly reports whether konmon reads only the metadata of a type:
-// Secrets. The API server never sends their data; the last-applied
-// annotation, which holds a copy of it, is dropped on arrival.
+// Secrets and the tokens of Rancher. The API server never sends their data; the
+// annotations which hold a copy of it are dropped on arrival.
 func MetadataOnly(gr schema.GroupResource) bool {
 	for _, m := range metadataOnly {
 		if m == gr {
@@ -58,7 +84,8 @@ func FormatResource(gr schema.GroupResource) string {
 }
 
 // resourceSet matches resource types: all ("*") and a fixed set. "*" does
-// not include the MetadataOnly types: a check has to name them.
+// not include the MetadataOnly and Deprecated types: a check has to name
+// them.
 type resourceSet struct {
 	all bool
 	set map[schema.GroupResource]struct{}
@@ -93,5 +120,5 @@ func (rs resourceSet) contains(gr schema.GroupResource) bool {
 	if _, ok := rs.set[gr]; ok {
 		return true
 	}
-	return rs.all && !MetadataOnly(gr)
+	return rs.all && !MetadataOnly(gr) && !Deprecated(gr)
 }

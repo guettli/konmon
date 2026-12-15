@@ -33,7 +33,7 @@ Conditions have one big advantage over logs and events: they show the current st
 ```
 
 - **Change detection ignores noise:** `resourceVersion`, `managedFields` and condition heartbeats (`lastHeartbeatTime`, `lastProbeTime`, `lastUpdateTime`) are not real changes. A revision or history row is only written if something else changed.
-- **The types the checks need are watched; with the core checks that is nearly all of them,** since `conditions` runs on every type which has `status.conditions`, CRDs included. A type a check runs on (`match`) is stored; a type a check only reads (`reads`) stays in memory. Of Secrets, checks get only the metadata (watched with the metadata API, so the API server never sends `data`; konmon drops the last-applied annotation, which holds a copy of it), and only if a check names them: the core checks `secret-missing` and `secret-credential-expires-soon` do. For the latter konmon reads the data of Secrets every 10 minutes and keeps only the expiry times and names of the certificates and tokens in them (`--disable-check secret-missing,helm-release-stuck --credentials-interval=0` if konmon should not see Secrets at all; the interval 0 also disables the checks which read Secret data). Leases, EndpointSlices and `events.k8s.io` are excluded by default since they change all the time (`--exclude-resource`); a check can still read them.
+- **The types the checks need are watched; with the core checks that is nearly all of them,** since `conditions` runs on every type which has `status.conditions`, CRDs included. A type a check runs on (`match`) is stored; a type a check only reads (`reads`) stays in memory. Of Secrets and of the tokens of Rancher (`tokens`, `samltokens` and `clusterregistrationtokens` of `management.cattle.io`; API tokens are plain text while its feature token-hashing is off: the core check `rancher-token-hashing` reports that), checks get only the metadata (watched with the metadata API, so the API server never sends `data`; konmon drops the annotations which hold a copy of the object: last-applied-configuration, `objectset.rio.cattle.io/applied` of Fleet and Rancher, `kapp.k14s.io/original`), and only if a check names them: the core checks `secret-missing` and `secret-credential-expires-soon` do. For the latter konmon reads the data of Secrets every 10 minutes and keeps only the expiry times and names of the certificates and tokens in them (`--disable-check secret-missing,helm-release-stuck --credentials-interval=0` if konmon should not see Secrets at all; the interval 0 also disables the checks which read Secret data). Leases, EndpointSlices and `events.k8s.io` are not stored by default since they change all the time (`--exclude-resource`); a check can still read them, from memory (`controlplane-lease-stale` reads the Leases).
 - **Deletions while konmon was down** are detected after the initial list of each type.
 - **New CRDs** are picked up by re-running discovery (`--discovery-interval`).
 - **Findings work like Prometheus alerts:** a finding is *pending* until it has been open for `--for`, then it *fires*. Firing alerts are re-sent on every evaluation; resolved alerts are sent for `--resend-resolved`.
@@ -51,12 +51,14 @@ Binaries for Linux, macOS and Windows are attached to every [release](https://gi
 ## Quick start
 
 ```console
-# What is wrong in the cluster right now? Severities are like log levels:
-# critical and warning alert, info (best practice) is hidden by default.
+# What is wrong in the cluster right now? Severities are like log levels,
+# each line starts with one: INFO, UNKNOWN, WARN, CRIT, the most severe last.
+# crit and warn alert, info (best practice) is hidden by default.
 # Exit code 1: warning or critical findings (or any finding of a named
 # check); 2: some resource types could not be listed; 3: konmon could not check.
 konmon check --context prod
 konmon check --context prod --min-severity info   # also best practice
+konmon check --context prod --min-severity crit   # only critical
 
 # A check named as an argument shows and fails on its info findings too: a CI gate.
 konmon check orphaned -n my-app
@@ -86,6 +88,10 @@ konmon certs --within 30d   # exit code 1 if one expires within 30 days
 konmon volumes --context prod
 konmon volumes --db konmon.db --sort full
 
+# Can I drain this Node? PodDisruptionBudgets, and room for its Pods
+# on the other Nodes (requests, affinity, local volumes, spread).
+konmon drain-check worker-3 --context prod
+
 # Which CPU and memory requests fit what the containers really use?
 konmon suggest-requests --db konmon.db
 konmon suggest-requests --context prod --live 30m -n my-app   # without a database
@@ -95,7 +101,7 @@ In a cluster: `kubectl apply -k 'github.com/guettli/konmon/deploy?ref=main'` to 
 
 ## Documentation
 
-- [Using konmon](docs/usage.md): `check`, `findings`, `history`, `volumes`, `certs`, `suggest-requests`, the database
+- [Using konmon](docs/usage.md): `check`, `findings`, `history`, `drain-check`, `volumes`, `certs`, `suggest-requests`, the database
 - [Checks](docs/checks.md): the core checks, and how to write your own in TypeScript
 - [Ignoring findings](docs/config.md): the config file, teaching condition polarity, escalating findings which stay, `konmon triage`
 - [Running in a cluster](docs/deploy.md): manifests, flags, alerts, memory

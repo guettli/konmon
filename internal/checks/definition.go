@@ -37,6 +37,9 @@ type Definition struct {
 	Uses           []string
 	// For overrides konmon's --for for findings of this check (0: default).
 	For time.Duration
+	// Interval is the least time between two runs of the check when the
+	// engine evaluates again and again (konmon run); 0: every evaluation.
+	Interval time.Duration
 	// Params are the effective parameters: defaults merged with overrides.
 	Params map[string]any
 	// defaults are the parameters of the source, for test cases.
@@ -87,10 +90,11 @@ type rawDefinition struct {
 		Resources []string `json:"resources"`
 		Exclude   []string `json:"exclude"`
 	} `json:"match"`
-	Reads  []string       `json:"reads"`
-	Uses   []string       `json:"uses"`
-	For    float64        `json:"forSeconds"`
-	Params map[string]any `json:"params"`
+	Reads    []string       `json:"reads"`
+	Uses     []string       `json:"uses"`
+	For      float64        `json:"forSeconds"`
+	Interval float64        `json:"intervalSeconds"`
+	Params   map[string]any `json:"params"`
 }
 
 // define runs a compiled check file once and reads its definition.
@@ -118,6 +122,7 @@ func define(src Source, prg *goja.Program, core bool) (*Definition, error) {
 		EnabledByDefault: raw.Enabled == nil || *raw.Enabled,
 		MatchResources:   raw.Match.Resources, ExcludeTypes: raw.Match.Exclude, ReadsResources: raw.Reads,
 		Uses: raw.Uses, Params: raw.Params, program: prg, For: time.Duration(raw.For * float64(time.Second)),
+		Interval: time.Duration(raw.Interval * float64(time.Second)),
 	}
 	if d.Params == nil {
 		d.Params = map[string]any{}
@@ -153,9 +158,13 @@ func define(src Source, prg *goja.Program, core bool) (*Definition, error) {
 	if d.For < 0 {
 		return nil, fmt.Errorf("%s: forSeconds must not be negative", src.Path)
 	}
+	if d.Interval < 0 {
+		return nil, fmt.Errorf("%s: intervalSeconds must not be negative", src.Path)
+	}
 	for _, u := range d.Uses {
-		if u != "history" && u != "volume-stats" && u != "container-usage" && u != "credentials" && u != "server-version" && u != "node-boots" {
-			return nil, fmt.Errorf("%s: unknown entry %q in uses (known: history, volume-stats, container-usage, credentials, server-version, node-boots)", src.Path, u)
+		if u != "history" && u != "volume-stats" && u != "container-usage" && u != "credentials" && u != "server-version" && u != "node-boots" &&
+			u != "apiserver-readyz" && u != "usage-history" {
+			return nil, fmt.Errorf("%s: unknown entry %q in uses (known: history, volume-stats, container-usage, usage-history, credentials, server-version, node-boots, apiserver-readyz)", src.Path, u)
 		}
 	}
 	return d, nil

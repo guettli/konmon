@@ -29,6 +29,8 @@ type Snapshot struct {
 	partial map[schema.GroupResource][]string
 	// pending types are watched, but their objects are not known yet.
 	pending map[schema.GroupResource]struct{}
+	// stale types: their list and watch calls fail since the time.
+	stale map[schema.GroupResource]time.Time
 	// volumes: see SetVolumeStats; nil if not known.
 	volumes         map[VolumeKey]VolumeStats
 	volumesComplete bool
@@ -46,6 +48,11 @@ type Snapshot struct {
 	// nodeReboots: see SetNodeReboots; nil if not known.
 	nodeReboots       map[string][]time.Time
 	nodeRebootsFailed bool
+	// apiserverReadyz: see SetAPIServerReadyz; nil if not known.
+	apiserverReadyz *APIServerReadyz
+	// usageHistory: see SetUsageHistory; nil if not known.
+	usageHistory       map[WorkloadKey]WorkloadUsage
+	usageHistoryFailed bool
 }
 
 type nameKey struct {
@@ -116,10 +123,44 @@ func (s *Snapshot) SetPending(gr schema.GroupResource) {
 	s.pending[gr] = struct{}{}
 }
 
-// pendingErr returns an error if the type is pending (see SetPending).
+// SetStale marks a watched type whose list and watch calls have failed
+// since a time: its objects may be out of date. Checks which read it are
+// treated as for a pending type: a check which compares an old object with
+// the clock (e.g. a Lease's renewTime) must not report the outage of
+// konmon's watch as one of the cluster. The objects of the type are still
+// checked themselves.
+func (s *Snapshot) SetStale(gr schema.GroupResource, since time.Time) {
+	if s.stale == nil {
+		s.stale = map[schema.GroupResource]time.Time{}
+	}
+	s.stale[gr] = since
+}
+
+// pendingErr returns an error if the type is pending (see SetPending) or
+// stale (see SetStale).
+// dependsOnPending reports whether the check depends on a type which is
+// pending or stale.
+func (s *Snapshot) dependsOnPending(d *Definition) bool {
+	for gr := range s.pending {
+		if d.DependsOn(gr) && s.pendingErr(gr) != nil {
+			return true
+		}
+	}
+	for gr := range s.stale {
+		if d.DependsOn(gr) && s.pendingErr(gr) != nil {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Snapshot) pendingErr(gr schema.GroupResource) error {
 	if _, ok := s.pending[gr]; ok && !s.Available(gr) {
 		return fmt.Errorf("resource %s is not synced yet", FormatResource(gr))
+	}
+	if since, ok := s.stale[gr]; ok && s.Available(gr) {
+		return fmt.Errorf("resource %s may be out of date: listing and watching it fails since %s",
+			FormatResource(gr), since.UTC().Format(time.RFC3339))
 	}
 	return nil
 }

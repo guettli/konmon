@@ -31,6 +31,8 @@ type Source interface {
 	Available() []schema.GroupVersionResource
 	// Pending returns the watched types whose objects are not known yet.
 	Pending() []watch.PendingType
+	// Stale returns the watched types whose list and watch calls fail.
+	Stale() []watch.StaleType
 }
 
 // Notifier receives the state of all findings after each evaluation.
@@ -79,6 +81,9 @@ type Config struct {
 	// ServerVersions returns the versions of the API servers seen recently
 	// (see checks.Snapshot.SetServerVersions); none if not known yet.
 	ServerVersions func() []string
+	// APIServerReadyz returns the readiness of the API servers (see
+	// checks.Snapshot.SetAPIServerReadyz); nil if not known.
+	APIServerReadyz func(now time.Time) *checks.APIServerReadyz
 	// For is how long a finding must be open before it fires.
 	For time.Duration
 	// EvalInterval is the time between two evaluations.
@@ -100,6 +105,11 @@ type Monitor struct {
 	// boots: the boot IDs of the Nodes by uid, see nodeReboots; loaded
 	// from the store at the first evaluation.
 	boots map[string][]store.NodeBoot
+
+	// usageHistory: the use of the workloads for checks which use
+	// "usage-history", read from the store at usageHistoryAt.
+	usageHistory   map[checks.WorkloadKey]checks.WorkloadUsage
+	usageHistoryAt time.Time
 
 	lastEval    atomic.Int64  // unix ms of the last successful evaluation
 	evaluations atomic.Uint64 // successful evaluations
@@ -194,6 +204,12 @@ func (m *Monitor) Run(ctx context.Context, events <-chan any) error {
 			}
 			return nil
 		case ev := <-events:
+			if u, ok := ev.(watch.Upsert); ok && !m.stored(u.GVR) {
+				// Only read by checks (e.g. Leases, which change all the
+				// time): the watcher's cache has it, the database not. No
+				// write transaction for it.
+				continue
+			}
 			batch = append(batch, ev)
 			if len(batch) >= maxBatch {
 				if err := doFlush(); err != nil {
@@ -438,6 +454,9 @@ func (m *Monitor) Evaluate(ctx context.Context, now time.Time) error {
 	for gr := range pending {
 		snap.SetPending(gr)
 	}
+	for _, st := range m.source.Stale() {
+		snap.SetStale(st.GroupResource, st.Since)
+	}
 	if m.cfg.VolumeStats != nil {
 		if v, complete := m.cfg.VolumeStats(now); v != nil {
 			snap.SetVolumeStats(v, complete)
@@ -462,8 +481,20 @@ func (m *Monitor) Evaluate(ctx context.Context, now time.Time) error {
 			snap.SetNodeReboots(r)
 		}
 	}
+	if m.cfg.Checks.UsesUsageHistory() {
+		if h, err := m.readUsageHistory(ctx, now); err != nil {
+			// ctx.usageHistory throws: the previous findings stay.
+			m.cfg.Log.Warn("cannot read the usage history", "err", err)
+			snap.SetUsageHistoryFailed()
+		} else {
+			snap.SetUsageHistory(h)
+		}
+	}
 	if m.cfg.ServerVersions != nil {
 		snap.SetServerVersions(m.cfg.ServerVersions())
+	}
+	if m.cfg.APIServerReadyz != nil {
+		snap.SetAPIServerReadyz(m.cfg.APIServerReadyz(now))
 	}
 	if m.cfg.Credentials != nil {
 		if c, complete := m.cfg.Credentials(now); c != nil {
@@ -516,8 +547,19 @@ func (m *Monitor) Evaluate(ctx context.Context, now time.Time) error {
 
 	// A check which failed for an object keeps its previous findings for
 	// that object: otherwise they would resolve, and fire again later with
-	// a new start time. The same for objects of a type which is pending.
+	// a new start time. The same for objects of a type which is pending,
+	// and for checks which did not run (intervalSeconds).
+	skipped := make(map[string]struct{}, len(res.Skipped))
+	for _, name := range res.Skipped {
+		skipped[name] = struct{}{}
+	}
 	keep := func(r *store.FindingRow) bool {
+		if _, ok := skipped[r.Finding.Check]; ok {
+			return true
+		}
+		if _, ok := skipped[r.Finding.Key]; ok && r.Finding.Check == checks.ErrorCheck {
+			return true
+		}
 		if _, ok := pending[r.Finding.GVR.GroupResource()]; ok {
 			return true
 		}

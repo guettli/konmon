@@ -7,7 +7,7 @@ cases:
       kind: ConfigMap
       metadata: {name: settings, namespace: app, creationTimestamp: "2025-12-01T00:00:00Z"}
     expect:
-      - {message: not managed by a controller or GitOps tool, since: "2025-12-01T00:00:00Z"}
+      - {message: not managed by a controller or GitOps tool, since: "2025-12-01T00:00:00Z", group: ""}
   - name: hand-made Secret with a kubernetes.io label only
     resource: secrets
     object:
@@ -16,13 +16,6 @@ cases:
       data: {key: dmFsdWU=}
     expect:
       - {message: not managed by a controller or GitOps tool}
-  - name: Flux label while Flux is not installed (stale)
-    resource: configmaps
-    object:
-      kind: ConfigMap
-      metadata: {name: settings, namespace: app, labels: {kustomize.toolkit.fluxcd.io/name: app}}
-    expect:
-      - {message: "not managed by a controller or GitOps tool; likely: flux kustomization app"}
   - name: plain helm install, with hints
     resource: deployments.apps
     object:
@@ -33,7 +26,7 @@ cases:
         labels: {app.kubernetes.io/managed-by: Helm}
         annotations: {meta.helm.sh/release-name: web, meta.helm.sh/release-namespace: app}
     expect:
-      - {message: "not managed by a controller or GitOps tool; likely: helm release app/web"}
+      - {message: "not managed by a controller or GitOps tool; likely: helm release app/web", group: "helm release app/web is not managed by a controller or GitOps tool"}
   - name: kubectl apply hint (Secrets lose this annotation, other kinds keep it)
     resource: services
     object:
@@ -89,16 +82,14 @@ cases:
         namespace: app
         ownerReferences: [{apiVersion: apps/v1, kind: Deployment, name: web, uid: u1}]
     expect: []
-  - name: Flux label while Flux is installed
+  - name: Flux label while Flux runs in another cluster
     resource: configmaps
-    available: [kustomizations.kustomize.toolkit.fluxcd.io]
     object:
       kind: ConfigMap
       metadata: {name: settings, namespace: app, labels: {kustomize.toolkit.fluxcd.io/name: app}}
     expect: []
   - name: Argo CD tracking annotation
     resource: services
-    available: [applications.argoproj.io]
     object:
       kind: Service
       metadata: {name: web, namespace: app, annotations: {argocd.argoproj.io/tracking-id: "web:/Service:app/web"}}
@@ -516,16 +507,14 @@ cases:
         annotations: {field.cattle.io/creatorId: user-1}
     expect:
       - {message: "not managed by a controller or GitOps tool; likely: rancher UI/API (norman) by user-1"}
-  - name: Fleet label while Fleet is installed
+  - name: Fleet label while Fleet runs in another cluster
     resource: configmaps
-    available: [bundles.fleet.cattle.io]
     object:
       kind: ConfigMap
       metadata: {name: x, namespace: app, labels: {fleet.cattle.io/bundle-name: apps}}
     expect: []
-  - name: Flux detected by its helm controller alone
+  - name: Flux helm-controller label
     resource: configmaps
-    available: [helmreleases.helm.toolkit.fluxcd.io]
     object:
       kind: ConfigMap
       metadata: {name: x, namespace: app, labels: {helm.toolkit.fluxcd.io/name: web}}
@@ -544,17 +533,29 @@ cases:
       kind: Secret
       metadata: {name: s, namespace: app}
     expect: []
-  - name: hints of Argo CD and kapp while they are not installed
+  - name: Argo CD tracking-id while Argo CD runs in another cluster
+    resource: namespaces
+    object:
+      kind: Namespace
+      metadata:
+        name: shop
+        annotations:
+          argocd.argoproj.io/tracking-id: "dmz:/Namespace:/shop"
+          kubectl.kubernetes.io/last-applied-configuration: "{}"
+    expect: []
+  - name: Argo CD instance label while Argo CD runs in another cluster
     resource: configmaps
     object:
       kind: ConfigMap
-      metadata:
-        name: x
-        namespace: app
-        labels: {argocd.argoproj.io/instance: shop, kapp.k14s.io/app: "1234"}
-        annotations: {argocd.argoproj.io/tracking-id: "shop:/ConfigMap:app/x"}
+      metadata: {name: x, namespace: app, labels: {argocd.argoproj.io/instance: shop}}
+    expect: []
+  - name: kapp label is only a hint
+    resource: configmaps
+    object:
+      kind: ConfigMap
+      metadata: {name: x, namespace: app, labels: {kapp.k14s.io/app: "1234"}}
     expect:
-      - {message: "not managed by a controller or GitOps tool; likely: argocd app shop, kapp (app id 1234)"}
+      - {message: "not managed by a controller or GitOps tool; likely: kapp (app id 1234)"}
   - name: a control character in a hint is quoted
     resource: configmaps
     object:
@@ -580,7 +581,7 @@ cases:
       kind: Addon
       metadata: {name: coredns, namespace: app}
     expect: []
-  - name: kubernetes Endpoints and EndpointSlice
+  - name: kubernetes EndpointSlice
     resource: endpointslices.discovery.k8s.io
     object:
       kind: EndpointSlice
@@ -607,3 +608,268 @@ cases:
       metadata: {name: kubernetes, namespace: app}
     expect:
       - {message: not managed by a controller or GitOps tool}
+  - name: Helm release of an RKE2 HelmChart, cluster-scoped
+    resource: customresourcedefinitions.apiextensions.k8s.io
+    object:
+      kind: CustomResourceDefinition
+      metadata:
+        name: ippools.crd.projectcalico.org
+        annotations: {meta.helm.sh/release-name: rke2-canal, meta.helm.sh/release-namespace: kube-system}
+    related:
+      - resource: helmcharts.helm.cattle.io
+        object:
+          kind: HelmChart
+          metadata: {name: rke2-canal, namespace: kube-system}
+    expect: []
+  - name: Helm release of a HelmChart with targetNamespace
+    resource: deployments.apps
+    object:
+      kind: Deployment
+      metadata:
+        name: metallb-controller
+        namespace: metallb
+        annotations: {meta.helm.sh/release-name: metallb, meta.helm.sh/release-namespace: metallb}
+    related:
+      - resource: helmcharts.helm.cattle.io
+        object:
+          kind: HelmChart
+          metadata: {name: metallb, namespace: kube-system}
+          spec: {targetNamespace: metallb}
+    expect: []
+  - name: plain helm install while HelmCharts of other releases exist
+    resource: deployments.apps
+    object:
+      kind: Deployment
+      metadata:
+        name: metallb-controller
+        namespace: metallb
+        annotations: {meta.helm.sh/release-name: metallb, meta.helm.sh/release-namespace: metallb}
+    related:
+      - resource: helmcharts.helm.cattle.io
+        object:
+          kind: HelmChart
+          metadata: {name: metallb, namespace: kube-system}
+    expect:
+      - {message: "not managed by a controller or GitOps tool; likely: helm release metallb/metallb"}
+  - name: RKE2 bootstrap ClusterRoleBinding
+    resource: clusterrolebindings.rbac.authorization.k8s.io
+    object:
+      kind: ClusterRoleBinding
+      metadata: {name: kube-apiserver-kubelet-admin}
+    expect: []
+  - name: RKE2 CIS NetworkPolicy in default
+    resource: networkpolicies.networking.k8s.io
+    object:
+      kind: NetworkPolicy
+      metadata: {name: rke2-flannel-host-networking, namespace: default}
+    expect: []
+  - name: NetworkPolicy named like RKE2's in an app namespace
+    resource: networkpolicies.networking.k8s.io
+    object:
+      kind: NetworkPolicy
+      metadata: {name: default-network-policy, namespace: app}
+    expect:
+      - {message: not managed by a controller or GitOps tool}
+  - name: Calico default IPPool
+    resource: ippools.crd.projectcalico.org
+    object:
+      kind: IPPool
+      metadata: {name: default-ipv4-ippool}
+    expect: []
+  - name: Calico IPPool made by hand
+    resource: ippools.crd.projectcalico.org
+    object:
+      kind: IPPool
+      metadata: {name: extra}
+    expect:
+      - {message: not managed by a controller or GitOps tool}
+  - name: ClusterRole of argocd cluster add
+    resource: clusterroles.rbac.authorization.k8s.io
+    object:
+      kind: ClusterRole
+      metadata: {name: argocd-manager-role}
+    expect: []
+  - name: leader-election ConfigMap
+    resource: configmaps
+    object:
+      kind: ConfigMap
+      metadata:
+        name: my-operator-lock
+        namespace: app
+        annotations: {control-plane.alpha.kubernetes.io/leader: '{"holderIdentity":"x"}'}
+    expect: []
+  - name: istiod's CA Secret
+    resource: secrets
+    available: [gateways.networking.istio.io]
+    object:
+      kind: Secret
+      metadata: {name: istio-ca-secret, namespace: istio-system}
+    expect: []
+  - name: istiod's leader ConfigMap
+    resource: configmaps
+    object:
+      kind: ConfigMap
+      metadata:
+        name: istio-leader
+        namespace: istio-system
+        annotations: {control-plane.alpha.kubernetes.io/leader: '{"holderIdentity":"istiod-1"}'}
+    expect: []
+  - name: istio-ca-secret without Istio
+    resource: secrets
+    object:
+      kind: Secret
+      metadata: {name: istio-ca-secret, namespace: istio-system}
+    expect:
+      - {message: not managed by a controller or GitOps tool}
+  - name: HelmChart applied by hand does not make its release managed
+    resource: deployments.apps
+    object:
+      kind: Deployment
+      metadata:
+        name: web
+        namespace: app
+        annotations: {meta.helm.sh/release-name: web, meta.helm.sh/release-namespace: app}
+    related:
+      - resource: helmcharts.helm.cattle.io
+        object:
+          kind: HelmChart
+          metadata: {name: web, namespace: app}
+    expect:
+      - {message: "not managed by a controller or GitOps tool; likely: helm release app/web"}
+  - name: HelmChart from GitOps makes its release managed
+    resource: deployments.apps
+    object:
+      kind: Deployment
+      metadata:
+        name: web
+        namespace: app
+        annotations: {meta.helm.sh/release-name: web, meta.helm.sh/release-namespace: app}
+    related:
+      - resource: helmcharts.helm.cattle.io
+        object:
+          kind: HelmChart
+          metadata: {name: web, namespace: app, annotations: {argocd.argoproj.io/tracking-id: "apps:helm.cattle.io/HelmChart:app/web"}}
+    expect: []
+  - name: unmanaged HelmChart does not make its release managed
+    resource: deployments.apps
+    object:
+      kind: Deployment
+      metadata:
+        name: metallb-controller
+        namespace: metallb
+        annotations: {meta.helm.sh/release-name: metallb, meta.helm.sh/release-namespace: metallb}
+    related:
+      - resource: helmcharts.helm.cattle.io
+        object:
+          kind: HelmChart
+          metadata: {name: metallb, namespace: kube-system, annotations: {helmcharts.helm.cattle.io/unmanaged: "true"}}
+          spec: {targetNamespace: metallb}
+    expect:
+      - {message: "not managed by a controller or GitOps tool; likely: helm release metallb/metallb"}
+  - name: RoleBinding named like RKE2's bootstrap RBAC
+    resource: rolebindings.rbac.authorization.k8s.io
+    object:
+      kind: RoleBinding
+      metadata: {name: rke2-cloud-controller-manager, namespace: app}
+    expect:
+      - {message: not managed by a controller or GitOps tool}
+  - name: RKE2 bootstrapping label
+    resource: clusterroles.rbac.authorization.k8s.io
+    object:
+      kind: ClusterRole
+      metadata: {name: rke2-new-role, labels: {rke2.io/bootstrapping: rbac-defaults}}
+    expect: []
+  - name: Calico default BGPConfiguration
+    resource: bgpconfigurations.crd.projectcalico.org
+    object:
+      kind: BGPConfiguration
+      metadata: {name: default}
+    expect: []
+  - name: Calico IPAM block
+    resource: ipamblocks.crd.projectcalico.org
+    object:
+      kind: IPAMBlock
+      metadata: {name: 10-42-0-0-26}
+    expect: []
+  - name: Istio leader name without the annotation
+    resource: configmaps
+    available: [gateways.networking.istio.io]
+    object:
+      kind: ConfigMap
+      metadata: {name: istio-leader, namespace: app}
+    expect:
+      - {message: not managed by a controller or GitOps tool}
+  - name: Helm object with an empty ignore annotation is not grouped
+    resource: deployments.apps
+    object:
+      kind: Deployment
+      metadata:
+        name: web
+        namespace: app
+        annotations: {meta.helm.sh/release-name: web, korphan.guettli.github.io/ignore: ""}
+    expect:
+      - message: "not managed by a controller or GitOps tool; likely: helm release web; korphan.guettli.github.io/ignore is empty, give a reason"
+        group: ""
+  - name: Rancher system chart
+    resource: deployments.apps
+    available: [clusters.management.cattle.io]
+    object:
+      kind: Deployment
+      metadata:
+        name: rancher-webhook
+        namespace: cattle-system
+        labels: {app.kubernetes.io/managed-by: Helm}
+        annotations: {meta.helm.sh/release-name: rancher-webhook, meta.helm.sh/release-namespace: cattle-system}
+    expect: []
+  - name: Rancher system chart name without Rancher
+    resource: deployments.apps
+    object:
+      kind: Deployment
+      metadata:
+        name: rancher-webhook
+        namespace: cattle-system
+        annotations: {meta.helm.sh/release-name: rancher-webhook, meta.helm.sh/release-namespace: cattle-system}
+    expect:
+      - {message: "not managed by a controller or GitOps tool; likely: helm release cattle-system/rancher-webhook"}
+  - name: Rancher system chart name in another namespace
+    resource: deployments.apps
+    available: [clusters.management.cattle.io]
+    object:
+      kind: Deployment
+      metadata:
+        name: fleet
+        namespace: app
+        annotations: {meta.helm.sh/release-name: fleet, meta.helm.sh/release-namespace: app}
+    expect:
+      - {message: "not managed by a controller or GitOps tool; likely: helm release app/fleet"}
+  - name: Rancher itself is installed with helm
+    resource: deployments.apps
+    available: [clusters.management.cattle.io]
+    object:
+      kind: Deployment
+      metadata:
+        name: rancher
+        namespace: cattle-system
+        annotations: {meta.helm.sh/release-name: rancher, meta.helm.sh/release-namespace: cattle-system}
+    expect:
+      - {message: "not managed by a controller or GitOps tool; likely: helm release cattle-system/rancher", group: "helm release cattle-system/rancher is not managed by a controller or GitOps tool"}
+  - name: Rancher system chart on a downstream cluster
+    resource: deployments.apps
+    available: [clusterauthtokens.cluster.cattle.io]
+    object:
+      kind: Deployment
+      metadata:
+        name: rancher-webhook
+        namespace: cattle-system
+        annotations: {meta.helm.sh/release-name: rancher-webhook, meta.helm.sh/release-namespace: cattle-system}
+    expect: []
+  - name: Rancher system chart without release-namespace annotation
+    resource: deployments.apps
+    available: [clusters.management.cattle.io]
+    object:
+      kind: Deployment
+      metadata:
+        name: fleet-controller
+        namespace: cattle-fleet-system
+        annotations: {meta.helm.sh/release-name: fleet}
+    expect: []

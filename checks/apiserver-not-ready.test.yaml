@@ -1,0 +1,55 @@
+check: apiserver-not-ready
+cases:
+  - name: ready
+    resource: namespaces
+    apiserverReadyz: { failed: [] }
+    object:
+      metadata: { name: default }
+    expect: []
+
+  - name: etcd fails
+    resource: namespaces
+    apiserverReadyz:
+      failed:
+        - { name: etcd, message: reason withheld }
+        - { name: etcd-readiness, message: reason withheld }
+        - { name: shutdown, message: reason withheld }
+    object:
+      metadata: { name: default }
+    expect:
+      - message: "the API server is not ready, failing: etcd, etcd-readiness"
+        severity: critical
+        details: { failed: "etcd,etcd-readiness" }
+
+  - name: a poststarthook
+    resource: namespaces
+    apiserverReadyz:
+      failed: [{ name: poststarthook/start-apiextensions-controllers, message: reason withheld }]
+    object:
+      metadata: { name: default }
+    expect:
+      - message: "the API server is not ready, failing: poststarthook/start-apiextensions-controllers"
+        severity: critical
+        details: { failed: poststarthook/start-apiextensions-controllers }
+
+  - name: shutdown alone is a restart
+    resource: namespaces
+    apiserverReadyz:
+      failed: [{ name: shutdown, message: reason withheld }]
+    object:
+      metadata: { name: default }
+    expect: []
+
+  - name: other Namespaces are not checked
+    resource: namespaces
+    apiserverReadyz:
+      failed: [{ name: etcd, message: reason withheld }]
+    object:
+      metadata: { name: kube-system }
+    expect: []
+
+  - name: readiness not known
+    resource: namespaces
+    object:
+      metadata: { name: default }
+    expectError: not known

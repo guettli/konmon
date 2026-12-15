@@ -22,6 +22,7 @@ import (
 	"k8s.io/client-go/metadata"
 	"k8s.io/klog/v2"
 
+	"github.com/guettli/konmon/internal/apihealth"
 	"github.com/guettli/konmon/internal/checks"
 	"github.com/guettli/konmon/internal/credentials"
 	"github.com/guettli/konmon/internal/monitor"
@@ -48,7 +49,7 @@ func (o *checkOptions) register(f *pflag.FlagSet) {
 	o.checks.register(f)
 	o.filter.register(f)
 	f.Lookup("namespace").Usage += " A type which may not be listed in all namespaces (RBAC) is listed in each of them, if there is no glob pattern."
-	f.BoolVar(&o.useDB, "use-db", false, "Read condition history and the reboots of Nodes for checks from --db.")
+	f.BoolVar(&o.useDB, "use-db", false, "Read condition history, the reboots of Nodes and the usage history for checks from --db.")
 	f.DurationVar(&o.historyWindow, "history-window", 24*time.Hour, "How much condition history checks can see.")
 	f.StringVar(&o.ignoreYounger, "ignore-younger-than", "",
 		"Hide findings whose problem started more recently than this: a duration (5m: started in the last 5 minutes) or an RFC3339 timestamp. Findings without a start time (e.g. a missing resource request) are always shown.")
@@ -143,9 +144,10 @@ var checkCmd = &cobra.Command{
 	Short: "Run all checks once and print the findings",
 	Long: `List all objects of the cluster once, run the checks and print the
 findings, like check-conditions does. Nothing is stored. Severities are
-like log levels: critical and warning alert in 'konmon run', info (best
-practice) never alerts and is hidden unless --min-severity info; then it
-comes below the others.
+like log levels: crit (critical) and warn (warning) alert in 'konmon run',
+info (best practice) never alerts and is hidden unless --min-severity info.
+Each line starts with its level: INFO, UNKNOWN (a condition whose status
+is Unknown), WARN, CRIT, in that order, so the most severe come last.
 
 With CHECK arguments (names, glob patterns allowed) only these checks run,
 and only the resource types they need are listed. A check which is off by
@@ -154,7 +156,7 @@ them); a glob pattern does not turn it on.
 
 Exit codes: 0 no such findings as for 1; 1 warning or critical findings,
 or any finding of a check named as an argument (of the findings shown:
-with --min-severity critical, warnings do not count); 2 no such findings, but some
+with --min-severity crit, warnings do not count); 2 no such findings, but some
 resource types or API groups could not be listed (other than forbidden
 ones, which are printed); 3 konmon could not check (invalid flags, cluster
 not reachable, --timeout). A glob pattern does not name a check: 'konmon
@@ -204,8 +206,9 @@ type checkRun struct {
 	// hidden are the findings --min-severity hides (not counting ignored
 	// ones).
 	hidden int
-	// uncovered: per check, the objects in --namespace it could not check
-	// because it reads a type in a namespace which could not be listed.
+	// uncovered: per cause, the checks and objects in --namespace they could
+	// not check because they read a type in a namespace which could not be
+	// listed, or the stats of a kubelet which could not be asked.
 	uncovered []string
 }
 
@@ -290,6 +293,35 @@ func runChecks(ctx context.Context, o *checkOptions, only []string) (*checkRun, 
 			return nil
 		}(); err != nil {
 			log.Warn("cannot read the reboots of Nodes from the database", "err", err)
+		}
+	}
+	if engine.UsesUsageHistory() && o.useDB {
+		if err := func() error {
+			st, err := store.OpenExisting(ctx, dbPath)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = st.Close() }()
+			buckets, err := st.Usage(ctx, time.Now().Add(-checks.UsageHistoryWindow), "")
+			if errors.Is(err, store.ErrNoUsage) {
+				// An old database: no history, ctx.usageHistory returns null.
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			snap.SetUsageHistory(usage.History(buckets))
+			return nil
+		}(); err != nil {
+			log.Warn("cannot read the usage history from the database", "err", err)
+			snap.SetUsageHistoryFailed()
+		}
+	}
+	if engine.UsesAPIServerReadyz() {
+		if r, err := apihealth.Read(ctx, disc.RESTClient(), time.Now()); err == nil {
+			snap.SetAPIServerReadyz(r)
+		} else {
+			log.Warn("cannot read the readiness of the API server (/readyz)", "err", err)
 		}
 	}
 	if engine.UsesServerVersion() {
@@ -531,25 +563,37 @@ func repeatCheck(ctx context.Context, msg io.Writer, interval time.Duration, whi
 }
 
 // uncoveredNotes describes the failures of checks which read a type in
-// a namespace whose objects could not be listed, for objects in
-// namespaces (outside of them nothing is shown anyway).
+// a namespace whose objects could not be listed, or data konmon could not
+// get (the stats of a kubelet), for objects in namespaces (outside of them
+// nothing is shown anyway): one note per cause, naming the checks.
 func uncoveredNotes(failures []checks.Failure, namespaces []string) []string {
-	byCheck := map[string][]checks.Failure{}
-	var order []string
+	type perCheck struct {
+		check   string
+		objects []string
+	}
+	byCause := map[string][]*perCheck{}
 	for _, f := range failures {
 		ns, _, _ := strings.Cut(f.Object, "/")
 		if !f.Uncovered || (len(namespaces) > 0 && !slices.Contains(namespaces, ns)) {
 			continue
 		}
-		if byCheck[f.Check] == nil {
-			order = append(order, f.Check)
+		cause := f.Err.Error()
+		i := slices.IndexFunc(byCause[cause], func(c *perCheck) bool { return c.check == f.Check })
+		if i < 0 {
+			byCause[cause] = append(byCause[cause], &perCheck{check: f.Check})
+			i = len(byCause[cause]) - 1
 		}
-		byCheck[f.Check] = append(byCheck[f.Check], f)
+		c := byCause[cause][i]
+		c.objects = append(c.objects, strings.TrimPrefix(f.Object, "/"))
 	}
-	notes := make([]string, 0, len(order))
-	for _, c := range order {
-		fs := byCheck[c]
-		notes = append(notes, fmt.Sprintf("check %s for %s, e.g. %s: %v", c, plural(len(fs), "object"), fs[0].Object, fs[0].Err))
+	notes := make([]string, 0, len(byCause))
+	for cause, cs := range byCause {
+		slices.SortFunc(cs, func(a, b *perCheck) int { return strings.Compare(a.check, b.check) })
+		parts := make([]string, 0, len(cs))
+		for _, c := range cs {
+			parts = append(parts, fmt.Sprintf("%s (%s, e.g. %s)", c.check, plural(len(c.objects), "object"), c.objects[0]))
+		}
+		notes = append(notes, fmt.Sprintf("%s: %s", cause, strings.Join(parts, ", ")))
 	}
 	slices.Sort(notes)
 	return notes
@@ -615,7 +659,7 @@ func (l listing) notes(uncovered []string) []string {
 		lines = append(lines, fmt.Sprintf("Not allowed to list in namespace %s: %s", ns, strings.Join(types, ", ")))
 	}
 	for _, s := range uncovered {
-		lines = append(lines, "Not checked (not allowed to list): "+s)
+		lines = append(lines, "Not checked because "+s)
 	}
 	slices.Sort(lines)
 	return lines
@@ -659,7 +703,7 @@ func checkOnce(ctx context.Context, cmd *cobra.Command, only []string, while *re
 			}
 			matched = true
 		}
-		shown = append(shown, shownFinding{f, line})
+		shown = append(shown, shownFinding{finding: f, line: line})
 	}
 	l := describeListing(listed)
 	took := time.Since(start)
@@ -680,7 +724,7 @@ func checkOnce(ctx context.Context, cmd *cobra.Command, only []string, while *re
 			return false, err
 		}
 	} else {
-		alerting, info := printFindingLines(out, shown)
+		alerting, info := printFindingLines(out, shown, checkOpts.filter.grouped(), now)
 		notes.print(out, l.notes(run.uncovered))
 		for _, s := range l.notChecked {
 			_, _ = fmt.Fprintf(out, "Not checked: %s\n", s)
@@ -747,8 +791,9 @@ type checkResult struct {
 	// ForbiddenIn: namespaces of --namespace in which these types (of
 	// PerNamespace) may not be listed.
 	ForbiddenIn map[string][]string `json:"forbiddenIn"`
-	// NotCovered: checks which could not check objects because they read
-	// a type in a namespace which could not be listed.
+	// NotCovered: per cause, checks which could not check objects because
+	// they read a type in a namespace which could not be listed, or the
+	// stats of a kubelet which could not be asked.
 	NotCovered []string `json:"notCovered"`
 	// NotChecked are errors of resource types or API groups which could
 	// not be listed.

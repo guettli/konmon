@@ -1,0 +1,103 @@
+check: affinity-selector-matches-no-pods
+cases:
+  - name: typo in the anti-affinity
+    resource: deployments.apps
+    object:
+      metadata: {name: gw, namespace: ns}
+      spec:
+        template:
+          metadata: {labels: {app: gw-intern}}
+          spec:
+            affinity:
+              podAntiAffinity:
+                requiredDuringSchedulingIgnoredDuringExecution:
+                  - {topologyKey: kubernetes.io/hostname, labelSelector: {matchLabels: {app: gw-intrn}}}
+    related:
+      - {resource: pods, object: {metadata: {name: gw-1, namespace: ns, labels: {app: gw-intern, pod-template-hash: abc}}}}
+      - {resource: pods, object: {metadata: {name: other, namespace: other, labels: {app: gw-intrn}}}}
+    expect:
+      - key: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].labelSelector
+        message: "spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].labelSelector (app=gw-intrn) matches no Pod in the namespace, the labels of its Pods are: app=gw-intern"
+  - name: matches the own template, scaled to zero
+    resource: deployments.apps
+    available: [pods]
+    object:
+      metadata: {name: gw, namespace: ns}
+      spec:
+        replicas: 0
+        template:
+          metadata: {labels: {app: gw, version: "1"}}
+          spec:
+            topologySpreadConstraints:
+              - {topologyKey: topology.kubernetes.io/zone, maxSkew: 1, whenUnsatisfiable: DoNotSchedule, labelSelector: {matchLabels: {app: gw}}, matchLabelKeys: [pod-template-hash]}
+    related:
+      - resource: deployments.apps
+        object:
+          metadata: {name: gw, namespace: ns}
+          spec: {template: {metadata: {labels: {app: gw, version: "1"}}}}
+    expect: []
+  - name: preferred affinity to a CronJob template, spread with a typo
+    resource: statefulsets.apps
+    object:
+      metadata: {name: web, namespace: ns}
+      spec:
+        template:
+          metadata: {labels: {app.kubernetes.io/name: web}}
+          spec:
+            affinity:
+              podAffinity:
+                preferredDuringSchedulingIgnoredDuringExecution:
+                  - weight: 1
+                    podAffinityTerm: {topologyKey: kubernetes.io/hostname, labelSelector: {matchExpressions: [{key: app, operator: In, values: [backup]}]}}
+            topologySpreadConstraints:
+              - {topologyKey: kubernetes.io/hostname, maxSkew: 1, whenUnsatisfiable: ScheduleAnyway, labelSelector: {matchLabels: {app: web}}}
+    related:
+      - resource: cronjobs.batch
+        object:
+          metadata: {name: backup, namespace: ns}
+          spec: {jobTemplate: {spec: {template: {metadata: {labels: {app: backup}}}}}}
+      - {resource: pods, object: {metadata: {name: web-0, namespace: ns, labels: {app.kubernetes.io/name: web}}}}
+    expect:
+      - key: spec.template.spec.topologySpreadConstraints[0].labelSelector
+        message: "spec.template.spec.topologySpreadConstraints[0].labelSelector (app=web) matches no Pod in the namespace, the labels of its Pods are: app.kubernetes.io/name=web"
+  - name: not checked - other namespaces, namespaceSelector, controller labels, owned objects
+    resource: pods
+    available: [pods]
+    object:
+      metadata: {name: p, namespace: ns, labels: {app: p}}
+      spec:
+        affinity:
+          podAntiAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              - {topologyKey: h, labelSelector: {matchLabels: {app: x}}, namespaces: [other]}
+              - {topologyKey: h, labelSelector: {matchLabels: {app: x}}, namespaceSelector: {}}
+              - {topologyKey: h, labelSelector: {matchLabels: {job-name: x}}}
+              - {topologyKey: h, labelSelector: {}}
+    expect: []
+  - name: a ReplicaSet of a Deployment is checked at the Deployment
+    resource: replicasets.apps
+    available: [pods]
+    object:
+      metadata: {name: gw-abc, namespace: ns, ownerReferences: [{kind: Deployment, name: gw, controller: true}]}
+      spec:
+        template:
+          metadata: {labels: {app: gw}}
+          spec:
+            affinity:
+              podAffinity:
+                requiredDuringSchedulingIgnoredDuringExecution:
+                  - {topologyKey: h, labelSelector: {matchLabels: {app: cache}}}
+    expect: []
+  - name: a bare Pod with a required affinity to nothing
+    resource: pods
+    available: [pods]
+    object:
+      metadata: {name: p, namespace: ns, labels: {app: p}}
+      spec:
+        affinity:
+          podAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              - {topologyKey: h, labelSelector: {matchLabels: {app: cache}}}
+    expect:
+      - key: spec.affinity.podAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].labelSelector
+        message: "spec.affinity.podAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].labelSelector (app=cache) matches no Pod in the namespace, the labels of its Pods are: app=p"

@@ -77,6 +77,7 @@ Examples:
 func init() {
 	triageOpts.register(triageCmd.Flags())
 	_ = triageCmd.Flags().MarkHidden("output") // interactive: text only
+	_ = triageCmd.Flags().MarkHidden("group")  // triage groups on its own
 	triageCmd.Flags().Lookup("config").Usage += " Default: " + defaultConfigFile + " in the current directory, created if missing."
 	triageCmd.Flags().BoolVar(&triageFromDB, "from-db", false, "Take the open findings from the database of 'konmon run' (--db) instead of listing the cluster.")
 	triageCmd.Flags().BoolVar(&triageBaseline, "baseline", false,
@@ -883,7 +884,7 @@ func (t *triageSession) details(g *triageGroup) {
 			t.printf("  … and %d more\n", len(g.findings)-10)
 			break
 		}
-		t.printf("%s\n", f.Line(t.now))
+		t.printf("  %s\n", levelLine(f, f.Line(t.now)))
 	}
 	if t.store == nil {
 		t.printf("  (condition history: run with --from-db or --use-db)\n")

@@ -352,9 +352,7 @@ export default defineCheck({
     // Types without status.conditions.
     exclude: [
       "bindings",
-      "componentstatuses",
       "configmaps",
-      "endpoints",
       "events",
       "limitranges",
       "persistentvolumes",

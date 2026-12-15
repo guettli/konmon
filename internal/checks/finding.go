@@ -30,6 +30,36 @@ func SeverityRank(s string) int {
 	return 0
 }
 
+// ParseSeverity returns the severity a flag value names: critical,
+// warning or info, also crit and warn, in any case. "" if none.
+func ParseSeverity(s string) string {
+	switch strings.ToLower(s) {
+	case SeverityCritical, "crit":
+		return SeverityCritical
+	case SeverityWarning, "warn":
+		return SeverityWarning
+	case SeverityInfo:
+		return SeverityInfo
+	}
+	return ""
+}
+
+// Level is the label of the finding in text output: INFO, WARN or CRIT by
+// its severity, UNKNOWN for a condition whose status is Unknown (whether
+// the object is healthy is not known).
+func (f *Finding) Level() string {
+	if f.Condition != "" && f.Details["status"] == "Unknown" {
+		return "UNKNOWN"
+	}
+	switch f.Severity {
+	case SeverityCritical:
+		return "CRIT"
+	case SeverityWarning:
+		return "WARN"
+	}
+	return "INFO"
+}
+
 // Alerts reports whether findings of this severity are sent as alerts.
 func Alerts(severity string) bool { return SeverityRank(severity) >= SeverityRank(SeverityWarning) }
 
@@ -56,6 +86,10 @@ type Finding struct {
 	Condition string            `json:"condition,omitempty"`
 	Container string            `json:"container,omitempty"`
 	Details   map[string]string `json:"details,omitempty"`
+	// Group is a one-line title for findings of the check which belong
+	// together, like the objects of one Helm release: the text output shows
+	// them as one line.
+	Group string `json:"group,omitempty"`
 	// For overrides konmon's --for (from the check's forSeconds).
 	For time.Duration `json:"for,omitempty"`
 }

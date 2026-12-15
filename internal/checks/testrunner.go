@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -38,14 +39,7 @@ type TestCase struct {
 	Now     *time.Time     `json:"now"`
 	Params  map[string]any `json:"params"`
 	Object  map[string]any `json:"object"`
-	Related []struct {
-		Resource string         `json:"resource"`
-		Version  string         `json:"version"`
-		Object   map[string]any `json:"object"`
-		// SecretData of a related Secret, like secretData of the object;
-		// read at the Secret's current resourceVersion.
-		SecretData map[string]string `json:"secretData"`
-	} `json:"related"`
+	Related []relatedCase  `json:"related"`
 	// Available lists further resource types which exist but have no
 	// objects.
 	Available []string `json:"available"`
@@ -103,6 +97,9 @@ type TestCase struct {
 	NodeReboots map[string][]time.Time `json:"nodeReboots"`
 	// NodeRebootsFailed: they could not be read (ctx.nodeReboots throws).
 	NodeRebootsFailed bool `json:"nodeRebootsFailed"`
+	// APIServerReadyz: what ctx.apiserverReadyz returns (time: now);
+	// without it, it throws.
+	APIServerReadyz *APIServerReadyz `json:"apiserverReadyz"`
 	// NodeDisk is what ctx.nodeDisk returns for the object (a Node).
 	// Without it, the stats are not collected yet (ctx.nodeDisk throws);
 	// use {} for "no stats". NodeDiskIncomplete: some kubelet could not be
@@ -126,10 +123,39 @@ type TestCase struct {
 	ContainerUsageIncomplete bool      `json:"containerUsageIncomplete"`
 	ContainerUsageStale      bool      `json:"containerUsageStale"`
 	ContainerUsageTime       time.Time `json:"containerUsageTime"`
+	// UsageHistory is what ctx.usageHistory returns, by
+	// "namespace/Kind/name"; without it, null. UsageHistoryFailed: it
+	// could not be read (ctx.usageHistory throws).
+	UsageHistory map[string]struct {
+		Since      time.Time `json:"since"`
+		Containers map[string]struct {
+			Hours           int     `json:"hours"`
+			CPUCores        float64 `json:"cpuCores"`
+			CPUMaxCores     float64 `json:"cpuMaxCores"`
+			MemoryPeakBytes int64   `json:"memoryPeakBytes"`
+		} `json:"containers"`
+	} `json:"usageHistory"`
+	UsageHistoryFailed bool `json:"usageHistoryFailed"`
 	// Expect lists the findings; only the given fields are compared.
 	Expect []map[string]any `json:"expect"`
 	// ExpectError is a substring of the error, if the check should fail.
 	ExpectError string `json:"expectError"`
+}
+
+// relatedCase is a further object of a TestCase.
+type relatedCase struct {
+	Resource string         `json:"resource"`
+	Version  string         `json:"version"`
+	Object   map[string]any `json:"object"`
+	// SecretData of a related Secret, like secretData of the object;
+	// read at the Secret's current resourceVersion.
+	SecretData map[string]string `json:"secretData"`
+	// ContainerUsage of a related Pod, like containerUsage of the
+	// object (needs containerUsage on the case, {} will do).
+	ContainerUsage map[string]struct {
+		CPUCores    float64 `json:"cpuCores"`
+		MemoryBytes int64   `json:"memoryBytes"`
+	} `json:"containerUsage"`
 }
 
 // ParseTestFile parses a *.test.yaml file.
@@ -259,6 +285,11 @@ func (e *Engine) runCase(def *Definition, tc *TestCase) error {
 	if tc.NodeReboots != nil {
 		snap.SetNodeReboots(tc.NodeReboots)
 	}
+	if tc.APIServerReadyz != nil {
+		r := *tc.APIServerReadyz
+		r.Time = now
+		snap.SetAPIServerReadyz(&r)
+	}
 	if tc.NodeRebootsFailed {
 		snap.SetNodeRebootsFailed()
 	}
@@ -305,7 +336,38 @@ func (e *Engine) runCase(def *Definition, tc *TestCase) error {
 			}
 			usage[PodKey{Namespace: pu.Namespace, Pod: pu.Pod}] = pu
 		}
+		for i, r := range tc.Related {
+			if r.ContainerUsage == nil {
+				continue
+			}
+			obj := related[i].Obj
+			pu := PodUsage{Namespace: obj.GetNamespace(), Pod: obj.GetName(), Time: now, Containers: map[string]ContainerUsage{}}
+			for name, c := range r.ContainerUsage {
+				pu.Containers[name] = ContainerUsage{CPU: c.CPUCores, Memory: c.MemoryBytes}
+			}
+			usage[PodKey{Namespace: pu.Namespace, Pod: pu.Pod}] = pu
+		}
 		snap.SetContainerUsage(usage, !tc.ContainerUsageIncomplete)
+	} else if slices.ContainsFunc(tc.Related, func(r relatedCase) bool { return r.ContainerUsage != nil }) {
+		return errors.New("containerUsage of a related object needs containerUsage on the case")
+	}
+	if tc.UsageHistory != nil {
+		h := map[WorkloadKey]WorkloadUsage{}
+		for k, v := range tc.UsageHistory {
+			parts := strings.SplitN(k, "/", 3)
+			if len(parts) != 3 {
+				return fmt.Errorf("usageHistory: key %q is not namespace/Kind/name", k)
+			}
+			wu := WorkloadUsage{Since: v.Since, Containers: map[string]ContainerHistory{}}
+			for name, c := range v.Containers {
+				wu.Containers[name] = ContainerHistory{Hours: c.Hours, CPU: c.CPUCores, CPUMax: c.CPUMaxCores, MemoryPeak: c.MemoryPeakBytes}
+			}
+			h[WorkloadKey{Namespace: parts[0], Kind: parts[1], Name: parts[2]}] = wu
+		}
+		snap.SetUsageHistory(h)
+	}
+	if tc.UsageHistoryFailed {
+		snap.SetUsageHistoryFailed()
 	}
 	relatedData := false
 	for _, r := range tc.Related {
@@ -447,7 +509,7 @@ func findingFields(f *Finding) map[string]any {
 	}
 	return map[string]any{
 		"key": f.Key, "message": f.Message, "since": since, "condition": f.Condition,
-		"container": f.Container, "severity": f.Severity, "details": details,
+		"container": f.Container, "severity": f.Severity, "details": details, "group": f.Group,
 	}
 }
 

@@ -36,7 +36,7 @@ func TestHealthServer(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			srv := healthServer("", fakeEvaluations{last: tt.last}, nil, nil, nil, nil, tt.started, interval)
+			srv := healthServer("", fakeEvaluations{last: tt.last}, nil, nil, nil, nil, nil, tt.started, interval)
 			for path, want := range map[string]int{"/healthz": tt.healthz, "/readyz": tt.readyz} {
 				rec := httptest.NewRecorder()
 				srv.Handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
@@ -55,7 +55,7 @@ func TestMetrics(t *testing.T) {
 		skipped: []watch.SkippedType{{GroupResource: schema.GroupResource{Resource: "secrets"}, Reason: "Forbidden"}},
 	}
 	volumes := fakeVolumes{"n2": errors.New("x"), "n1": errors.New("y")}
-	srv := healthServer("", fakeEvaluations{last: last, n: 42}, types, volumes, fakeContainers{errors.New("down")}, fakeContainers{errors.New("forbidden")}, time.Unix(1_799_999_000, 0), 30*time.Second)
+	srv := healthServer("", fakeEvaluations{last: last, n: 42}, types, volumes, fakeContainers{errors.New("down")}, fakeContainers{errors.New("forbidden")}, fakeContainers{errors.New("status 404")}, time.Unix(1_799_999_000, 0), 30*time.Second)
 	rec := httptest.NewRecorder()
 	srv.Handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil))
 	if rec.Code != http.StatusOK {
@@ -72,6 +72,7 @@ func TestMetrics(t *testing.T) {
 		"# TYPE konmon_volume_stats_failed_node gauge\nkonmon_volume_stats_failed_node{node=\"n1\"} 1\nkonmon_volume_stats_failed_node{node=\"n2\"} 1\n",
 		"# TYPE konmon_container_usage_failed gauge\nkonmon_container_usage_failed 1\n",
 		"# TYPE konmon_credentials_failed gauge\nkonmon_credentials_failed 1\n",
+		"# TYPE konmon_apiserver_readyz_failed gauge\nkonmon_apiserver_readyz_failed 1\n",
 	} {
 		if !strings.Contains(rec.Body.String(), want) {
 			t.Errorf("missing %q in\n%s", want, rec.Body)
@@ -79,7 +80,7 @@ func TestMetrics(t *testing.T) {
 	}
 
 	rec = httptest.NewRecorder()
-	srv = healthServer("", fakeEvaluations{}, fakeTypes{}, nil, nil, nil, time.Now(), 30*time.Second)
+	srv = healthServer("", fakeEvaluations{}, fakeTypes{}, nil, nil, nil, nil, time.Now(), 30*time.Second)
 	srv.Handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil))
 	if strings.Contains(rec.Body.String(), "konmon_volume_stats_failed_node") || strings.Contains(rec.Body.String(), "konmon_container_usage_failed") {
 		t.Errorf("volume stats and container usage are not collected, no metric expected:\n%s", rec.Body)
@@ -94,7 +95,7 @@ func TestMetrics(t *testing.T) {
 	}
 
 	rec = httptest.NewRecorder()
-	srv = healthServer("", fakeEvaluations{}, fakeTypes{}, nil, fakeContainers{}, nil, time.Now(), 30*time.Second)
+	srv = healthServer("", fakeEvaluations{}, fakeTypes{}, nil, fakeContainers{}, nil, nil, time.Now(), 30*time.Second)
 	srv.Handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil))
 	if !strings.Contains(rec.Body.String(), "\nkonmon_container_usage_failed 0\n") {
 		t.Errorf("container usage works: want 0:\n%s", rec.Body)

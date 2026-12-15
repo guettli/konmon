@@ -42,6 +42,8 @@ func TestFindingFilter(t *testing.T) {
 		{findingFilter{}, nil, []bool{true, false, true, true, true}},
 		{findingFilter{minSeverity: "info"}, nil, []bool{true, true, true, true, true}},
 		{findingFilter{minSeverity: "critical"}, nil, []bool{false, false, false, true, true}},
+		{findingFilter{minSeverity: "crit"}, nil, []bool{false, false, false, true, true}},
+		{findingFilter{minSeverity: "WARN"}, nil, []bool{true, false, true, true, true}},
 		{findingFilter{}, []string{"container-image-tag"}, []bool{true, true, true, true, true}}, // named: shown
 		{findingFilter{}, []string{"container-*"}, []bool{true, false, true, true, true}},        // a glob does not name it
 		{findingFilter{namespaces: []string{"app-*"}, minSeverity: "info"}, nil, []bool{true, true, false, true, true}},
@@ -70,18 +72,18 @@ func TestPrintFindingLines(t *testing.T) {
 	a := testFinding("conditions", "warning", "b", "x")
 	b := testFinding("conditions", "warning", "a", "x")
 	c := testFinding("container-image-tag", "info", "a", "y")
+	d := testFinding("node-down", "critical", "", "n")
+	u := testFinding("conditions", "warning", "a", "u")
+	u.Condition, u.Details = "Ready", map[string]string{"status": "Unknown"}
 	var buf bytes.Buffer
-	alerting, info := printFindingLines(&buf, []shownFinding{{&c, "  c"}, {&a, "  b"}, {&b, "  a"}})
-	if alerting != 2 || info != 1 {
+	alerting, info := printFindingLines(&buf, []shownFinding{
+		{finding: &d, line: "  d"}, {finding: &c, line: "  c"}, {finding: &a, line: "  b"}, {finding: &u, line: "  u"}, {finding: &b, line: "  a"},
+	}, true, time.Now())
+	if alerting != 4 || info != 1 {
 		t.Errorf("counts %d %d", alerting, info)
 	}
-	if got, want := buf.String(), "  a\n  b\nInfo (best practice, never alerts):\n  c\n"; got != want {
+	if got, want := buf.String(), "INFO    c\nUNKNOWN u\nWARN    a\nWARN    b\nCRIT    d\n"; got != want {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
-	}
-	buf.Reset()
-	printFindingLines(&buf, []shownFinding{{&a, "  b"}})
-	if strings.Contains(buf.String(), "Info") {
-		t.Errorf("no info header without info findings: %q", buf.String())
 	}
 
 	f := findingFilter{}
@@ -135,20 +137,20 @@ func TestFindingsCommand(t *testing.T) {
 
 	text := runFindings("--at", t0.Add(time.Minute).Format(time.RFC3339))
 	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
-	if len(lines) != 3 || !strings.HasPrefix(lines[0], "  app-a deployments x broken") ||
-		!strings.HasPrefix(lines[1], "  app-b ") ||
+	if len(lines) != 3 || !strings.HasPrefix(lines[0], "WARN    app-a deployments x broken") ||
+		!strings.HasPrefix(lines[1], "WARN    app-b ") ||
 		!strings.HasPrefix(lines[2], "2 findings, 1 hidden by --min-severity warning open at ") {
 		t.Errorf("unexpected output:\n%s", text)
 	}
 	text = runFindings("--min-severity", "info", "--at", t0.Add(time.Minute).Format(time.RFC3339))
 	lines = strings.Split(strings.TrimRight(text, "\n"), "\n")
-	if len(lines) != 5 || lines[2] != "Info (best practice, never alerts):" ||
-		!strings.HasPrefix(lines[4], "2 findings, 1 info finding open at ") {
+	if len(lines) != 4 || !strings.HasPrefix(lines[0], "INFO    app-a deployments y broken") ||
+		!strings.HasPrefix(lines[3], "2 findings, 1 info finding open at ") {
 		t.Errorf("unexpected output with --min-severity info:\n%s", text)
 	}
 
 	wide := runFindings("-o", "wide", "--at", t0.Add(time.Minute).Format(time.RFC3339))
-	if !strings.HasPrefix(wide, "  app-a deployments.apps x broken") {
+	if !strings.HasPrefix(wide, "WARN    app-a deployments.apps x broken") {
 		t.Errorf("-o wide should show resource.group:\n%s", wide)
 	}
 
@@ -258,5 +260,53 @@ func TestConfigConditionsWithOwnConditionsCheck(t *testing.T) {
 	c := checkFlags{configs: []string{path}, dirs: []string{own}, timeout: time.Second}
 	if _, _, err := c.engine(slog.New(slog.DiscardHandler), nil); err == nil || !strings.Contains(err.Error(), "conditions section") {
 		t.Errorf("want a hint about the conditions section, got %v", err)
+	}
+}
+
+func TestPrintFindingLinesGroups(t *testing.T) {
+	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	mk := func(name, group, severity string, age time.Duration) shownFinding {
+		f := testFinding("orphaned", severity, "app", name)
+		f.Group = group
+		f.Since = now.Add(-age)
+		return shownFinding{finding: &f, line: "  app x " + name}
+	}
+	rel := "helm release app/web is not managed"
+	shown := []shownFinding{
+		mk("a", rel, "info", time.Hour),
+		mk("b", rel, "info", 2*time.Hour),
+		mk("c", rel, "info", 30*time.Minute),
+		mk("d", "helm release app/lonely is not managed", "info", time.Hour), // alone: its own line
+		mk("e", "", "info", time.Hour),
+		mk("f", rel, "warning", time.Hour), // other severity: not grouped with a, b, c
+	}
+	var buf bytes.Buffer
+	alerting, info := printFindingLines(&buf, shown, true, now)
+	if alerting != 1 || info != 5 {
+		t.Errorf("counts %d %d, want the number of findings", alerting, info)
+	}
+	want := "INFO    app x d\nINFO    app x e\n" +
+		"INFO    helm release app/web is not managed (3 objects) (2h0m0s) [orphaned]\nWARN    app x f\n" +
+		"Lines with \"(n objects)\" stand for several findings: --group=false lists each.\n"
+	if got := buf.String(); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+	buf.Reset()
+	if _, info := printFindingLines(&buf, shown, false, now); info != 5 || strings.Contains(buf.String(), "objects)") {
+		t.Errorf("--group=false must list each finding:\n%s", buf.String())
+	}
+	first := now.Add(-3 * time.Hour)
+	shown[1].firstSeen = first
+	shown[0].firstSeen = now
+	buf.Reset()
+	printFindingLines(&buf, shown, true, now)
+	if !strings.Contains(buf.String(), "[orphaned]  [since "+formatTime(first)+"]") {
+		t.Errorf("want the oldest firstSeen:\n%s", buf.String())
+	}
+}
+
+func TestWideIsNotGrouped(t *testing.T) {
+	if f := (findingFilter{group: true, output: "wide"}); f.grouped() {
+		t.Error("-o wide must not group")
 	}
 }

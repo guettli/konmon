@@ -67,6 +67,92 @@ export function podSpec(obj, resource) {
   for (const k of p) { if (v == null) return undefined; v = v[k]; }
   return v == null ? undefined : v;
 }
+const quantityRe = /^([+-]?(?:\d+\.?\d*|\.\d+))(?:(Ki|Mi|Gi|Ti|Pi|Ei|n|u|m|k|M|G|T|P|E)|([eE][+-]?\d+))?$/;
+const binarySuffix = { Ki: 2 ** 10, Mi: 2 ** 20, Gi: 2 ** 30, Ti: 2 ** 40, Pi: 2 ** 50, Ei: 2 ** 60 };
+const decimalSuffix = { n: -9, u: -6, m: -3, k: 3, M: 6, G: 9, T: 12, P: 15, E: 18 };
+export function parseQuantity(v) {
+  if (typeof v === "number") return isFinite(v) ? v : undefined;
+  if (typeof v !== "string") return undefined;
+  const m = quantityRe.exec(v.trim());
+  if (!m) return undefined;
+  if (m[3]) return Number(v.trim());
+  const n = Number(m[1]);
+  if (!m[2]) return n;
+  if (binarySuffix[m[2]]) return n * binarySuffix[m[2]];
+  return n * Math.pow(10, decimalSuffix[m[2]]);
+}
+function containerRequest(c, r) {
+  const res = (c && c.resources) || {};
+  const v = parseQuantity((res.requests || {})[r]);
+  if (v !== undefined) return v;
+  return parseQuantity((res.limits || {})[r]) || 0;
+}
+export function podRequests(spec) {
+  const result = { cpu: 0, memory: 0 };
+  if (spec == null) return result;
+  for (const r of ["cpu", "memory"]) {
+    let app = 0, sidecars = 0, init = 0;
+    for (const c of spec.initContainers || []) {
+      const v = containerRequest(c, r);
+      if (c.restartPolicy === "Always") sidecars += v;
+      else init = Math.max(init, v + sidecars);
+    }
+    for (const c of spec.containers || []) app += containerRequest(c, r);
+    const podLevel = parseQuantity(((spec.resources || {}).requests || {})[r]);
+    result[r] = (podLevel !== undefined ? podLevel : Math.max(app + sidecars, init)) + (parseQuantity((spec.overhead || {})[r]) || 0);
+  }
+  return result;
+}
+export function toleratesTaint(spec, taint) {
+  return ((spec && spec.tolerations) || []).some((t) => {
+    if (t.effect && t.effect !== taint.effect) return false;
+    if (!t.key) return t.operator === "Exists";
+    if (t.key !== taint.key) return false;
+    return t.operator === "Exists" || (t.value || "") === (taint.value || "");
+  });
+}
+function matchesNodeSelectorTerm(node, term) {
+  const labels = (node.metadata && node.metadata.labels) || {};
+  const exprs = [];
+  for (const e of term.matchExpressions || []) exprs.push({ e, value: labels[e.key] });
+  for (const e of term.matchFields || []) exprs.push({ e, value: e.key === "metadata.name" ? node.metadata.name : undefined });
+  if (exprs.length === 0) return false;
+  return exprs.every(({ e, value }) => {
+    const values = e.values || [];
+    switch (e.operator) {
+      case "In": return value !== undefined && values.includes(value);
+      case "NotIn": return value === undefined || !values.includes(value);
+      case "Exists": return value !== undefined;
+      case "DoesNotExist": return value === undefined;
+      case "Gt": return value !== undefined && Number(value) > Number(values[0]);
+      case "Lt": return value !== undefined && Number(value) < Number(values[0]);
+      default: return false;
+    }
+  });
+}
+export function matchesNodeSelectorTerms(node, terms) {
+  return Array.isArray(terms) && terms.some((t) => t != null && matchesNodeSelectorTerm(node, t));
+}
+export function matchesNodeAffinity(spec, node) {
+  const labels = (node.metadata && node.metadata.labels) || {};
+  const sel = (spec && spec.nodeSelector) || {};
+  for (const k of Object.keys(sel)) if (labels[k] !== sel[k]) return false;
+  const terms = spec && spec.affinity && spec.affinity.nodeAffinity &&
+    spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution &&
+    spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms;
+  if (Array.isArray(terms) && terms.length > 0 && !matchesNodeSelectorTerms(node, terms)) return false;
+  return true;
+}
+export function schedulableOn(spec, node) {
+  const ns = node.spec || {};
+  if (ns.unschedulable || node.metadata.deletionTimestamp) return false;
+  const ready = ((node.status && node.status.conditions) || []).some((c) => c.type === "Ready" && c.status === "True");
+  if (!ready) return false;
+  for (const t of ns.taints || []) {
+    if ((t.effect === "NoSchedule" || t.effect === "NoExecute") && !toleratesTaint(spec, t)) return false;
+  }
+  return matchesNodeAffinity(spec, node);
+}
 export function podLabels(obj, resource) {
   if (resource === "pods") return (obj.metadata && obj.metadata.labels) || {};
   if (resource === "cronjobs") return (((obj.spec || {}).jobTemplate || {}).spec || {}).template?.metadata?.labels || {};
