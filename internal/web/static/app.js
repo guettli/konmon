@@ -680,10 +680,10 @@ async function viewPods(params) {
   if (token !== routing) return;
   const healthy = (p) => (p.status === "Running" && p.ready === p.containers) || p.status === "Completed";
   const render = (p) => {
-    const q = p.get("q") || "", ns = p.get("namespace") || "", status = p.get("status") || "";
+    const q = p.get("q") || "", ns = p.get("namespace") || "", status = p.get("status") || "", node = p.get("node") || "";
     const problems = p.get("problems") === "1";
     const update = (u) => setParams(u, render);
-    const rows = data.filter((x) => (!ns || x.namespace === ns) && (!status || x.status === status) && (!problems || !healthy(x)) &&
+    const rows = data.filter((x) => (!ns || x.namespace === ns) && (!status || x.status === status) && (!node || x.node === node) && (!problems || !healthy(x)) &&
       matchesSearch([x.namespace, x.name, x.owner, x.node, x.status, x.lastTermination], q))
       .map((x) => ({ ...x, _class: healthy(x) ? "" : "problem" }));
     const columns = [
@@ -706,6 +706,7 @@ async function viewPods(params) {
       el("div", { class: "controls" },
         el("label", {}, "Namespace", select("namespace", ns, facetOptions(data, (x) => x.namespace, "all"), (v) => update({ namespace: v }))),
         el("label", {}, "Status", select("status", status, facetOptions(data, (x) => x.status, "all"), (v) => update({ status: v }))),
+        el("label", {}, "Node", select("node", node, facetOptions(data, (x) => x.node, "all"), (v) => update({ node: v }))),
         searchBox(q, "Search pod, workload, node, reason", (v) => update({ q: v })),
         el("label", { title: "Not running with all containers ready, and not completed" },
           el("input", { type: "checkbox", checked: problems, onchange: (e) => update({ problems: e.target.checked }) }), "only problems"),
@@ -787,6 +788,19 @@ async function viewObject(args, params) {
   if (token !== routing) return;
   const findingRows = o.findings.map((f) => ({ ...f, _class: f.resolved ? "resolved" : "" }));
   const relatedBox = el("div", {}, el("p", { class: "muted" }, "Loading…"));
+  const nodeBox = o.resource === "nodes" ? el("div", {}, el("p", { class: "muted" }, "Loading…")) : null;
+  if (nodeBox) {
+    api(`/api/nodes/${encodeURIComponent(o.name)}`).then((n) => {
+      const share = (used, total, f) => [el("meter", { min: "0", max: String(total || 1), high: String(0.9 * (total || 1)), optimum: "0", value: String(used) }),
+        ` ${f(used)} of ${f(total)} (${total ? Math.round((100 * used) / total) : 0}%)`];
+      fill(nodeBox, el("dl", { class: "meta" },
+        el("dt", {}, "CPU requested"), el("dd", {}, share(n.requestedCpu, n.allocatableCpu, cores)),
+        el("dt", {}, "Memory requested"), el("dd", {}, share(n.requestedMemory, n.allocatableMemory, bytes)),
+        el("dt", {}, "Pods"), el("dd", {}, el("a", { href: hashFor("pods", [], new URLSearchParams({ node: o.name })) }, `${n.pods} scheduled`), ` of at most ${n.allocatablePods} (not counting finished Pods)`),
+        el("dt", {}, "Reboots"), el("dd", {}, n.reboots.length ? n.reboots.map((t, i) => [i ? ", " : "", el("span", { title: t }, ago(t))]) : "none seen by konmon"),
+      ));
+    }).catch((err) => fill(nodeBox, el("p", { class: "error" }, err.message)));
+  }
   api(`/api/objects/${encodeURIComponent(uid)}/related`).then((rel) => {
     const list = (title, objs) => objs.length ? [el("h3", {}, title),
       el("ul", { class: "objects" }, objs.map((x) => el("li", {}, objectLink(x.uid, `${x.kind} ${x.namespace ? x.namespace + "/" : ""}${x.name}`))))] : null;
@@ -850,6 +864,7 @@ async function viewObject(args, params) {
       el("dt", {}, "Changed"), el("dd", { title: o.updatedAt }, ago(o.updatedAt)),
       o.deletedAt ? [el("dt", {}, "Deleted"), el("dd", { title: o.deletedAt }, ago(o.deletedAt))] : null,
     ),
+    nodeBox ? [el("h2", {}, "Node"), nodeBox] : null,
     el("h2", {}, `Findings (${o.findings.length})`),
     o.findings.length ? localTable([
       { key: "level", label: "Level", value: (f) => f.level, sortValue: (f) => LEVEL_RANK[f.level], cell: (f) => el("td", {}, levelSpan(f.level)) },

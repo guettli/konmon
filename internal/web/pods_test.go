@@ -2,7 +2,9 @@ package web
 
 import (
 	"encoding/json"
+	"net/http"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -97,5 +99,51 @@ func TestMarkReboots(t *testing.T) {
 	markReboots(pods, map[string][]store.NodeBoot{"uid-n1": {{Node: "n1", FirstSeen: at.Add(5 * time.Minute), Reboot: true}}})
 	if !pods[0].ByReboot || pods[1].ByReboot || pods[2].ByReboot {
 		t.Errorf("got %+v", pods)
+	}
+}
+
+func TestNodeAPI(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "konmon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	pods := schema.GroupVersionResource{Version: "v1", Resource: "pods"}
+	nodes := schema.GroupVersionResource{Version: "v1", Resource: "nodes"}
+	err = st.Update(ctx, func(tx *store.Tx) error {
+		node := `{"status":{"allocatable":{"cpu":"4","memory":"8Gi","pods":"110"}}}`
+		if _, err := tx.UpsertObject(store.ObjectRef{GVR: nodes, Kind: "Node", Name: "n1", UID: "uid-n1"}, "1", "h", []byte(node), false, t0); err != nil {
+			return err
+		}
+		for i, phase := range []string{"Running", "Succeeded", "Running"} {
+			nodeName := "n1"
+			if i == 2 {
+				nodeName = "n10" // a prefix of no other node: not counted
+			}
+			obj := `{"spec":{"nodeName":"` + nodeName + `","containers":[{"name":"a","resources":{"requests":{"cpu":"500m","memory":"1Gi"}}}]},"status":{"phase":"` + phase + `"}}`
+			ref := store.ObjectRef{GVR: pods, Kind: "Pod", Namespace: "ns", Name: "p" + strconv.Itoa(i), UID: "uid-p" + strconv.Itoa(i)}
+			if _, err := tx.UpsertObject(ref, "1", "h", []byte(obj), false, t0); err != nil {
+				return err
+			}
+		}
+		return tx.AddNodeBoots(t0, []store.NodeBoot{{NodeUID: "uid-n1", Node: "n1", BootID: "b2", Reboot: true}})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := (&Server{Store: st}).Handler()
+	var n NodeSummary
+	get(t, h, "/api/nodes/n1", &n)
+	if n.AllocatableCPU != 4 || n.RequestedCPU != 0.5 || n.RequestedMemory != 1<<30 || n.Pods != 1 || n.AllocatablePods != 110 || len(n.Reboots) != 1 {
+		t.Errorf("got %+v", n)
+	}
+	var list []Pod
+	get(t, h, "/api/pods?node=n1", &list)
+	if len(list) != 2 {
+		t.Errorf("pods of n1: %+v", list)
+	}
+	if rec := get(t, h, "/api/nodes/nope", nil); rec.Code != http.StatusNotFound {
+		t.Errorf("missing node: %d", rec.Code)
 	}
 }

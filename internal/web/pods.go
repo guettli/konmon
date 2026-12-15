@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"slices"
@@ -44,22 +45,33 @@ type Pod struct {
 	ByReboot          bool      `json:"byReboot,omitempty"`
 	CreatedAt         time.Time `json:"createdAt,omitzero"`
 	DeletionRequested bool      `json:"deletionRequested,omitempty"`
+	// Requests: CPU (cores) and memory (bytes) as the scheduler counts
+	// them; Scheduled: they take room on the node (not Succeeded/Failed).
+	CPURequest    float64 `json:"cpuRequest"`
+	MemoryRequest float64 `json:"memoryRequest"`
+	Scheduled     bool    `json:"scheduled"`
 }
 
 var podResource = schema.GroupResource{Resource: "pods"}
 
-// pods serves the stored Pods (not deleted).
+// pods serves the stored Pods (not deleted): ?namespace=, ?node=.
 func (s *Server) pods(w http.ResponseWriter, r *http.Request) {
-	ns := r.URL.Query().Get("namespace")
+	ns, node := r.URL.Query().Get("namespace"), r.URL.Query().Get("node")
 	result := []Pod{}
 	err := s.Store.LiveObjectsOf(r.Context(), podResource, func(row store.ObjectRow, data []byte) error {
 		if ns != "" && row.Namespace != ns {
 			return nil
 		}
+		if node != "" && !bytes.Contains(data, []byte(`"nodeName":"`+node+`"`)) {
+			return nil // a quick test before decoding; checked below
+		}
 		var p corev1.Pod
 		// Not decodable: listed with what the row knows.
 		_ = json.Unmarshal(data, &p)
 		pod := toPod(row, &p)
+		if node != "" && pod.Node != node {
+			return nil
+		}
 		var m map[string]any
 		if json.Unmarshal(data, &m) == nil {
 			// The workload: a Deployment, not its ReplicaSet.
@@ -88,7 +100,9 @@ func toPod(row store.ObjectRow, p *corev1.Pod) Pod {
 		UID: row.UID, Namespace: row.Namespace, Name: row.Name, Node: p.Spec.NodeName,
 		Phase: string(p.Status.Phase), Containers: len(p.Spec.Containers),
 		CreatedAt: p.CreationTimestamp.Time, DeletionRequested: p.DeletionTimestamp != nil,
+		Scheduled: p.Spec.NodeName != "" && p.Status.Phase != corev1.PodSucceeded && p.Status.Phase != corev1.PodFailed,
 	}
+	out.CPURequest, out.MemoryRequest = usage.PodRequests(&p.Spec)
 	out.Status = out.Phase
 	if p.Status.Reason != "" {
 		out.Status = p.Status.Reason
@@ -177,4 +191,75 @@ func noteTermination(p *Pod, c corev1.ContainerStatus) {
 
 func itoa(n int32) string {
 	return strconv.Itoa(int(n))
+}
+
+// NodeSummary is what the database knows of a Node: its allocatable
+// resources, the requests of the Pods scheduled on it, and its reboots.
+type NodeSummary struct {
+	AllocatableCPU    float64     `json:"allocatableCpu"`
+	AllocatableMemory float64     `json:"allocatableMemory"`
+	AllocatablePods   int64       `json:"allocatablePods"`
+	RequestedCPU      float64     `json:"requestedCpu"`
+	RequestedMemory   float64     `json:"requestedMemory"`
+	Pods              int         `json:"pods"`
+	Reboots           []time.Time `json:"reboots"`
+}
+
+// node serves the summary of a Node, by name.
+func (s *Server) node(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	name := r.PathValue("name")
+	row, data, err := s.Store.LiveObject(ctx, schema.GroupResource{Resource: "nodes"}, "", name)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	if row == nil {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	var n corev1.Node
+	_ = json.Unmarshal(data, &n)
+	sum := NodeSummary{Reboots: []time.Time{}}
+	if q, ok := n.Status.Allocatable[corev1.ResourceCPU]; ok {
+		sum.AllocatableCPU = q.AsApproximateFloat64()
+	}
+	if q, ok := n.Status.Allocatable[corev1.ResourceMemory]; ok {
+		sum.AllocatableMemory = q.AsApproximateFloat64()
+	}
+	if q, ok := n.Status.Allocatable[corev1.ResourcePods]; ok {
+		sum.AllocatablePods = q.Value()
+	}
+	err = s.Store.LiveObjectsOf(ctx, podResource, func(_ store.ObjectRow, data []byte) error {
+		if !bytes.Contains(data, []byte(`"nodeName":"`+name+`"`)) {
+			return nil
+		}
+		var p corev1.Pod
+		if err := json.Unmarshal(data, &p); err != nil {
+			return nil //nolint:nilerr // not decodable: not counted
+		}
+		if p.Spec.NodeName != name || p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed {
+			return nil
+		}
+		cpu, mem := usage.PodRequests(&p.Spec)
+		sum.RequestedCPU += cpu
+		sum.RequestedMemory += mem
+		sum.Pods++
+		return nil
+	})
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	boots, err := s.Store.NodeBoots(ctx)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	for _, b := range boots[row.UID] {
+		if b.Reboot {
+			sum.Reboots = append(sum.Reboots, b.FirstSeen)
+		}
+	}
+	s.writeJSON(w, sum)
 }
