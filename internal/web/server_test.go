@@ -407,16 +407,8 @@ func TestChangesPaging(t *testing.T) {
 	// others of status only.
 	err = st.Update(ctx, func(tx *store.Tx) error {
 		for i := range 31 {
-			field := "status"
-			if i%3 == 0 {
-				field = "spec"
-			}
-			obj := `{"metadata":{"name":"web"},"` + field + `":{"n":` + strconv.Itoa(i) + `}}`
-			if field == "status" {
-				obj = `{"metadata":{"name":"web"},"spec":{"n":` + strconv.Itoa(i/3*3) + `},"status":{"n":` + strconv.Itoa(i) + `}}`
-			} else {
-				obj = `{"metadata":{"name":"web"},"spec":{"n":` + strconv.Itoa(i) + `},"status":{"n":` + strconv.Itoa(i) + `}}`
-			}
+			// spec.n changes every third time, status.n every time.
+			obj := `{"metadata":{"name":"web"},"spec":{"n":` + strconv.Itoa(i/3*3) + `},"status":{"n":` + strconv.Itoa(i) + `}}`
 			if _, err := tx.UpsertObject(ref, strconv.Itoa(i), "h"+strconv.Itoa(i), []byte(obj), true, t0.Add(time.Duration(i)*time.Minute)); err != nil {
 				return err
 			}
