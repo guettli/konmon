@@ -149,8 +149,36 @@ function select(name, value, options, onchange) {
 }
 
 function facetOptions(rows, get, allLabel) {
-  const values = [...new Set(rows.map(get).filter(Boolean))].sort();
-  return [["", allLabel], ...values.map((v) => [v, v])];
+  const counts = new Map();
+  for (const r of rows) {
+    const v = get(r);
+    if (v) counts.set(v, (counts.get(v) || 0) + 1);
+  }
+  return [["", allLabel], ...[...counts.keys()].sort().map((v) => [v, `${v} (${counts.get(v)})`])];
+}
+
+// ruleLink shows ignore rules for a finding on a click: from narrow to
+// wide, with the open findings each would hide, to copy into --config.
+function ruleLink(f) {
+  const box = el("div", {});
+  const link = el("a", { href: "#", title: "Ignore rules which would hide this finding, for the config file" }, "ignore rule…");
+  link.addEventListener("click", async (e) => {
+    e.preventDefault();
+    if (box.childNodes.length) { fill(box); return; }
+    fill(box, el("p", { class: "muted" }, "Loading…"));
+    try {
+      const rules = await api(`/api/findings/${f.id}/rules`);
+      fill(box, el("div", { class: "rules" }, rules.map((r) => el("details", {},
+        el("summary", {}, `${r.label}: hides ${r.matches} open finding${r.matches === 1 ? "" : "s"}`),
+        el("pre", {}, r.yaml),
+        el("button", { onclick: async (ev) => {
+          try { await navigator.clipboard.writeText(r.yaml); ev.target.textContent = "copied"; } catch { window.prompt("Copy the rule:", r.yaml); }
+        } }, "copy")))));
+    } catch (err) {
+      fill(box, el("p", { class: "error" }, err.message));
+    }
+  });
+  return [link, box];
 }
 
 function searchBox(value, placeholder, onchange) {
@@ -224,8 +252,9 @@ async function viewFindings(params) {
       { key: "name", label: "Name", value: (f) => f.name, cell: (f) => el("td", { class: "wrap" }, objectLink(f.uid, f.name)) },
       {
         key: "message", label: "Message", value: (f) => f.message,
-        cell: (f) => el("td", { class: "msg" }, f.message, f.ignored ? el("div", { class: "muted" }, "ignored: " + f.ignored) : null,
-          el("div", { class: "small" }, changesBefore(f))),
+        cell: (f) => el("td", { class: "msg" }, f.message, f.group ? el("div", { class: "muted" }, f.group) : null,
+          f.ignored ? el("div", { class: "muted" }, "ignored: " + f.ignored) : null,
+          el("div", { class: "small" }, changesBefore(f), " · ", ruleLink(f))),
       },
       { key: "firstSeen", label: "First seen", value: (f) => f.firstSeen, cell: (f) => timeCell(f.firstSeen, data.now) },
       { key: "resolved", label: "Resolved", value: (f) => f.resolved || "", cell: (f) => timeCell(f.resolved, data.now) },
@@ -597,6 +626,34 @@ async function viewVolumes(params) {
   render(params);
 }
 
+async function viewNamespaces(params) {
+  const token = routing;
+  const data = await api("/api/namespaces");
+  if (token !== routing) return;
+  const render = (p) => {
+    const q = p.get("q") || "";
+    const rows = data.filter((n) => matchesSearch([n.namespace || "cluster-scoped"], q)).map((n) => ({ ...n, alerts: (n.levels.CRIT || 0) * 1e9 + (n.levels.UNKNOWN || 0) * 1e6 + (n.levels.WARN || 0) * 1e3 + (n.levels.INFO || 0) }));
+    const link = (view, params, text) => el("a", { href: hashFor(view, [], new URLSearchParams(params)) }, text);
+    const columns = [
+      { key: "namespace", label: "Namespace", value: (n) => n.namespace,
+        cell: (n) => el("td", {}, n.namespace ? link("objects", { namespace: n.namespace }, n.namespace) : el("span", { class: "muted" }, "cluster-scoped")) },
+      { key: "alerts", label: "Open findings", value: (n) => n.alerts,
+        cell: (n) => el("td", {}, LEVELS.filter((l) => n.levels[l]).map((l, i) => [i ? " " : "",
+          link("findings", n.namespace ? { namespace: n.namespace, level: "all" } : { level: "all" }, el("span", { class: `level level-${l}` }, `${n.levels[l]} ${l}`))])) },
+      { key: "changes", label: "Changes (24h)", value: (n) => n.changes,
+        cell: (n) => el("td", { title: "Status-only changes included" }, n.changes && n.namespace ? link("changes", { namespace: n.namespace, status: "1" }, String(n.changes)) : String(n.changes)) },
+      { key: "objects", label: "Objects", value: (n) => n.objects },
+    ];
+    show(
+      el("h1", {}, "Namespaces"),
+      el("div", { class: "controls" }, searchBox(q, "Search namespaces", (v) => setParams({ q: v }, render))),
+      el("p", { class: "count" }, `${rows.length} namespaces`),
+      renderTable(columns, rows, p.get("sort") ? p : new URLSearchParams({ sort: "alerts", dir: "desc" }), (key, dir) => setParams({ sort: key, dir }, render)),
+    );
+  };
+  render(params);
+}
+
 async function viewTypes(params) {
   const token = routing;
   resourcesCache = undefined;
@@ -665,6 +722,16 @@ async function viewObject(args, params) {
   const o = await api("/api/objects/" + encodeURIComponent(uid));
   if (token !== routing) return;
   const findingRows = o.findings.map((f) => ({ ...f, _class: f.resolved ? "resolved" : "" }));
+  const relatedBox = el("div", {}, el("p", { class: "muted" }, "Loading…"));
+  api(`/api/objects/${encodeURIComponent(uid)}/related`).then((rel) => {
+    const list = (title, objs) => objs.length ? [el("h3", {}, title),
+      el("ul", { class: "objects" }, objs.map((x) => el("li", {}, objectLink(x.uid, `${x.kind} ${x.namespace ? x.namespace + "/" : ""}${x.name}`))))] : null;
+    fill(relatedBox,
+      list("Owners", rel.owners),
+      rel.missing.length ? el("p", { class: "muted" }, `Owners which are not stored: ${rel.missing.join(", ")}`) : null,
+      list(`Owned objects${rel.more ? " (the first 200)" : ""}`, rel.owned),
+      rel.owners.length + rel.owned.length + rel.missing.length === 0 ? el("p", { class: "muted" }, "No owner and no owned objects.") : null);
+  }).catch((err) => fill(relatedBox, el("p", { class: "error" }, err.message)));
   const events = timeline(o);
   const kinds = ["condition", "finding", "revision", "object"];
   const shown = new Set(kinds);
@@ -723,10 +790,13 @@ async function viewObject(args, params) {
     o.findings.length ? localTable([
       { key: "level", label: "Level", value: (f) => f.level, sortValue: (f) => LEVEL_RANK[f.level], cell: (f) => el("td", {}, levelSpan(f.level)) },
       { key: "check", label: "Check", value: (f) => f.check, cls: "nowrap" },
-      { key: "message", label: "Message", value: (f) => f.message, cls: "msg" },
+      { key: "message", label: "Message", value: (f) => f.message,
+        cell: (f) => el("td", { class: "msg" }, f.message, el("div", { class: "small" }, changesBefore(f), f.resolved ? null : [" · ", ruleLink(f)])) },
       { key: "firstSeen", label: "First seen", value: (f) => f.firstSeen, cell: (f) => timeCell(f.firstSeen) },
       { key: "resolved", label: "Resolved", value: (f) => f.resolved || "", cell: (f) => timeCell(f.resolved) },
     ], findingRows, "level") : el("p", { class: "muted" }, "None recorded."),
+    el("h2", {}, "Related objects"),
+    relatedBox,
     el("h2", {}, "Timeline"),
     timelineBox,
     el("h2", {}, `Revisions (${o.revisionCount})`),
@@ -770,6 +840,7 @@ async function route() {
     else if (view === "changes") await viewChanges(params);
     else if (view === "resources") await viewResources(params);
     else if (view === "volumes") await viewVolumes(params);
+    else if (view === "namespaces") await viewNamespaces(params);
     else if (view === "types") await viewTypes(params);
     else if (view === "object") await viewObject(args, params);
     else await viewFindings(params);

@@ -137,3 +137,7 @@ dl.meta dd { margin: 0; }
 .error { color: var(--crit); }
 .mono { font-family: ui-monospace, monospace; font-size: 12px; }
 select.revisions { max-width: 100%; min-width: 420px; font: 12px/1.4 ui-monospace, monospace; }
+h3 { font-size: 14px; margin: 12px 0 4px; }
+ul.objects { margin: 0; padding-left: 20px; }
+.rules details { margin: 4px 0; }
+.rules pre { margin: 4px 0; }

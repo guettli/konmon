@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -9,11 +10,10 @@ import (
 	"strconv"
 	"time"
 
-	"sigs.k8s.io/yaml"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/guettli/konmon/internal/checks"
 	"github.com/guettli/konmon/internal/config"
-	"github.com/guettli/konmon/internal/store"
 )
 
 // maxOwned is the number of owned objects the object page lists.
@@ -164,12 +164,14 @@ func (s *Server) rules(w http.ResponseWriter, r *http.Request) {
 		}
 		rule.Comment = "TODO: why this is fine"
 		rule.Until = now.AddDate(0, 3, 0).UTC().Format(time.DateOnly)
-		y, err := yaml.Marshal(map[string][]config.IgnoreRule{"ignore": {rule}})
-		if err != nil {
+		var buf bytes.Buffer
+		enc := yaml.NewEncoder(&buf)
+		enc.SetIndent(2)
+		if err := enc.Encode(map[string][]config.IgnoreRule{"ignore": {rule}}); err != nil {
 			s.fail(w, fmt.Errorf("rule as YAML: %w", err))
 			return
 		}
-		result = append(result, RuleOption{Label: o.label, YAML: string(y), Matches: n})
+		result = append(result, RuleOption{Label: o.label, YAML: buf.String(), Matches: n})
 	}
 	s.writeJSON(w, result)
 }
@@ -234,5 +236,3 @@ func (s *Server) namespaces(w http.ResponseWriter, r *http.Request) {
 	})
 	s.writeJSON(w, result)
 }
-
-var _ = store.ObjectRow{}
