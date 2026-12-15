@@ -12,10 +12,8 @@ import (
 
 	"github.com/spf13/cobra"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 
 	"github.com/guettli/konmon/internal/store"
@@ -178,7 +176,7 @@ func suggest(ctx context.Context, w, errW io.Writer) error {
 			return err
 		}
 		current = func(kind, namespace, name string) map[string]any {
-			gvr, ok := workloadResources[kind]
+			gvr, ok := usage.WorkloadResources[kind]
 			if !ok {
 				return nil
 			}
@@ -203,7 +201,7 @@ func suggest(ctx context.Context, w, errW io.Writer) error {
 		}
 		bucketSize = time.Hour
 		current = func(kind, namespace, name string) map[string]any {
-			gvr, ok := workloadResources[kind]
+			gvr, ok := usage.WorkloadResources[kind]
 			if !ok {
 				return nil
 			}
@@ -231,7 +229,8 @@ func suggest(ctx context.Context, w, errW io.Writer) error {
 		}
 		r := suggestion{Stats: s, Hours: hours, Enough: o.live > 0 || enough}
 		if obj := current(s.Kind, s.Namespace, s.Workload); obj != nil {
-			r.CurrentCPU, r.CurrentMem = currentRequests(obj, s.Container)
+			res := usage.ContainerResourcesOf(obj, s.Container)
+			r.CurrentCPU, r.CurrentMem = res.CPURequest, res.MemoryRequest
 		}
 		rows = append(rows, r)
 	}
@@ -250,25 +249,13 @@ func suggest(ctx context.Context, w, errW io.Writer) error {
 	return writeSuggestTable(w, rows, o.minHours)
 }
 
-// workloadResources maps the kinds usage.Owner returns to their resource.
-var workloadResources = map[string]schema.GroupVersionResource{
-	"Deployment":  {Group: "apps", Version: "v1", Resource: "deployments"},
-	"StatefulSet": {Group: "apps", Version: "v1", Resource: "statefulsets"},
-	"DaemonSet":   {Group: "apps", Version: "v1", Resource: "daemonsets"},
-	"ReplicaSet":  {Group: "apps", Version: "v1", Resource: "replicasets"},
-	"CronJob":     {Group: "batch", Version: "v1", Resource: "cronjobs"},
-	"Job":         {Group: "batch", Version: "v1", Resource: "jobs"},
-	"Pod":         {Version: "v1", Resource: "pods"},
-	"Rollout":     {Group: "argoproj.io", Version: "v1alpha1", Resource: "rollouts"},
-}
-
 // sampleLive samples the metrics API for --live, into one bucket per minute.
 func sampleLive(ctx context.Context, errW io.Writer, dyn dynamic.Interface) ([]usage.Bucket, error) {
 	o := &suggestOpts
 	pods := map[string]*unstructured.Unstructured{}
 	lookup := func(namespace, name string) *unstructured.Unstructured { return pods[namespace+"/"+name] }
 	refreshPods := func() error {
-		list, err := dyn.Resource(workloadResources["Pod"]).Namespace(o.namespace).List(ctx, metav1.ListOptions{})
+		list, err := dyn.Resource(usage.WorkloadResources["Pod"]).Namespace(o.namespace).List(ctx, metav1.ListOptions{})
 		if err != nil {
 			return err
 		}
@@ -332,50 +319,6 @@ func sampleLive(ctx context.Context, errW io.Writer, dyn dynamic.Interface) ([]u
 	return result, nil
 }
 
-// currentRequests returns the CPU and memory request of a container of a
-// workload or Pod object ("" if unset).
-func currentRequests(obj map[string]any, container string) (cpu, mem string) {
-	paths := [][]string{
-		{"spec", "template", "spec"},                        // Deployment, StatefulSet, DaemonSet, ReplicaSet, Job
-		{"spec", "jobTemplate", "spec", "template", "spec"}, // CronJob
-		{"spec"}, // Pod
-	}
-	for _, p := range paths {
-		spec, found, _ := unstructured.NestedMap(obj, p...)
-		if !found {
-			continue
-		}
-		for _, field := range []string{"containers", "initContainers"} {
-			list, _, _ := unstructured.NestedSlice(spec, field)
-			for _, c := range list {
-				cm, _ := c.(map[string]any)
-				if cm["name"] != container {
-					continue
-				}
-				req, _, _ := unstructured.NestedMap(cm, "resources", "requests")
-				return quantityString(req["cpu"]), quantityString(req["memory"])
-			}
-		}
-		return "", ""
-	}
-	return "", ""
-}
-
-func quantityString(v any) string {
-	if v == nil {
-		return ""
-	}
-	return fmt.Sprint(v)
-}
-
-func milli(cores float64) string {
-	return resource.NewMilliQuantity(int64(cores*1000+0.5), resource.DecimalSI).String()
-}
-
-func mebi(bytes int64) string {
-	return fmt.Sprintf("%dMi", (bytes+(1<<20)-1)>>20)
-}
-
 func orDash(s string) string {
 	if s == "" {
 		return "-"
@@ -403,8 +346,8 @@ func writeSuggestTable(w io.Writer, rows []suggestion, minHours int) error {
 		}
 		_, _ = fmt.Fprintf(tw, "%s\t%s/%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 			r.Namespace, r.Kind, r.Workload, r.Container, dataText(r.Hours),
-			orDash(r.CurrentCPU), milli(r.CPUPct), milli(r.CPUMax), cpu,
-			orDash(r.CurrentMem), mebi(r.MemPeak), mem)
+			orDash(r.CurrentCPU), usage.FormatCPU(r.CPUPct), usage.FormatCPU(r.CPUMax), cpu,
+			orDash(r.CurrentMem), usage.FormatMemory(r.MemPeak), mem)
 	}
 	if err := tw.Flush(); err != nil {
 		return err
@@ -460,7 +403,7 @@ func toJSONSuggestions(rows []suggestion) []jsonSuggestion {
 			Namespace: r.Namespace, Kind: r.Kind, Workload: r.Workload, Container: r.Container,
 			Hours: r.Hours, Samples: r.Samples, First: r.First, Last: r.Last,
 			CurrentCPU: r.CurrentCPU, CurrentMem: r.CurrentMem,
-			CPUPct: milli(r.CPUPct), CPUMax: milli(r.CPUMax), MemPeak: mebi(r.MemPeak),
+			CPUPct: usage.FormatCPU(r.CPUPct), CPUMax: usage.FormatCPU(r.CPUMax), MemPeak: usage.FormatMemory(r.MemPeak),
 		}
 		if r.Enough {
 			j.SuggestCPU, j.SuggestMem = r.SuggestCPU.String(), r.SuggestMemory.String()

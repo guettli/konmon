@@ -98,6 +98,10 @@ th {
   white-space: nowrap;
   font-weight: 600;
 }
+th.plain { cursor: default; }
+.small { font-size: 12px; }
+tr.diff-row td { background: var(--bg); }
+tr.diff-row pre { max-width: calc(100vw - 64px); }
 th.sorted-asc::after { content: " ▲"; font-size: 10px; }
 th.sorted-desc::after { content: " ▼"; font-size: 10px; }
 tbody tr:hover { background: var(--hover); }

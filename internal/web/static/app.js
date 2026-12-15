@@ -142,6 +142,8 @@ function matchesSearch(values, q) {
 }
 
 function select(name, value, options, onchange) {
+  // A value from the URL which is not an option is shown as one.
+  if (value && !options.some(([v]) => v === value)) options = [...options, [value, value]];
   return el("select", { name, onchange: (e) => onchange(e.target.value) },
     options.map(([v, label]) => el("option", { value: v, selected: v === value }, label)));
 }
@@ -222,7 +224,8 @@ async function viewFindings(params) {
       { key: "name", label: "Name", value: (f) => f.name, cell: (f) => el("td", { class: "wrap" }, objectLink(f.uid, f.name)) },
       {
         key: "message", label: "Message", value: (f) => f.message,
-        cell: (f) => el("td", { class: "msg" }, f.message, f.ignored ? el("div", { class: "muted" }, "ignored: " + f.ignored) : null),
+        cell: (f) => el("td", { class: "msg" }, f.message, f.ignored ? el("div", { class: "muted" }, "ignored: " + f.ignored) : null,
+          el("div", { class: "small" }, changesBefore(f))),
       },
       { key: "firstSeen", label: "First seen", value: (f) => f.firstSeen, cell: (f) => timeCell(f.firstSeen, data.now) },
       { key: "resolved", label: "Resolved", value: (f) => f.resolved || "", cell: (f) => timeCell(f.resolved, data.now) },
@@ -310,6 +313,231 @@ async function viewObjects(params) {
       el("p", { class: "count" }, data.totalCapped ? `${data.objects.length} of more than ${data.total - 1} objects`
         : data.total > data.objects.length ? `${data.objects.length} of ${data.total} objects: narrow the type, namespace or search to see the others` : `${data.total} objects`),
       renderTable(columns, rows, p, (key, dir) => refetch({ sort: key, dir })),
+    );
+  };
+  render(params);
+}
+
+// changesBefore links to the changes in the namespace of a finding (all
+// namespaces for a cluster-scoped object) in the 30 minutes before it was
+// first seen.
+function changesBefore(f) {
+  const t = new Date(f.firstSeen).getTime();
+  const p = new URLSearchParams({ from: new Date(t - 30 * 60000).toISOString(), until: new Date(t + 60000).toISOString(), status: "1", first: "1" });
+  if (f.namespace) {
+    p.set("namespace", f.namespace);
+    p.set("cluster", "1");
+  }
+  return el("a", { href: hashFor("changes", [], p), title: "What changed in the 30 minutes before this finding was first seen: in its namespace and of cluster-scoped objects" }, "changes before");
+}
+
+function pathsCell(c) {
+  if (c.first) return el("td", { class: "muted" }, "first stored revision");
+  if (c.previousPruned) return el("td", { class: "muted" }, "the revision before is pruned (--retention)");
+  if (!c.paths || c.paths.length === 0) return el("td", { class: "muted" }, "metadata only");
+  const shown = c.paths.slice(0, 4);
+  return el("td", { class: "msg mono", title: c.paths.join("\n") }, shown.join(", "), c.paths.length > 4 ? ` +${c.paths.length - 4}` : "");
+}
+
+async function viewChanges(params) {
+  const token = routing;
+  const types = await resources();
+  const get = (k) => params.get(k) || "";
+  const since = get("since") || (get("from") ? "" : "24h");
+  const qs = new URLSearchParams({ limit: "200" });
+  for (const k of ["resource", "namespace", "q", "from", "until", "status", "first", "cluster"]) if (get(k)) qs.set(k, get(k));
+  if (since) qs.set("since", since);
+  const refetch = (u) => { setParams(u, () => {}); route(); };
+  let data = await api("/api/changes?" + qs);
+  if (token !== routing) return;
+  const rows = [...data.changes];
+  const body = el("tbody", {});
+  const more = el("div", {});
+  const count = el("p", { class: "count" });
+  const addRows = (list) => {
+    for (const c of list) {
+      const tr = el("tr", { class: c.statusOnly ? "resolved" : "" },
+        el("td", { class: "nowrap", title: new Date(c.observedAt).toISOString() }, new Date(c.observedAt).toLocaleString(), el("div", { class: "muted" }, ago(c.observedAt))),
+        el("td", { class: "wrap" }, c.resource),
+        el("td", { class: "nowrap" }, c.namespace || ""),
+        el("td", { class: "wrap" }, objectLink(c.uid, c.name), c.deletedAt ? el("div", { class: "muted" }, "deleted") : null),
+        pathsCell(c),
+        el("td", {}, c.first ? null : el("button", { onclick: async (e) => {
+          const next = tr.nextSibling;
+          if (next && next.classList.contains("diff-row")) { next.remove(); return; }
+          const cell = el("td", { colspan: "6" }, el("p", { class: "muted" }, "Loading…"));
+          tr.after(el("tr", { class: "diff-row" }, cell));
+          try {
+            const rev = await api(`/api/objects/${encodeURIComponent(c.uid)}/revisions/${encodeURIComponent(c.resourceVersion)}`);
+            fill(cell, rev.diff ? diffPre(rev.diff) : el("p", { class: "muted" }, "No change besides metadata."));
+          } catch (err) {
+            fill(cell, el("p", { class: "error" }, err.message));
+          }
+        } }, "diff")),
+      );
+      body.append(tr);
+    }
+  };
+  const renderMore = () => {
+    fill(count, `${rows.length} changes`, data.partial && data.next ? ` (stopped after reading ${data.scanned} revisions: most were filtered out; load more to go on)` : "");
+    fill(more, data.next ? el("button", { onclick: async (e) => {
+      e.target.disabled = true;
+      e.target.textContent = "Loading…";
+      const q2 = new URLSearchParams(qs);
+      q2.set("before", data.next);
+      try {
+        data = await api("/api/changes?" + q2);
+      } catch (err) {
+        fill(more, el("p", { class: "error" }, err.message));
+        return;
+      }
+      rows.push(...data.changes);
+      addRows(data.changes);
+      renderMore();
+    } }, "Load more") : null);
+  };
+  addRows(rows);
+  renderMore();
+  const from = get("from"), until = get("until");
+  show(
+    el("h1", {}, "Changes"),
+    from ? el("p", {}, `From ${new Date(from).toLocaleString()}`, until ? ` until ${new Date(until).toLocaleString()}` : "", " ",
+      el("a", { href: hashFor("changes", [], new URLSearchParams()) }, "clear")) : null,
+    el("div", { class: "controls" },
+      from ? null : el("label", {}, "Last", select("since", since, [["1h", "hour"], ["6h", "6 hours"], ["24h", "day"], ["168h", "7 days"], ["720h", "30 days"]], (v) => refetch({ since: v }))),
+      el("label", {}, "Type", select("resource", get("resource"),
+        [["", "all"], ...types.filter((t) => t.objects > 0).map((t) => [t.resource, t.resource])], (v) => refetch({ resource: v }))),
+      el("label", {}, "Namespace", el("input", { type: "text", value: get("namespace"), placeholder: "all", onchange: (e) => refetch({ namespace: e.target.value.trim() }) })),
+      searchBox(get("q"), "Search name, namespace, kind", (v) => refetch({ q: v })),
+      get("namespace") ? el("label", { title: "Also changes of cluster-scoped objects: Nodes, CRDs, ClusterRoles, webhooks" },
+        el("input", { type: "checkbox", checked: get("cluster") === "1", onchange: (e) => refetch({ cluster: e.target.checked }) }), "cluster-scoped") : null,
+      el("label", { title: "Changes of status only, e.g. heartbeats and timestamps" },
+        el("input", { type: "checkbox", checked: get("status") === "1", onchange: (e) => refetch({ status: e.target.checked }) }), "status-only changes"),
+      el("label", { title: "The first revision konmon stored of an object: not a change" },
+        el("input", { type: "checkbox", checked: get("first") === "1", onchange: (e) => refetch({ first: e.target.checked }) }), "first revisions"),
+    ),
+    count,
+    el("div", { class: "table-wrap" }, el("table", {},
+      el("thead", {}, el("tr", {}, ["Time", "Resource", "Namespace", "Name", "Changed fields", ""].map((h) => el("th", { class: "plain" }, h)))),
+      body)),
+    more,
+  );
+}
+
+function cores(v) {
+  if (v === undefined || v === null || v < 0) return "";
+  return v >= 1 ? `${+v.toFixed(2)}` : `${Math.round(v * 1000)}m`;
+}
+
+function bytes(v) {
+  if (v === undefined || v === null || v < 0) return "";
+  const gi = v / 2 ** 30;
+  return gi >= 1 ? `${+gi.toFixed(1)}Gi` : `${Math.ceil(v / 2 ** 20)}Mi`;
+}
+
+// savings: what the suggestion frees (positive) or adds (negative) for all
+// replicas; undefined without a request or a suggestion.
+function savings(c, req, sug) {
+  if (!c.enough || req < 0 || sug < 0) return undefined;
+  return (req - sug) * c.replicas;
+}
+
+async function viewResources(params) {
+  const token = routing;
+  const since = params.get("since") || "168h", minHours = params.get("minHours") || "24";
+  const data = await api(`/api/usage?since=${encodeURIComponent(since)}&minHours=${encodeURIComponent(minHours)}`);
+  if (token !== routing) return;
+  const all = data.containers.map((c) => ({
+    ...c,
+    cpuSave: savings(c, c.cpuRequestCores, c.suggestCpuCores),
+    memSave: savings(c, c.memoryRequestBytes, c.suggestMemoryBytes),
+    _class: c.enough ? "" : "resolved",
+  }));
+  const refetch = (u) => { setParams(u, () => {}); route(); };
+  const render = (p) => {
+    const ns = p.get("namespace") || "", q = p.get("q") || "";
+    const update = (u) => setParams(u, render);
+    // Per namespace, for all Pods: requested, used and freed, each only
+    // over containers which run all the time (no Jobs, no init containers)
+    // and have a request of that resource.
+    const byNs = new Map();
+    for (const c of all) {
+      const n = byNs.get(c.namespace) || { namespace: c.namespace, containers: 0, cpuReq: 0, cpuUse: 0, memReq: 0, memUse: 0, cpuSave: 0, memSave: 0, noRequest: 0 };
+      n.containers++;
+      if (c.cpuRequestCores < 0 || c.memoryRequestBytes < 0) n.noRequest++;
+      byNs.set(c.namespace, n);
+      if (c.batch || c.init) continue;
+      if (c.cpuRequestCores >= 0) {
+        n.cpuReq += c.cpuRequestCores * c.replicas;
+        n.cpuUse += c.cpuPercentile * c.replicas;
+        n.cpuSave += c.cpuSave || 0;
+      }
+      if (c.memoryRequestBytes >= 0) {
+        n.memReq += c.memoryRequestBytes * c.replicas;
+        n.memUse += c.memoryPeak * c.replicas;
+        n.memSave += c.memSave || 0;
+      }
+    }
+    const signed = (v, f) => (v === undefined ? "" : v < 0 ? "+" + f(-v) : f(v));
+    const nsColumns = [
+      { key: "namespace", label: "Namespace", value: (n) => n.namespace,
+        cell: (n) => el("td", {}, el("a", { href: "#", onclick: (e) => { e.preventDefault(); update({ namespace: n.namespace }); } }, n.namespace)) },
+      { key: "containers", label: "Containers", value: (n) => n.containers },
+      { key: "noRequest", label: "Without request", value: (n) => n.noRequest },
+      { key: "cpuReq", label: "CPU requested", value: (n) => n.cpuReq, cell: (n) => el("td", {}, cores(n.cpuReq)) },
+      { key: "cpuUse", label: "CPU used", value: (n) => n.cpuUse, cell: (n) => el("td", { title: "Sum of the per-Pod p95 × Pods" }, cores(n.cpuUse)) },
+      { key: "cpuSave", label: "CPU freed", value: (n) => n.cpuSave, cell: (n) => el("td", { title: "+ means more is needed" }, signed(n.cpuSave, cores)) },
+      { key: "memReq", label: "Memory requested", value: (n) => n.memReq, cell: (n) => el("td", {}, bytes(n.memReq)) },
+      { key: "memUse", label: "Memory used", value: (n) => n.memUse, cell: (n) => el("td", { title: "Sum of the per-Pod peaks × Pods" }, bytes(n.memUse)) },
+      { key: "memSave", label: "Memory freed", value: (n) => n.memSave, cell: (n) => el("td", { title: "+ means more is needed" }, signed(n.memSave, bytes)) },
+    ];
+    const rows = all.filter((c) => (!ns || c.namespace === ns) && matchesSearch([c.namespace, c.kind, c.workload, c.container], q));
+    const columns = [
+      { key: "namespace", label: "Namespace", value: (c) => c.namespace, cls: "nowrap" },
+      { key: "workload", label: "Workload", value: (c) => `${c.kind}/${c.workload}`,
+        cell: (c) => el("td", { class: "wrap" }, objectLink(c.uid, `${c.kind}/${c.workload}`),
+          el("div", { class: "muted" }, `${c.sidecar ? "sidecar" : c.init ? "init container" : "container"} ${c.container}`,
+            c.template ? `, template of ${c.template}` : "", c.requestFromLimit ? ", request = limit" : "")) },
+      { key: "replicas", label: "Pods", value: (c) => c.replicas },
+      { key: "hours", label: "Data", value: (c) => c.hours,
+        cell: (c) => el("td", { class: "nowrap", title: (c.batch ? "Hours with runs; the span from the first to the last run counts. " : "") + (c.enough ? "" : `Less than ${data.minHours}h: no suggestion`) },
+          c.batch ? `${c.hours}h in ${Math.round(c.spanHours)}h` : `${c.hours}h`) },
+      { key: "cpuReq", label: "CPU req", value: (c) => c.cpuRequestCores, cell: (c) => el("td", {}, c.cpuRequest || (c.cpuRequestCores >= 0 ? `${cores(c.cpuRequestCores)} (limit)` : "-")) },
+      { key: "cpuUse", label: "CPU p95 / max", value: (c) => c.cpuPercentile, cell: (c) => el("td", { class: "nowrap" }, `${cores(c.cpuPercentile)} / ${cores(c.cpuMax)}`) },
+      { key: "cpuSug", label: "→ CPU", value: (c) => c.suggestCpuCores, cell: (c) => el("td", {}, c.suggestCpu || "") },
+      { key: "memReq", label: "Mem req", value: (c) => c.memoryRequestBytes, cell: (c) => el("td", {}, c.memoryRequest || (c.memoryRequestBytes >= 0 ? `${bytes(c.memoryRequestBytes)} (limit)` : "-")) },
+      { key: "memUse", label: "Mem peak", value: (c) => c.memoryPeak, cell: (c) => el("td", {}, bytes(c.memoryPeak)) },
+      { key: "memSug", label: "→ Mem", value: (c) => c.suggestMemoryBytes, cell: (c) => el("td", {}, c.suggestMemory || "") },
+      { key: "cpuSave", label: "CPU freed", value: (c) => c.cpuSave, cell: (c) => el("td", { title: "(request - suggestion) × Pods; + means more is needed" }, signed(c.cpuSave, cores)) },
+      { key: "memSave", label: "Mem freed", value: (c) => c.memSave, cell: (c) => el("td", { title: "(request - suggestion) × Pods; + means more is needed" }, signed(c.memSave, bytes)) },
+      { key: "command", label: "Command", value: (c) => c.command || "",
+        cell: (c) => el("td", {}, c.command ? el("button", { title: c.command, onclick: async (e) => {
+          try {
+            await navigator.clipboard.writeText(c.command);
+            e.target.textContent = "copied";
+          } catch {
+            window.prompt("Copy the command:", c.command);
+          }
+        } }, "copy kubectl")
+          : c.aboveLimit ? el("span", { class: "muted", title: "A suggested request is above the container's limit: change the limit too" }, "above limit")
+          : c.enough && c.kind === "Rollout" ? el("span", { class: "muted", title: "kubectl set resources cannot change a Rollout: edit its pod template" }, "edit the Rollout")
+          : c.enough && c.kind === "Job" ? el("span", { class: "muted", title: "The pod template of a Job cannot be changed: change what creates it" }, "Job") : "") },
+    ];
+    show(
+      el("h1", {}, "Resources"),
+      el("p", { class: "muted" }, "Observed use per Pod from the metrics API, suggested requests like ",
+        el("span", { class: "mono" }, "konmon suggest-requests"),
+        `: CPU = p95 of the hourly averages, memory = peak + 15%. Containers with less than ${data.minHours}h of data get no suggestion. Lowering memory to the peak can cause OOM kills when the load grows; CPU averages hide short spikes.`),
+      el("div", { class: "controls" },
+        el("label", {}, "Usage of the last", select("since", since, [["24h", "day"], ["168h", "7 days"], ["720h", "30 days"]], (v) => refetch({ since: v }))),
+        el("label", {}, "Data needed", select("minHours", minHours, [["1", "1h"], ["24", "24h"], ["168", "7 days"]], (v) => refetch({ minHours: v }))),
+        ns ? el("span", {}, `Namespace ${ns} `, el("a", { href: "#", onclick: (e) => { e.preventDefault(); update({ namespace: null }); } }, "all namespaces")) : null,
+        searchBox(q, "Search workload, container", (v) => update({ q: v })),
+      ),
+      all.length === 0 ? el("p", { class: "muted" }, "No usage recorded: konmon run samples the metrics API (metrics-server) once a minute.") : null,
+      ns ? null : [el("h2", {}, "Namespaces"), localTable(nsColumns, [...byNs.values()], "cpuSave", "desc")],
+      el("h2", {}, `Containers (${rows.length})`),
+      renderTable(columns, rows, p, (key, dir) => update({ sort: key, dir })),
     );
   };
   render(params);
@@ -485,6 +713,8 @@ async function route() {
     const { view, args, params } = parseHash();
     for (const a of document.querySelectorAll("nav a")) a.classList.toggle("active", a.dataset.nav === view || (view === "object" && a.dataset.nav === "objects"));
     if (view === "objects") await viewObjects(params);
+    else if (view === "changes") await viewChanges(params);
+    else if (view === "resources") await viewResources(params);
     else if (view === "types") await viewTypes(params);
     else if (view === "object") await viewObject(args, params);
     else await viewFindings(params);

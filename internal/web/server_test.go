@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"github.com/guettli/konmon/internal/checks"
 	"github.com/guettli/konmon/internal/config"
 	"github.com/guettli/konmon/internal/store"
+	"github.com/guettli/konmon/internal/usage"
 )
 
 var t0 = time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
@@ -249,5 +251,227 @@ func TestGuard(t *testing.T) {
 	}
 	if !IsLoopbackAddr(&net.TCPAddr{IP: net.IPv6loopback}) || IsLoopbackAddr(&net.TCPAddr{IP: net.IPv4zero}) {
 		t.Error("IsLoopbackAddr")
+	}
+}
+
+func TestChanges(t *testing.T) {
+	s := testServer(t)
+	h := s.Handler()
+	type resp struct {
+		Changes []Change
+		Next    string
+	}
+	var all resp
+	get(t, h, "/api/changes?since=24h&first=1&status=1", &all)
+	if len(all.Changes) != 2 || all.Changes[0].ResourceVersion != "2" || !all.Changes[1].First ||
+		!slices.Equal(all.Changes[0].Paths, []string{"spec.replicas"}) || all.Changes[0].StatusOnly || all.Next != "" {
+		t.Fatalf("changes: %+v", all)
+	}
+	var changes resp
+	get(t, h, "/api/changes?since=24h", &changes)
+	if len(changes.Changes) != 1 || changes.Changes[0].First {
+		t.Errorf("without first revisions: %+v", changes)
+	}
+	var page resp
+	get(t, h, "/api/changes?since=24h&first=1&limit=1", &page)
+	if len(page.Changes) != 1 || page.Next == "" {
+		t.Fatalf("page 1: %+v", page)
+	}
+	get(t, h, "/api/changes?since=24h&first=1&limit=1&before="+page.Next, &page)
+	if len(page.Changes) != 1 || !page.Changes[0].First {
+		t.Errorf("page 2: %+v", page)
+	}
+	get(t, h, "/api/changes?first=1&from=2026-10-24T12:00:30Z&until=2026-10-24T12:02:00Z", &page)
+	if len(page.Changes) != 1 || page.Changes[0].ResourceVersion != "2" {
+		t.Errorf("from/until: %+v", page)
+	}
+	get(t, h, "/api/changes?since=24h&first=1&namespace=other", &page)
+	if len(page.Changes) != 0 {
+		t.Errorf("namespace: %+v", page)
+	}
+	for _, bad := range []string{"since=x", "from=yesterday", "before=1"} {
+		if rec := get(t, h, "/api/changes?"+bad, nil); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: %d", bad, rec.Code)
+		}
+	}
+}
+
+func TestChangedPaths(t *testing.T) {
+	a := `{"metadata":{"resourceVersion":"1","labels":{"a":"1"}},"spec":{"x":1,"list":[1]},"status":{"t":"1"}}`
+	b := `{"metadata":{"resourceVersion":"2","labels":{"a":"2"}},"spec":{"x":1,"list":[2]},"status":{"t":"2","new":true}}`
+	paths, statusOnly := changedPaths([]byte(a), []byte(b))
+	if !slices.Equal(paths, []string{"metadata.labels.a", "spec.list", "status.new", "status.t"}) || statusOnly {
+		t.Errorf("got %v %v", paths, statusOnly)
+	}
+	c := `{"metadata":{"resourceVersion":"3","labels":{"a":"2"}},"spec":{"x":1,"list":[2]},"status":{"t":"3"}}`
+	paths, statusOnly = changedPaths([]byte(b), []byte(c))
+	if !slices.Equal(paths, []string{"status.new", "status.t"}) || !statusOnly {
+		t.Errorf("status only: got %v %v", paths, statusOnly)
+	}
+	if paths, noise := changedPaths([]byte(c), []byte(c)); len(paths) != 0 || !noise {
+		t.Errorf("only noisy metadata is noise: %v %v", paths, noise)
+	}
+}
+
+func TestUsage(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "konmon.db")
+	st, err := store.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := store.ObjectRef{GVR: deployGVR, Kind: "Deployment", Namespace: "shop", Name: "web", UID: "uid-web"}
+	web := `{"spec":{"replicas":3,"template":{"spec":{"containers":[{"name":"app","resources":{"requests":{"cpu":"500m","memory":"1Gi"},"limits":{"memory":"2Gi"}}}]}}}}`
+	err = st.Update(ctx, func(tx *store.Tx) error {
+		if _, err := tx.UpsertObject(ref, "1", "h1", []byte(web), false, t0); err != nil {
+			return err
+		}
+		rollout := store.ObjectRef{GVR: usage.WorkloadResources["Rollout"], Kind: "Rollout", Namespace: "shop", Name: "ro", UID: "uid-ro"}
+		if _, err := tx.UpsertObject(rollout, "1", "h", []byte(`{"spec":{"replicas":2,"workloadRef":{"kind":"Deployment","name":"web"}}}`), false, t0); err != nil {
+			return err
+		}
+		small := store.ObjectRef{GVR: deployGVR, Kind: "Deployment", Namespace: "shop", Name: "small", UID: "uid-small"}
+		if _, err := tx.UpsertObject(small, "1", "h", []byte(`{"spec":{"template":{"spec":{"containers":[{"name":"app","resources":{"limits":{"memory":"50Mi"}}}]}}}}`), false, t0); err != nil {
+			return err
+		}
+		for h := range 30 {
+			samples := []usage.Sample{
+				{Key: usage.Key{Namespace: "shop", Kind: "Deployment", Workload: "web", Container: "app"}, CPU: 0.1, Memory: 100 << 20},
+				{Key: usage.Key{Namespace: "shop", Kind: "Pod", Workload: "debug", Container: "sh"}, CPU: 0.01, Memory: 10 << 20},
+				{Key: usage.Key{Namespace: "shop", Kind: "Rollout", Workload: "ro", Container: "app"}, CPU: 0.2, Memory: 10 << 20},
+				{Key: usage.Key{Namespace: "shop", Kind: "Deployment", Workload: "small", Container: "app"}, CPU: 0.01, Memory: 100 << 20},
+			}
+			if h < 2 {
+				samples = append(samples, usage.Sample{Key: usage.Key{Namespace: "shop", Kind: "Deployment", Workload: "new", Container: "app"}, CPU: 0.1, Memory: 1 << 20})
+			}
+			if err := tx.AddUsage(t0.Add(time.Duration(h)*time.Hour), samples); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{Store: st, Now: func() time.Time { return t0.Add(30 * time.Hour) }}
+	t.Cleanup(func() { _ = st.Close() })
+	var resp struct{ Containers []ContainerUsage }
+	get(t, s.Handler(), "/api/usage", &resp)
+	if len(resp.Containers) != 5 {
+		t.Fatalf("got %+v", resp.Containers)
+	}
+	byName := map[string]ContainerUsage{}
+	for _, c := range resp.Containers {
+		byName[c.Workload] = c
+	}
+	w := byName["web"]
+	if w.UID != "uid-web" || w.Replicas != 3 || w.CPURequest != "500m" || w.SuggestCPU != "100m" || w.SuggestMemory != "115Mi" ||
+		w.CPURequestCores != 0.5 || w.AboveLimit ||
+		w.Command != "kubectl -n shop set resources deployments/web -c app --requests=cpu=100m,memory=115Mi" {
+		t.Errorf("web: %+v", w)
+	}
+	if d := byName["debug"]; d.Command != "" || d.SuggestCPU != "10m" || d.UID != "" {
+		t.Errorf("a bare Pod gets no command: %+v", d)
+	}
+	if n := byName["new"]; n.Enough || n.SuggestCPU != "" || n.Command != "" {
+		t.Errorf("too little data: %+v", n)
+	}
+	if ro := byName["ro"]; ro.Template != "Deployment/web" || ro.CPURequest != "500m" || ro.Replicas != 2 || ro.Command != "" || ro.SuggestCPU != "200m" {
+		t.Errorf("Rollout with workloadRef: %+v", ro)
+	}
+	if sm := byName["small"]; !sm.AboveLimit || sm.Command != "" || !sm.RequestFromLimit || sm.MemoryRequestBytes != 50<<20 {
+		t.Errorf("above the limit, request from the limit: %+v", sm)
+	}
+	var shopOnly struct{ Containers []ContainerUsage }
+	get(t, s.Handler(), "/api/usage?namespace=other", &shopOnly)
+	if len(shopOnly.Containers) != 0 {
+		t.Errorf("namespace filter: %+v", shopOnly.Containers)
+	}
+	if rec := get(t, s.Handler(), "/api/usage?since=0s", nil); rec.Code != http.StatusBadRequest {
+		t.Errorf("since=0: %d", rec.Code)
+	}
+}
+
+// TestChangesPaging: pages fill in the middle of batches, filters drop
+// rows, and no row is lost or repeated.
+func TestChangesPaging(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "konmon.db")
+	st, err := store.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ref := store.ObjectRef{GVR: deployGVR, Kind: "Deployment", Namespace: "shop", Name: "web", UID: "uid-web"}
+	// 1 first revision, then 30 changes: every third one of spec, the
+	// others of status only.
+	err = st.Update(ctx, func(tx *store.Tx) error {
+		for i := range 31 {
+			// spec.n changes every third time, status.n every time.
+			obj := `{"metadata":{"name":"web"},"spec":{"n":` + strconv.Itoa(i/3*3) + `},"status":{"n":` + strconv.Itoa(i) + `}}`
+			if _, err := tx.UpsertObject(ref, strconv.Itoa(i), "h"+strconv.Itoa(i), []byte(obj), true, t0.Add(time.Duration(i)*time.Minute)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := (&Server{Store: st, Now: func() time.Time { return t0.Add(time.Hour) }}).Handler()
+	collect := func(query string, limit int) []string {
+		var rvs []string
+		next := ""
+		for range 100 {
+			var page changePage
+			u := "/api/changes?since=24h&limit=" + strconv.Itoa(limit) + query
+			if next != "" {
+				u += "&before=" + next
+			}
+			get(t, h, u, &page)
+			for _, c := range page.Changes {
+				rvs = append(rvs, c.ResourceVersion)
+			}
+			if page.Next == "" {
+				return rvs
+			}
+			next = page.Next
+		}
+		t.Fatal("no end")
+		return nil
+	}
+	all := collect("&status=1&first=1", 1000)
+	if len(all) != 31 || all[0] != "30" || all[30] != "0" {
+		t.Fatalf("all: %v", all)
+	}
+	for _, limit := range []int{1, 2, 3, 7} {
+		if got := collect("&status=1&first=1", limit); !slices.Equal(got, all) {
+			t.Errorf("limit %d: %v", limit, got)
+		}
+	}
+	spec := collect("", 1000)
+	if !slices.Equal(spec, []string{"30", "27", "24", "21", "18", "15", "12", "9", "6", "3"}) {
+		t.Errorf("spec changes: %v", spec)
+	}
+	for _, limit := range []int{1, 4} {
+		if got := collect("", limit); !slices.Equal(got, spec) {
+			t.Errorf("spec, limit %d: %v", limit, got)
+		}
+	}
+
+	// After pruning, the oldest kept revision is a change whose previous
+	// revision is gone, not the first one.
+	err = st.Update(ctx, func(tx *store.Tx) error {
+		_, err := tx.Prune(t0.Add(9*time.Minute + 30*time.Second))
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var page changePage
+	get(t, h, "/api/changes?since=24h&limit=1000&status=1&first=1", &page)
+	last := page.Changes[len(page.Changes)-1]
+	if len(page.Changes) != 21 || last.ResourceVersion != "10" || last.First || !last.PreviousPruned {
+		t.Errorf("after pruning: %d changes, last %+v", len(page.Changes), last)
 	}
 }
