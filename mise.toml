@@ -73,7 +73,7 @@ run = [
   "cd checks && npx --no-install tsc -p .",
   "cd examples && npx --no-install tsc -p .",
   "node --check internal/web/static/app.js",
-  "npx --no-install prettier --check 'checks/*.ts' 'examples/*.ts' 'internal/web/static/*'",
+  "npx --no-install prettier --check 'checks/*.ts' 'examples/*.ts' 'internal/web/static/*.{js,css,html}'",
 ]
 
 [tasks.fmt]
@@ -81,5 +81,5 @@ description = "Format Go, TypeScript and the web UI"
 depends = ["node_modules"]
 run = [
   "$GO_TOOL golangci-lint fmt",
-  "npx --no-install prettier --write 'checks/*.ts' 'examples/*.ts' 'internal/web/static/*'",
+  "npx --no-install prettier --write 'checks/*.ts' 'examples/*.ts' 'internal/web/static/*.{js,css,html}'",
 ]
