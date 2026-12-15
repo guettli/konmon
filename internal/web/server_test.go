@@ -742,3 +742,25 @@ func TestCompareAndAt(t *testing.T) {
 		t.Errorf("last write: %v", sum.LastWrite)
 	}
 }
+
+func TestServiceSelector(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "konmon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	svc := store.ObjectRef{GVR: schema.GroupVersionResource{Version: "v1", Resource: "services"}, Kind: "Service", Namespace: "shop", Name: "web", UID: "uid-svc"}
+	err = st.Update(ctx, func(tx *store.Tx) error {
+		_, err := tx.UpsertObject(svc, "1", "h", []byte(`{"metadata":{"labels":{"team":"a"}},"spec":{"selector":{"app":"web","tier":"fe"}}}`), false, t0)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d objectDetail
+	get(t, (&Server{Store: st}).Handler(), "/api/objects/uid-svc", &d)
+	if d.Selector != "app=web,tier=fe" || d.Labels["team"] != "a" {
+		t.Errorf("got %+v", d)
+	}
+}

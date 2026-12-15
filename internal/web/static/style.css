@@ -143,3 +143,5 @@ ul.objects { margin: 0; padding-left: 20px; }
 .rules pre { margin: 4px 0; }
 tr.problem td:first-child { box-shadow: inset 3px 0 0 var(--warn); }
 .stale { background: var(--del); color: var(--fg); padding: 6px 16px; border-bottom: 1px solid var(--line); }
+details.commands { margin: 14px 0; }
+details.commands code { font-size: 12px; }

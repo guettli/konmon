@@ -890,6 +890,71 @@ function diffPre(text) {
   return pre;
 }
 
+const kindOfResource = Object.fromEntries(Object.entries(workloadResource).map(([k, v]) => [v, k]));
+
+// copyButton copies text to the clipboard, or shows it to copy by hand.
+function copyButton(text, label) {
+  return el("button", { title: text, onclick: async (e) => {
+    try { await navigator.clipboard.writeText(text); e.target.textContent = "copied"; } catch { window.prompt("Copy:", text); }
+  } }, label || "copy");
+}
+
+// kubectlCommands for an object: to look at it live in the cluster.
+function kubectlCommands(o) {
+  const ns = o.namespace ? ` -n ${o.namespace}` : "";
+  const ref = `${o.resource}/${o.name}`;
+  const cmds = [`kubectl get${ns} ${ref} -o yaml`, `kubectl describe${ns} ${ref}`, `kubectl events${ns} --for ${o.kind.toLowerCase()}/${o.name}`];
+  if (o.resource === "pods") cmds.push(`kubectl logs${ns} ${o.name} --all-containers --prefix`, `kubectl logs${ns} ${o.name} --all-containers --prefix --previous`);
+  if (kindOfResource[o.resource]) cmds.push(`kubectl logs${ns} ${o.kind.toLowerCase()}/${o.name} --all-containers --prefix`);
+  return el("ul", { class: "objects" }, cmds.map((c) => el("li", {}, el("code", {}, c), " ", copyButton(c))));
+}
+
+// workloadPods shows the Pods of a workload (by owner) or of a Service
+// (by its selector), the open findings of the workload and its Pods, and
+// the usage of its containers; null for other objects.
+function workloadPods(o) {
+  const kind = kindOfResource[o.resource];
+  let query;
+  if (kind && !o.deletedAt) query = new URLSearchParams({ namespace: o.namespace, owner: `${kind}/${o.name}` });
+  else if (o.resource === "services" && o.selector) query = new URLSearchParams({ namespace: o.namespace, selector: o.selector });
+  else return null;
+  const box = el("div", {}, el("p", { class: "muted" }, "Loading…"));
+  Promise.all([api("/api/pods?" + query), api("/api/findings"), kind ? api(`/api/usage?namespace=${encodeURIComponent(o.namespace)}`) : null]).then(([pods, findings, usage]) => {
+    const uids = new Set([o.uid, ...pods.map((p) => p.uid)]);
+    const mine = findings.findings.filter((f) => uids.has(f.uid));
+    const containers = usage ? usage.containers.filter((c) => c.kind === kind && c.workload === o.name) : [];
+    fill(box,
+      el("h2", {}, `Pods (${pods.length})`, o.selector ? el("span", { class: "muted" }, ` selected by ${o.selector}`) : null),
+      pods.length ? localTable([
+        { key: "name", label: "Pod", value: (x) => x.name, cell: (x) => el("td", { class: "wrap" }, objectLink(x.uid, x.name)) },
+        { key: "status", label: "Status", value: (x) => x.status },
+        { key: "ready", label: "Ready", value: (x) => x.ready, cell: (x) => el("td", {}, `${x.ready}/${x.containers}`) },
+        { key: "restarts", label: "Restarts", value: (x) => x.restarts },
+        { key: "last", label: "Last termination", value: (x) => x.lastTerminatedAt || "",
+          cell: (x) => el("td", {}, x.lastTermination || "", x.lastTerminatedAt ? el("div", { class: "muted" }, ago(x.lastTerminatedAt)) : null) },
+        { key: "node", label: "Node", value: (x) => x.node || "" },
+        { key: "createdAt", label: "Age", value: (x) => x.createdAt || "", cell: (x) => timeCell(x.createdAt) },
+      ], pods, "name") : el("p", { class: "muted" }, "No Pod stored."),
+      el("h2", {}, `Open findings of it and its Pods (${mine.length})`),
+      mine.length ? localTable([
+        { key: "level", label: "Level", value: (f) => f.level, sortValue: (f) => LEVEL_RANK[f.level], cell: (f) => el("td", {}, levelSpan(f.level)) },
+        { key: "name", label: "Object", value: (f) => f.name, cell: (f) => el("td", { class: "wrap" }, objectLink(f.uid, f.name)) },
+        { key: "check", label: "Check", value: (f) => f.check },
+        { key: "message", label: "Message", value: (f) => f.message, cls: "msg" },
+      ], mine, "level") : el("p", { class: "muted" }, "None."),
+      kind ? [el("h2", {}, "Resources"), containers.length ? localTable([
+        { key: "container", label: "Container", value: (c) => c.container },
+        { key: "cpu", label: "CPU req / p95 / → ", value: (c) => c.cpuPercentile,
+          cell: (c) => el("td", { title: c.enough ? "" : "Too little data for a suggestion" }, `${c.cpuRequest || "-"} / ${cores(c.cpuPercentile)} / ${c.suggestCpu || "–"}`) },
+        { key: "mem", label: "Memory req / peak / →", value: (c) => c.memoryPeak,
+          cell: (c) => el("td", { title: c.enough ? "" : "Too little data for a suggestion" }, `${c.memoryRequest || "-"} / ${bytes(c.memoryPeak)} / ${c.suggestMemory || "–"}`) },
+        { key: "cmd", label: "", value: (c) => c.command || "", cell: (c) => el("td", {}, c.command ? copyButton(c.command, "copy kubectl") : "") },
+      ], containers, "container") : el("p", { class: "muted" }, "No usage recorded (konmon run samples the metrics API).")] : null,
+    );
+  }).catch((err) => fill(box, el("p", { class: "error" }, err.message)));
+  return box;
+}
+
 async function viewObject(args, params) {
   const uid = args[0];
   const token = routing;
@@ -897,6 +962,8 @@ async function viewObject(args, params) {
   if (token !== routing) return;
   const findingRows = o.findings.map((f) => ({ ...f, _class: f.resolved ? "resolved" : "" }));
   const relatedBox = el("div", {}, el("p", { class: "muted" }, "Loading…"));
+  const podsBox = workloadPods(o);
+  const commands = kubectlCommands(o);
   const nodeBox = o.resource === "nodes" && !o.deletedAt ? el("div", {}, el("p", { class: "muted" }, "Loading…")) : null;
   if (nodeBox) {
     api(`/api/nodes/${encodeURIComponent(o.name)}`).then((n) => {
@@ -1001,6 +1068,8 @@ async function viewObject(args, params) {
       o.deletedAt ? [el("dt", {}, "Deleted"), el("dd", { title: o.deletedAt }, ago(o.deletedAt))] : null,
     ),
     nodeBox ? [el("h2", {}, "Node"), nodeBox] : null,
+    podsBox,
+    el("details", { class: "commands" }, el("summary", {}, "kubectl commands"), commands),
     el("h2", {}, `Findings (${o.findings.length})`),
     o.findings.length ? localTable([
       { key: "level", label: "Level", value: (f) => f.level, sortValue: (f) => LEVEL_RANK[f.level], cell: (f) => el("td", {}, levelSpan(f.level)) },
