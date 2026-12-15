@@ -71,7 +71,8 @@ header {
 }
 nav {
   display: flex;
-  gap: 14px;
+  flex-wrap: wrap;
+  gap: 4px 14px;
 }
 nav a.active {
   font-weight: 600;
@@ -340,4 +341,24 @@ ul.plain li {
 }
 table.compact td {
   padding: 2px 6px;
+}
+
+nav .group {
+  display: inline-flex;
+  gap: 12px;
+}
+nav .group + .group {
+  border-left: 1px solid var(--line);
+  padding-left: 12px;
+}
+.scope {
+  border: 1px solid var(--link);
+  border-radius: 12px;
+  padding: 0 4px 0 10px;
+  font-size: 13px;
+}
+.scope button {
+  border: none;
+  background: none;
+  padding: 0 4px;
 }

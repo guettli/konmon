@@ -53,6 +53,8 @@ function setParams(updates, rerender) {
     else r.params.set(k, v === true ? "1" : v);
   }
   history.replaceState(null, "", hashFor(r.view, r.args, r.params));
+  // A namespace chosen on the page is the scope now.
+  if ("namespace" in updates) updateScope(r.view, r.params);
   rerender(r.params);
 }
 
@@ -3161,6 +3163,46 @@ async function refreshSummary() {
   }
 }
 
+// The namespace scope: the namespace of the last page which has a
+// namespace filter. The nav links carry it to the other such pages, so a
+// namespace picked on Pods stays on Events and Changes.
+const scopedViews = new Set(["findings", "pods", "events", "changes", "resources", "volumes", "objects"]);
+let scope = "";
+
+function updateScope(view, params) {
+  if (scopedViews.has(view)) scope = params.get("namespace") || "";
+  for (const a of document.querySelectorAll("nav a")) {
+    const v = a.dataset.nav;
+    a.href = hashFor(v, [], new URLSearchParams(scope && scopedViews.has(v) ? { namespace: scope } : {}));
+  }
+  const chip = document.getElementById("scope");
+  chip.hidden = !scope;
+  fill(
+    chip,
+    scope
+      ? [
+          "namespace ",
+          el("strong", {}, scope),
+          el(
+            "button",
+            {
+              title: "Show all namespaces",
+              onclick: () => {
+                scope = "";
+                const r = parseHash();
+                if (scopedViews.has(r.view) && r.params.get("namespace")) {
+                  r.params.delete("namespace");
+                  location.hash = hashFor(r.view, r.args, r.params);
+                } else updateScope(r.view, r.params);
+              },
+            },
+            "×",
+          ),
+        ]
+      : [],
+  );
+}
+
 let routing = 0;
 async function route() {
   const id = ++routing;
@@ -3168,6 +3210,7 @@ async function route() {
     const { view, args, params } = parseHash();
     for (const a of document.querySelectorAll("nav a"))
       a.classList.toggle("active", a.dataset.nav === view || (view === "object" && a.dataset.nav === "objects"));
+    updateScope(view, params);
     if (view === "objects") await viewObjects(params);
     else if (view === "changes") await viewChanges(params);
     else if (view === "resources") await viewResources(params);
