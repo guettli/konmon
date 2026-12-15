@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	_ "modernc.org/sqlite" // database/sql driver "sqlite"
 
@@ -1225,6 +1226,12 @@ type ObjectQuery struct {
 	Search string
 	// Deleted also returns deleted objects.
 	Deleted bool
+	// Labels: only objects whose labels match; nil: all.
+	Labels labels.Selector
+	// Contains: only objects whose stored JSON contains the text (case
+	// sensitive): a name, an image, an IP. It reads the JSON of every
+	// candidate.
+	Contains string
 	// Sort is one of name, namespace, resource, first_seen, updated_at,
 	// deleted_at; "" sorts by resource, namespace and name.
 	Sort string
@@ -1267,7 +1274,20 @@ func (s *Store) ListObjects(ctx context.Context, q ObjectQuery) ([]ObjectRow, in
 	if !q.Deleted {
 		where = append(where, "deleted_at IS NULL")
 	}
+	if q.Contains != "" {
+		// The JSON is stored as json.Marshal writes it: <, >, &, " and \
+		// are escaped there.
+		escaped, err := json.Marshal(q.Contains)
+		if err != nil {
+			return nil, 0, fmt.Errorf("contains: %w", err)
+		}
+		where = append(where, "(instr(object, ?) > 0 OR instr(object, ?) > 0)")
+		args = append(args, q.Contains, string(escaped[1:len(escaped)-1]))
+	}
 	cond := strings.Join(where, " AND ")
+	if q.Labels != nil && !q.Labels.Empty() {
+		return s.listObjectsByLabels(ctx, q, cond, args)
+	}
 	var total int
 	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM (SELECT 1 FROM objects WHERE "+cond+" LIMIT ?)",
 		append(slices.Clone(args), MaxObjectCount+1)...).Scan(&total); err != nil {
@@ -1293,6 +1313,56 @@ func (s *Store) ListObjects(ctx context.Context, q ObjectQuery) ([]ObjectRow, in
 	}
 	result, err := scanObjectRows(rows)
 	return result, total, err
+}
+
+// listObjectsByLabels is ListObjects with a label selector: it reads the
+// labels of every candidate and filters them here.
+func (s *Store) listObjectsByLabels(ctx context.Context, q ObjectQuery, cond string, args []any) ([]ObjectRow, int, error) {
+	limit := q.Limit
+	if limit <= 0 {
+		limit = 1000
+	}
+	order := "api_group, resource, namespace, name"
+	if col, ok := objectSorts[q.Sort]; ok {
+		dir := "ASC"
+		if q.Desc {
+			dir = "DESC"
+		}
+		order = col + " " + dir + ", namespace, name, uid"
+	}
+	//nolint:gosec // cond and order are made of constant fragments, the values are bound
+	rows, err := s.db.QueryContext(ctx, `SELECT uid, api_group, api_version, resource, kind, namespace, name, first_seen, updated_at, deleted_at,
+		coalesce(json_extract(object, '$.metadata.labels'), '{}')
+		FROM objects WHERE `+cond+` ORDER BY `+order, args...)
+	if err != nil {
+		return nil, 0, fmt.Errorf("list objects: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var result []ObjectRow
+	total := 0
+	for rows.Next() {
+		var r ObjectRow
+		var first, updated int64
+		var deleted sql.NullInt64
+		var rawLabels string
+		if err := rows.Scan(&r.UID, &r.GVR.Group, &r.GVR.Version, &r.GVR.Resource, &r.Kind, &r.Namespace, &r.Name,
+			&first, &updated, &deleted, &rawLabels); err != nil {
+			return nil, 0, err
+		}
+		var set map[string]string
+		if json.Unmarshal([]byte(rawLabels), &set) != nil || !q.Labels.Matches(labels.Set(set)) {
+			continue
+		}
+		total++
+		if total > MaxObjectCount {
+			break
+		}
+		if len(result) < limit {
+			r.FirstSeen, r.UpdatedAt, r.DeletedAt = fromMS(first), fromMS(updated), fromNullMS(deleted)
+			result = append(result, r)
+		}
+	}
+	return result, total, rows.Err()
 }
 
 func scanObjectRows(rows *sql.Rows) ([]ObjectRow, error) {

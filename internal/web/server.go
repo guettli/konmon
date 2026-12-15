@@ -380,12 +380,21 @@ func toObject(o *store.ObjectRow) Object {
 }
 
 // objects lists stored objects: ?resource=resource.group, ?namespace=,
-// ?q= (substring of name, namespace or kind), ?deleted=1, ?limit=.
+// ?q= (substring of name, namespace or kind), ?labels= (a label selector),
+// ?contains= (text in the stored JSON), ?deleted=1, ?limit=.
 func (s *Server) objects(w http.ResponseWriter, r *http.Request) {
 	v := r.URL.Query()
 	q := store.ObjectQuery{
 		Namespace: v.Get("namespace"), Search: v.Get("q"), Deleted: v.Get("deleted") == "1",
-		Sort: v.Get("sort"), Desc: v.Get("dir") == "desc",
+		Sort: v.Get("sort"), Desc: v.Get("dir") == "desc", Contains: v.Get("contains"),
+	}
+	if l := v.Get("labels"); l != "" {
+		sel, err := labels.Parse(l)
+		if err != nil {
+			http.Error(w, "labels: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		q.Labels = sel
 	}
 	if res := v.Get("resource"); res != "" {
 		q.Resource, q.Group, _ = strings.Cut(res, ".")
