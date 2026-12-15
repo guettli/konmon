@@ -402,6 +402,7 @@ async function viewFindings(params) {
     const shownLevels = all.filter(
       (f) =>
         (showIgnored || !f.ignored) &&
+        (!newWithin || ref - Date.parse(f.firstSeen) <= newWithin) &&
         (minLevel === "all" || LEVEL_RANK[f.level] <= Math.max(LEVEL_RANK[minLevel] ?? 3, 1)),
     );
     const columns = [
@@ -993,6 +994,8 @@ async function viewChanges(params) {
                   return;
                 }
                 rows.push(...data.changes);
+                // More rows than a refresh would show: no auto-refresh.
+                count.dataset.more = "1";
                 addRows(data.changes);
                 renderMore();
               },
@@ -3257,13 +3260,37 @@ window.addEventListener("hashchange", route);
 // filters) and the scroll position; not while the tab is hidden or a time
 // in the past is shown, and not on object pages (open diffs would close).
 const autoRefresh = document.getElementById("autorefresh");
+try {
+  autoRefresh.checked = localStorage.getItem("konmon-autorefresh") === "1";
+} catch {
+  // No storage (a private window): off.
+}
+autoRefresh.addEventListener("change", () => {
+  try {
+    localStorage.setItem("konmon-autorefresh", autoRefresh.checked ? "1" : "0");
+  } catch {
+    // Not remembered.
+  }
+});
+
+// busy: the user works on the page: types in a field, or opened
+// something (an ignore rule, a diff, more rows) which a refresh would
+// close.
+function busy() {
+  const a = document.activeElement;
+  if (a && main().contains(a) && a.matches("input, select, textarea")) return true;
+  return !!main().querySelector("details[open], tr.diff-row, .rules, [data-more]");
+}
+
 setInterval(async () => {
-  if (!autoRefresh.checked || document.hidden) return;
+  if (!autoRefresh.checked || document.hidden || busy()) return;
   const { view, params } = parseHash();
   if (view === "object" || params.get("at") || params.get("until")) return;
-  const y = window.scrollY;
+  const hash = location.hash,
+    y = window.scrollY;
   await route();
-  window.scrollTo(0, y);
+  // Not if another page was opened meanwhile.
+  if (location.hash === hash) window.scrollTo(0, y);
 }, 30000);
 // "/" jumps to the search box of the page, as on many sites.
 window.addEventListener("keydown", (e) => {
