@@ -1,9 +1,12 @@
 package web
 
 import (
+	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -37,7 +40,16 @@ var nodeResource = schema.GroupResource{Resource: "nodes"}
 
 // nodes serves all stored Nodes with the requests of their Pods.
 func (s *Server) nodes(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
+	result, err := s.nodeRows(r.Context())
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.writeJSON(w, result)
+}
+
+// nodeRows returns all stored Nodes with the requests of their Pods.
+func (s *Server) nodeRows(ctx context.Context) ([]NodeRow, error) {
 	byName := map[string]*NodeRow{}
 	var rows []*NodeRow
 	err := s.Store.LiveObjectsOf(ctx, nodeResource, func(row store.ObjectRow, data []byte) error {
@@ -53,13 +65,16 @@ func (s *Server) nodes(w http.ResponseWriter, r *http.Request) {
 				nr.Roles = append(nr.Roles, role)
 			}
 		}
+		// The label of older installers (kops).
+		if role := n.Labels["kubernetes.io/role"]; role != "" && !slices.Contains(nr.Roles, role) {
+			nr.Roles = append(nr.Roles, role)
+		}
 		slices.Sort(nr.Roles)
 		for _, c := range n.Status.Conditions {
 			switch {
 			case c.Type == corev1.NodeReady:
 				nr.Ready = string(c.Status)
-			case c.Status == corev1.ConditionTrue:
-				// The other conditions of the kubelet are healthy when False.
+			case c.Status == corev1.ConditionTrue && badWhenTrue(string(c.Type)):
 				nr.Problems = append(nr.Problems, string(c.Type))
 			}
 		}
@@ -80,11 +95,18 @@ func (s *Server) nodes(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	if err != nil {
-		s.fail(w, err)
-		return
+		return nil, err
 	}
 	err = s.Store.LiveObjectsOf(ctx, podResource, func(_ store.ObjectRow, data []byte) error {
-		var p corev1.Pod
+		if !bytes.Contains(data, []byte(`"nodeName":`)) {
+			return nil // not scheduled
+		}
+		// Only what is needed: not the status of the containers and the
+		// managedFields.
+		var p struct {
+			Spec   corev1.PodSpec
+			Status struct{ Phase corev1.PodPhase }
+		}
 		if err := json.Unmarshal(data, &p); err != nil {
 			return nil //nolint:nilerr // not decodable: not counted
 		}
@@ -99,13 +121,11 @@ func (s *Server) nodes(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	if err != nil {
-		s.fail(w, err)
-		return
+		return nil, err
 	}
 	boots, err := s.Store.NodeBoots(ctx)
 	if err != nil {
-		s.fail(w, err)
-		return
+		return nil, err
 	}
 	for _, nr := range rows {
 		for _, b := range boots[nr.UID] {
@@ -122,5 +142,17 @@ func (s *Server) nodes(w http.ResponseWriter, r *http.Request) {
 	for _, nr := range rows {
 		result = append(result, *nr)
 	}
-	s.writeJSON(w, result)
+	return result, nil
 }
+
+// badWhenTrue reports whether a Node condition other than Ready means a
+// problem when it is True: those of the kubelet (MemoryPressure,
+// DiskPressure, PIDPressure, NetworkUnavailable) and those which name a
+// problem, like KernelDeadlock or FrequentKubeletRestart of the
+// node-problem-detector. Other conditions (of clouds, like EtcdIsVoter)
+// are left out: their polarity is not known.
+func badWhenTrue(t string) bool {
+	return problemCondition.MatchString(t)
+}
+
+var problemCondition = regexp.MustCompile(`Pressure|Unavailable|Deadlock|ReadonlyFilesystem|Corrupt|Problem|Unhealthy|Frequent|Fail|Error|Broken|NotReady|Down`)

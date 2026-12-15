@@ -2,6 +2,7 @@ package web
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -50,10 +51,20 @@ var (
 // volumes serves the PVCs with the newest usage of their volumes and
 // their growth, from the volume_usage table.
 func (s *Server) volumes(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
 	now := s.now()
+	result, newest, note, err := s.volumeList(r.Context(), now)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.writeJSON(w, map[string]any{"now": now, "newest": newest, "note": note, "volumes": result})
+}
+
+// volumeList returns the PVCs with the newest usage of their volumes, the
+// fullest first, the time of the newest sample, and a note if the samples
+// are missing or old.
+func (s *Server) volumeList(ctx context.Context, now time.Time) (result []Volume, newest time.Time, note string, err error) {
 	stats, newest, err := volumestats.StatsFromDB(ctx, s.Store, now)
-	note := ""
 	switch {
 	case errors.Is(err, volumestats.ErrNoVolumeUsage):
 		note, err = err.Error(), nil
@@ -61,8 +72,7 @@ func (s *Server) volumes(w http.ResponseWriter, r *http.Request) {
 		note, err = err.Error(), nil // too old: konmon run is not running
 	}
 	if err != nil {
-		s.fail(w, err)
-		return
+		return nil, newest, "", err
 	}
 	// The PV of a PVC by its volumeName; by its claimRef for PVCs which
 	// are not stored (bound ones first: a Released PV may still point to
@@ -84,10 +94,9 @@ func (s *Server) volumes(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	if err != nil {
-		s.fail(w, err)
-		return
+		return nil, newest, "", err
 	}
-	result := []Volume{}
+	result = []Volume{}
 	seen := map[checks.VolumeKey]bool{}
 	add := func(k checks.VolumeKey, v Volume, pv *corev1.PersistentVolume) {
 		seen[k] = true
@@ -126,8 +135,7 @@ func (s *Server) volumes(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	if err != nil {
-		s.fail(w, err)
-		return
+		return nil, newest, "", err
 	}
 	// Stats of PVCs which are not stored (excluded types or namespaces).
 	for k := range stats {
@@ -149,5 +157,5 @@ func (s *Server) volumes(w http.ResponseWriter, r *http.Request) {
 		}
 		return cmp.Or(cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.PVC, b.PVC))
 	})
-	s.writeJSON(w, map[string]any{"now": now, "newest": newest, "note": note, "volumes": result})
+	return result, newest, note, nil
 }

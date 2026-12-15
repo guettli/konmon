@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -226,14 +227,19 @@ func TestNodesAPI(t *testing.T) {
 			  "status":{"allocatable":{"cpu":"4","memory":"8Gi","pods":"110"},"nodeInfo":{"kubeletVersion":"v1.36.1"},
 			  "conditions":[{"type":"Ready","status":"True"},{"type":"MemoryPressure","status":"False"}]}}`,
 			`{"spec":{"unschedulable":true},"status":{"allocatable":{"cpu":"2"},"conditions":[{"type":"Ready","status":"False"},{"type":"DiskPressure","status":"True"}]}}`,
+			`{"metadata":{"labels":{"kubernetes.io/role":"node"}},"status":{"conditions":[{"type":"NetworkUnavailable","status":"True"},{"type":"EtcdIsVoter","status":"True"}]}}`,
 		} {
 			name := "n" + strconv.Itoa(i+1)
 			if _, err := tx.UpsertObject(store.ObjectRef{GVR: nodes, Kind: "Node", Name: name, UID: "uid-" + name}, "1", "h", []byte(n), false, t0); err != nil {
 				return err
 			}
 		}
-		for i, phase := range []string{"Running", "Succeeded"} {
-			obj := `{"spec":{"nodeName":"n1","containers":[{"name":"a","resources":{"requests":{"cpu":"1"}}}]},"status":{"phase":"` + phase + `"}}`
+		for i, phase := range []string{"Running", "Succeeded", "Running"} {
+			node := "n1"
+			if i == 2 {
+				node = "gone" // a Node which is not stored
+			}
+			obj := `{"spec":{"nodeName":"` + node + `","containers":[{"name":"a","resources":{"requests":{"cpu":"1"}}}]},"status":{"phase":"` + phase + `"}}`
 			ref := store.ObjectRef{GVR: pods, Kind: "Pod", Namespace: "ns", Name: "p" + strconv.Itoa(i), UID: "uid-p" + strconv.Itoa(i)}
 			if _, err := tx.UpsertObject(ref, "1", "h", []byte(obj), false, t0); err != nil {
 				return err
@@ -246,10 +252,13 @@ func TestNodesAPI(t *testing.T) {
 	}
 	var got []NodeRow
 	get(t, (&Server{Store: st}).Handler(), "/api/nodes", &got)
-	if len(got) != 2 {
+	if len(got) != 3 {
 		t.Fatalf("got %+v", got)
 	}
-	n1, n2 := got[0], got[1]
+	n1, n2, n3 := got[0], got[1], got[2]
+	if n3.Ready != "Unknown" || !slices.Equal(n3.Problems, []string{"NetworkUnavailable"}) || !slices.Equal(n3.Roles, []string{"node"}) {
+		t.Errorf("n3: %+v", n3)
+	}
 	if n1.Ready != "True" || len(n1.Problems) != 0 || n1.RequestedCPU != 1 || n1.Pods != 1 || n1.AllocatableCPU != 4 ||
 		n1.Kubelet != "v1.36.1" || n1.Roles[0] != "control-plane" || n1.Taints[0] != "k:NoSchedule" || !n1.LastReboot.Equal(t0) {
 		t.Errorf("n1: %+v", n1)

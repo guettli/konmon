@@ -2188,7 +2188,9 @@ async function viewNodes(params) {
       },
       { key: "createdAt", label: "Age", value: (n) => n.createdAt || "", cell: (n) => timeCell(n.createdAt) },
     ];
-    const versions = new Set(data.map((n) => n.kubelet).filter(Boolean));
+    const versions = new Map();
+    for (const n of data) if (n.kubelet) versions.set(n.kubelet, (versions.get(n.kubelet) || 0) + 1);
+    const versionList = [...versions.keys()].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
     show(
       el("h1", {}, "Nodes"),
       el(
@@ -2197,7 +2199,11 @@ async function viewNodes(params) {
         "Requests of the Pods scheduled on each Node (not finished ones) against what it can allocate; conditions which are not healthy; reboots konmon saw.",
       ),
       versions.size > 1
-        ? el("p", { class: "level-WARN" }, `${versions.size} kubelet versions: ${[...versions].sort().join(", ")}`)
+        ? el(
+            "p",
+            { class: "level-WARN" },
+            `${versions.size} kubelet versions: ${versionList.map((v) => `${v} (${versions.get(v)} nodes)`).join(", ")}`,
+          )
         : null,
       el(
         "div",
