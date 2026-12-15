@@ -18,7 +18,16 @@
 // Deployments; the labels of their canary, stable, active and preview
 // metadata count. The rules are those of `kubenorm norm` (package
 // podselector), which checks rendered manifests before they are applied.
-import { defineCheck, matchesSelector, podLabels, Context, Finding, KubeObject, LabelSelector, PodSelectors } from "konmon";
+import {
+  defineCheck,
+  matchesSelector,
+  podLabels,
+  Context,
+  Finding,
+  KubeObject,
+  LabelSelector,
+  PodSelectors,
+} from "konmon";
 
 const workloads = [
   "deployments.apps",
@@ -136,7 +145,8 @@ function where(s: Selector): string {
   if (s.ownNamespaceOnly) return "in the namespace";
   const parts: string[] = [];
   if (s.namespaces.length > 0) parts.push(`in the namespaces ${[...s.namespaces].sort().join(", ")}`);
-  if (s.namespaceSelector !== null) parts.push(`in the namespaces with the labels ${formatSelector(s.namespaceSelector)}`);
+  if (s.namespaceSelector !== null)
+    parts.push(`in the namespaces with the labels ${formatSelector(s.namespaceSelector)}`);
   return parts.join(" or ");
 }
 
