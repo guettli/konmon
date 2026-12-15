@@ -210,3 +210,51 @@ func TestNodeAPI(t *testing.T) {
 		t.Errorf("missing node: %d", rec.Code)
 	}
 }
+
+func TestNodesAPI(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "konmon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	pods := schema.GroupVersionResource{Version: "v1", Resource: "pods"}
+	nodes := schema.GroupVersionResource{Version: "v1", Resource: "nodes"}
+	err = st.Update(ctx, func(tx *store.Tx) error {
+		for i, n := range []string{
+			`{"metadata":{"labels":{"node-role.kubernetes.io/control-plane":""}},"spec":{"taints":[{"key":"k","effect":"NoSchedule"}]},
+			  "status":{"allocatable":{"cpu":"4","memory":"8Gi","pods":"110"},"nodeInfo":{"kubeletVersion":"v1.36.1"},
+			  "conditions":[{"type":"Ready","status":"True"},{"type":"MemoryPressure","status":"False"}]}}`,
+			`{"spec":{"unschedulable":true},"status":{"allocatable":{"cpu":"2"},"conditions":[{"type":"Ready","status":"False"},{"type":"DiskPressure","status":"True"}]}}`,
+		} {
+			name := "n" + strconv.Itoa(i+1)
+			if _, err := tx.UpsertObject(store.ObjectRef{GVR: nodes, Kind: "Node", Name: name, UID: "uid-" + name}, "1", "h", []byte(n), false, t0); err != nil {
+				return err
+			}
+		}
+		for i, phase := range []string{"Running", "Succeeded"} {
+			obj := `{"spec":{"nodeName":"n1","containers":[{"name":"a","resources":{"requests":{"cpu":"1"}}}]},"status":{"phase":"` + phase + `"}}`
+			ref := store.ObjectRef{GVR: pods, Kind: "Pod", Namespace: "ns", Name: "p" + strconv.Itoa(i), UID: "uid-p" + strconv.Itoa(i)}
+			if _, err := tx.UpsertObject(ref, "1", "h", []byte(obj), false, t0); err != nil {
+				return err
+			}
+		}
+		return tx.AddNodeBoots(t0, []store.NodeBoot{{NodeUID: "uid-n1", Node: "n1", BootID: "b", Reboot: true}})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []NodeRow
+	get(t, (&Server{Store: st}).Handler(), "/api/nodes", &got)
+	if len(got) != 2 {
+		t.Fatalf("got %+v", got)
+	}
+	n1, n2 := got[0], got[1]
+	if n1.Ready != "True" || len(n1.Problems) != 0 || n1.RequestedCPU != 1 || n1.Pods != 1 || n1.AllocatableCPU != 4 ||
+		n1.Kubelet != "v1.36.1" || n1.Roles[0] != "control-plane" || n1.Taints[0] != "k:NoSchedule" || !n1.LastReboot.Equal(t0) {
+		t.Errorf("n1: %+v", n1)
+	}
+	if n2.Ready != "False" || n2.Problems[0] != "DiskPressure" || !n2.Unschedulable || n2.Pods != 0 {
+		t.Errorf("n2: %+v", n2)
+	}
+}
