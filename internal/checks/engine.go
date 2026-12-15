@@ -53,6 +53,8 @@ type Engine struct {
 	opts     Options
 	mu       sync.Mutex
 	runtimes []*jsRuntime
+	// lastRun: when a check with an Interval last ran, by name.
+	lastRun map[string]time.Time
 }
 
 // Load compiles core and user checks. A user check with the name of a core
@@ -304,6 +306,9 @@ type Result struct {
 	// Findings of all checks, including one ErrorCheck finding per Failure.
 	Findings []Finding
 	Failures []Failure
+	// Skipped are the checks which did not run: their Interval has not
+	// passed since they last ran. Their previous findings stay as they are.
+	Skipped  []string
 	Objects  int
 	Calls    int
 	Duration time.Duration
@@ -336,13 +341,14 @@ func (e *Engine) Evaluate(ctx context.Context, snap *Snapshot, hist History, now
 		e.runtimes = append(e.runtimes, rt)
 	}
 
+	due, skipped := e.due(now)
 	byType := map[schema.GroupResource][]*Definition{}
 	var tasks []task
 	for i, it := range snap.Items() {
 		gr := it.GVR.GroupResource()
 		defs, ok := byType[gr]
 		if !ok {
-			for _, d := range e.defs {
+			for _, d := range due {
 				if e.matches(d, gr) {
 					defs = append(defs, d)
 				}
@@ -388,12 +394,50 @@ feed:
 		return nil, fmt.Errorf("evaluation aborted: %w", err)
 	}
 
-	res := &Result{Objects: len(tasks), Duration: time.Since(start)}
+	res := &Result{Skipped: skipped, Objects: len(tasks), Duration: time.Since(start)}
 	for i := range results {
 		res.Findings = append(res.Findings, results[i].findings...)
 		res.Failures = append(res.Failures, results[i].failures...)
 		res.Calls += results[i].calls
 	}
 	res.Findings = append(res.Findings, errorFindings(e.defs, res.Failures)...)
+	e.ran(due, snap, res.Failures, now)
 	return res, nil
+}
+
+// due returns the checks to run at now, and the names of those whose
+// Interval has not passed since they last ran. A hundredth of the Interval
+// is slack: the evaluations are not exactly --eval-interval apart.
+func (e *Engine) due(now time.Time) ([]*Definition, []string) {
+	var due []*Definition
+	var skipped []string
+	for _, d := range e.defs {
+		if last, ok := e.lastRun[d.Name]; ok && d.Interval > 0 && now.Sub(last) < d.Interval-d.Interval/100 {
+			skipped = append(skipped, d.Name)
+			continue
+		}
+		due = append(due, d)
+	}
+	return due, skipped
+}
+
+// ran records the runs of the checks with an Interval. A check which could
+// not see everything (a type it depends on is pending or stale, an
+// uncovered failure) runs again at the next evaluation.
+func (e *Engine) ran(due []*Definition, snap *Snapshot, failures []Failure, now time.Time) {
+	uncovered := map[string]bool{}
+	for _, f := range failures {
+		if f.Uncovered {
+			uncovered[f.Check] = true
+		}
+	}
+	for _, d := range due {
+		if d.Interval <= 0 || uncovered[d.Name] || snap.dependsOnPending(d) {
+			continue
+		}
+		if e.lastRun == nil {
+			e.lastRun = map[string]time.Time{}
+		}
+		e.lastRun[d.Name] = now
+	}
 }

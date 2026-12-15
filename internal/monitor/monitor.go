@@ -547,8 +547,19 @@ func (m *Monitor) Evaluate(ctx context.Context, now time.Time) error {
 
 	// A check which failed for an object keeps its previous findings for
 	// that object: otherwise they would resolve, and fire again later with
-	// a new start time. The same for objects of a type which is pending.
+	// a new start time. The same for objects of a type which is pending,
+	// and for checks which did not run (intervalSeconds).
+	skipped := make(map[string]struct{}, len(res.Skipped))
+	for _, name := range res.Skipped {
+		skipped[name] = struct{}{}
+	}
 	keep := func(r *store.FindingRow) bool {
+		if _, ok := skipped[r.Finding.Check]; ok {
+			return true
+		}
+		if _, ok := skipped[r.Finding.Key]; ok && r.Finding.Check == checks.ErrorCheck {
+			return true
+		}
 		if _, ok := pending[r.Finding.GVR.GroupResource()]; ok {
 			return true
 		}

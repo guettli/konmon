@@ -357,6 +357,12 @@ declare module "konmon" {
      * while, e.g. Pods starting during a rollout.
      */
     forSeconds?: number;
+    /**
+     * Least time between two runs of the check in `konmon run`; default:
+     * every evaluation (--eval-interval, 30s). For expensive checks of
+     * slow changes. Between runs the findings stay as they are.
+     */
+    intervalSeconds?: number;
     /** Defaults; override with --check-param name.key=value. */
     params?: P;
     check(obj: KubeObject, ctx: Context<P>): Finding[] | void;

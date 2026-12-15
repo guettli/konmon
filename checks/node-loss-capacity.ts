@@ -672,8 +672,12 @@ export default defineCheck({
   name: "node-loss-capacity",
   match: { resources: ["nodes"] },
   reads: ["pods", "persistentvolumeclaims", "persistentvolumes", "namespaces", nodepools],
-  // Rollouts (surge Pods) and drains fill Nodes for a while.
-  forSeconds: 900,
+  // The simulation is expensive on large clusters, and capacity changes
+  // slowly: konmon run runs it every 10 minutes, not every evaluation.
+  intervalSeconds: 600,
+  // Rollouts (surge Pods) and drains fill Nodes for a while: a finding
+  // fires when the next run, 10 minutes later, still sees it.
+  forSeconds: 600,
   params: {
     // Only check this Node. "": all Nodes.
     node: "",
