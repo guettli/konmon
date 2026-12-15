@@ -1494,6 +1494,7 @@ func (s *Store) Changes(ctx context.Context, q ChangeQuery) ([]Change, error) {
 	if limit <= 0 {
 		limit = 200
 	}
+	//nolint:gosec // the conditions are constant fragments, the values are bound
 	rows, err := s.db.QueryContext(ctx, `SELECT r.rowid, r.resource_version, r.observed_at,
 		o.uid, o.api_group, o.api_version, o.resource, o.kind, o.namespace, o.name, o.first_seen, o.updated_at, o.deleted_at,
 		NOT EXISTS (SELECT 1 FROM revisions p WHERE p.uid = r.uid AND (p.observed_at < r.observed_at OR (p.observed_at = r.observed_at AND p.rowid < r.rowid)))
