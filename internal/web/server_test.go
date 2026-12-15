@@ -652,19 +652,23 @@ func TestRelatedRulesNamespaces(t *testing.T) {
 func TestEventsAndOpened(t *testing.T) {
 	s := testServer(t)
 	h := s.Handler()
-	var resp struct {
-		Events    []Event
-		Truncated bool
+	var resp eventsResponse
+	count := func(query string) map[string]int {
+		get(t, h, "/api/events?since=24h"+query, &resp)
+		kinds := map[string]int{}
+		for _, e := range resp.Events {
+			kinds[e.Kind]++
+		}
+		return kinds
 	}
-	get(t, h, "/api/events?since=24h", &resp)
-	kinds := map[string]int{}
-	for _, e := range resp.Events {
-		kinds[e.Kind]++
-	}
-	// 1 condition change; 3 findings opened, of which the ignore rule
-	// hides one; 1 resolved.
-	if kinds["condition"] != 1 || kinds["opened"] != 2 || kinds["resolved"] != 1 || resp.Truncated {
+	// The condition was there when konmon first saw the object: only
+	// with initial=1. 3 findings opened, of which the ignore rule hides
+	// one; 1 resolved.
+	if kinds := count(""); kinds["condition"] != 0 || kinds["opened"] != 2 || kinds["resolved"] != 1 {
 		t.Errorf("events: %v %+v", kinds, resp.Events)
+	}
+	if kinds := count("&initial=1&ignored=1"); kinds["condition"] != 1 || kinds["opened"] != 3 {
+		t.Errorf("initial and ignored: %v %+v", kinds, resp.Events)
 	}
 	for i := 1; i < len(resp.Events); i++ {
 		if resp.Events[i].At.After(resp.Events[i-1].At) {
@@ -682,5 +686,24 @@ func TestEventsAndOpened(t *testing.T) {
 	get(t, h, "/api/findings", &open)
 	if open.Findings[0].Opened7d != 1 {
 		t.Errorf("opened: %+v", open.Findings)
+	}
+	// Openings after the time asked for do not count.
+	get(t, h, "/api/findings?at=2026-10-24T11:00:00Z", &open)
+	if len(open.Findings) != 0 {
+		t.Errorf("before: %+v", open.Findings)
+	}
+}
+
+func TestTruncatedAt(t *testing.T) {
+	var list []store.Event
+	for i := range maxEvents + 1 {
+		list = append(list, store.Event{Kind: "condition", At: t0.Add(-time.Duration(i) * time.Second)})
+	}
+	list = append(list, store.Event{Kind: "opened", At: t0.Add(-time.Hour)})
+	if got := truncatedAt(list); !got.Equal(t0.Add(-maxEvents * time.Second)) {
+		t.Errorf("got %v", got)
+	}
+	if got := truncatedAt(list[:maxEvents]); !got.IsZero() {
+		t.Errorf("complete: %v", got)
 	}
 }

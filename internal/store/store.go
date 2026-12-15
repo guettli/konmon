@@ -145,9 +145,11 @@ CREATE TABLE IF NOT EXISTS volume_usage (
 CREATE INDEX IF NOT EXISTS volume_usage_by_bucket ON volume_usage(bucket);
 `
 
-// objectsByNamespaceSQL indexes the objects by namespace, for 'konmon web'.
+// objectsByNamespaceSQL indexes the objects by namespace and the deleted
+// ones by time, for 'konmon web'.
 // Added without a schema version bump, like usage.
-const objectsByNamespaceSQL = `CREATE INDEX IF NOT EXISTS objects_by_namespace ON objects(namespace, name);`
+const objectsByNamespaceSQL = `CREATE INDEX IF NOT EXISTS objects_by_namespace ON objects(namespace, name);
+CREATE INDEX IF NOT EXISTS objects_by_deleted ON objects(deleted_at) WHERE deleted_at IS NOT NULL;`
 
 // nodeBootsSQL is the node_boots table: every boot ID (status.nodeInfo.bootID)
 // konmon saw of a Node (by uid), when it saw it first, and whether it was a
@@ -1711,8 +1713,10 @@ type Event struct {
 }
 
 // Events returns what happened in [from, until) (until zero: now), newest
-// first, at most limit of each kind; namespace "" means all.
-func (s *Store) Events(ctx context.Context, from, until time.Time, namespace string, limit int) ([]Event, error) {
+// first, at most limit of each kind; namespace "" means all. Without
+// initial, the conditions an object had when konmon first saw it are left
+// out: they are no change.
+func (s *Store) Events(ctx context.Context, from, until time.Time, namespace string, initial bool, limit int) ([]Event, error) {
 	end := int64(math.MaxInt64)
 	if !until.IsZero() {
 		end = ms(until)
@@ -1722,13 +1726,17 @@ func (s *Store) Events(ctx context.Context, from, until time.Time, namespace str
 		nsCond, nsArgs = " AND o.namespace = ?", []any{namespace}
 	}
 	var result []Event
+	initialCond := ""
+	if !initial {
+		initialCond = " AND h.observed_at > o.first_seen"
+	}
 	// Condition changes.
 	args := append([]any{ms(from), end}, nsArgs...)
-	//nolint:gosec // nsCond is a constant fragment, the values are bound
+	//nolint:gosec // nsCond and initialCond are constant fragments, the values are bound
 	rows, err := s.db.QueryContext(ctx, `SELECT h.observed_at, h.change, h.type, h.status, h.reason, h.message, h.last_transition_time,
 		o.uid, o.api_group, o.api_version, o.resource, o.kind, o.namespace, o.name
 		FROM condition_history h JOIN objects o ON o.uid = h.uid
-		WHERE h.observed_at >= ? AND h.observed_at < ?`+nsCond+`
+		WHERE h.observed_at >= ? AND h.observed_at < ?`+nsCond+initialCond+`
 		ORDER BY h.observed_at DESC, h.id DESC LIMIT ?`, append(args, limit)...)
 	if err != nil {
 		return nil, fmt.Errorf("read condition history: %w", err)
@@ -1761,7 +1769,6 @@ func (s *Store) Events(ctx context.Context, from, until time.Time, namespace str
 		if kind == "resolved" {
 			col = "resolved_at"
 		}
-		//nolint:gosec // col and findingNS are constant fragments, the values are bound
 		rows, err := s.db.QueryContext(ctx, findingSelect+" WHERE "+col+" >= ? AND "+col+" < ?"+findingNS+
 			" ORDER BY "+col+" DESC, id DESC LIMIT ?", append(append([]any{ms(from), end}, nsArgs...), limit)...)
 		if err != nil {
@@ -1806,10 +1813,10 @@ func (s *Store) Events(ctx context.Context, from, until time.Time, namespace str
 	return result, nil
 }
 
-// OpenedSince returns how often each finding (by key) was opened since
-// then: a finding which comes and goes flaps.
-func (s *Store) OpenedSince(ctx context.Context, since time.Time) (map[string]int, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT key, count(*) FROM findings WHERE first_seen >= ? GROUP BY key`, ms(since))
+// OpenedBetween returns how often each finding (by key) was opened in
+// [since, until]: a finding which comes and goes flaps.
+func (s *Store) OpenedBetween(ctx context.Context, since, until time.Time) (map[string]int, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT key, count(*) FROM findings WHERE first_seen >= ? AND first_seen <= ? GROUP BY key`, ms(since), ms(until))
 	if err != nil {
 		return nil, fmt.Errorf("count openings: %w", err)
 	}

@@ -21,13 +21,18 @@ type Event struct {
 	// Level of an opened or resolved finding.
 	Level string `json:"level,omitempty"`
 	Check string `json:"check,omitempty"`
+	// Ignored: an ignore rule of --config hides the finding (only with
+	// ?ignored=1).
+	Ignored bool `json:"ignored,omitempty"`
 }
 
 // maxEvents is the number of events of each kind one request returns.
 const maxEvents = 2000
 
 // events serves the cluster timeline: ?from= and ?until= (RFC3339), or
-// ?since= (a duration, default 1h); ?namespace=.
+// ?since= (a duration, default 1h); ?namespace=; ?initial=1 also the
+// conditions objects had when konmon first saw them; ?ignored=1 also the
+// findings of ignore rules.
 func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	v := r.URL.Query()
 	now := s.now()
@@ -50,14 +55,22 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 			*dst = parsed
 		}
 	}
-	list, err := s.Store.Events(r.Context(), from, until, v.Get("namespace"), maxEvents+1)
+	list, err := s.Store.Events(r.Context(), from, until, v.Get("namespace"), v.Get("initial") == "1", maxEvents+1)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
+	// A kind with more events than returned is complete only after its
+	// oldest one returned: drop everything up to then, of all kinds, so
+	// the list is complete from there on.
+	cutoff := truncatedAt(list)
+	withIgnored := v.Get("ignored") == "1"
 	result := make([]Event, 0, len(list))
 	for i := range list {
 		e := &list[i]
+		if !cutoff.IsZero() && !e.At.After(cutoff) {
+			continue
+		}
 		ev := Event{
 			At: e.At, Kind: e.Kind, UID: e.UID, Resource: formatGR(e.GVR.Group, e.GVR.Resource),
 			Namespace: e.Namespace, Name: e.Name,
@@ -65,7 +78,10 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case e.Condition != nil:
 			c := e.Condition
-			ev.Text = fmt.Sprintf("condition %s=%s %s", c.Type, c.Status, c.Reason)
+			ev.Text = fmt.Sprintf("condition %s=%s", c.Type, c.Status)
+			if c.Reason != "" {
+				ev.Text += " " + c.Reason
+			}
 			if c.Message != "" {
 				ev.Text += ": " + c.Message
 			}
@@ -75,7 +91,10 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		case e.Finding != nil:
 			f := &e.Finding.Finding
 			if s.Config != nil && s.Config.Ignored(f, e.At) != nil {
-				continue
+				if !withIgnored {
+					continue
+				}
+				ev.Ignored = true
 			}
 			ev.Level, ev.Check, ev.Text = f.Level(), f.Check, f.Message
 		case e.Kind == "deleted":
@@ -83,21 +102,30 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		}
 		result = append(result, ev)
 	}
-	// truncated: some kind had more events than returned, the oldest
-	// events of the window may be missing.
-	s.writeJSON(w, map[string]any{"from": from, "until": until, "events": result, "truncated": truncated(list)})
+	resp := eventsResponse{From: from, Until: until, Events: result, CompleteFrom: cutoff}
+	s.writeJSON(w, resp)
 }
 
-// truncated reports whether one kind of events reached maxEvents+1.
-func truncated(list []store.Event) bool {
+type eventsResponse struct {
+	From   time.Time `json:"from"`
+	Until  time.Time `json:"until,omitzero"`
+	Events []Event   `json:"events"`
+	// CompleteFrom: there were more events than returned; the list is
+	// complete after this time only (zero: complete).
+	CompleteFrom time.Time `json:"completeFrom,omitzero"`
+}
+
+// truncatedAt returns the newest time up to which some kind of events is
+// incomplete: the time of its last (oldest) event when it reached
+// maxEvents+1; zero if every kind is complete. list is newest first.
+func truncatedAt(list []store.Event) time.Time {
 	n := map[string]int{}
+	var cutoff time.Time
 	for _, e := range list {
 		n[e.Kind]++
-	}
-	for _, c := range n {
-		if c > maxEvents {
-			return true
+		if n[e.Kind] == maxEvents+1 && e.At.After(cutoff) {
+			cutoff = e.At
 		}
 	}
-	return false
+	return cutoff
 }

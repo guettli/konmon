@@ -270,7 +270,7 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	opened, err := s.Store.OpenedSince(r.Context(), at.Add(-7*24*time.Hour))
+	opened, err := s.Store.OpenedBetween(r.Context(), at.Add(-7*24*time.Hour), at)
 	if err != nil {
 		s.fail(w, err)
 		return

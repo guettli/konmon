@@ -729,7 +729,7 @@ async function viewEvents(params) {
   const token = routing;
   const get = (k) => params.get(k) || "";
   const qs = new URLSearchParams();
-  for (const k of ["from", "until", "namespace"]) if (get(k)) qs.set(k, get(k));
+  for (const k of ["from", "until", "namespace", "initial", "ignored"]) if (get(k)) qs.set(k, get(k));
   const since = get("since") || (get("from") ? "" : "1h");
   if (since) qs.set("since", since);
   const data = await api("/api/events?" + qs);
@@ -739,11 +739,15 @@ async function viewEvents(params) {
   const whatLabel = { condition: "condition", opened: "opened", resolved: "resolved", deleted: "deleted" };
   const render = (p) => {
     const q = p.get("q") || "";
+    const minLevel = p.get("level") || "WARN";
     const hidden = new Set((p.get("hide") || "").split(",").filter(Boolean));
     const update = (u) => setParams(u, render);
-    const rows = data.events.filter((e) => !hidden.has(e.kind) && matchesSearch([e.resource, e.namespace, e.name, e.text, e.check], q));
+    // Findings below the level are left out, like on the findings page.
+    const levelOK = (e) => !e.level || minLevel === "all" || LEVEL_RANK[e.level] <= Math.max(LEVEL_RANK[minLevel] ?? 3, 1);
+    const rows = data.events.filter((e) => !hidden.has(e.kind) && levelOK(e) && matchesSearch([e.resource, e.namespace, e.name, e.text, e.check], q))
+      .map((e) => ({ ...e, _class: e.ignored ? "ignored" : "" }));
     const columns = [
-      { key: "at", label: "Time", value: (e) => e.at, cell: (e) => el("td", { class: "nowrap", title: e.at }, new Date(e.at).toLocaleString(), el("div", { class: "muted" }, ago(e.at))) },
+      { key: "at", label: "Time", value: (e) => e.at, sortValue: (e) => Date.parse(e.at), cell: (e) => el("td", { class: "nowrap", title: e.at }, new Date(e.at).toLocaleString(), el("div", { class: "muted" }, ago(e.at))) },
       { key: "kind", label: "What", value: (e) => e.kind,
         cell: (e) => el("td", { class: "nowrap" }, e.level ? [levelSpan(e.level), " "] : null, whatLabel[e.kind] || e.kind) },
       { key: "object", label: "Object", value: (e) => `${e.namespace}/${e.name}`,
@@ -756,11 +760,19 @@ async function viewEvents(params) {
       el("p", { class: "muted" }, "What happened in the cluster, newest first: condition changes, findings opened and resolved, deletions (konmon does not store Kubernetes Events)."),
       from ? el("p", {}, `From ${new Date(from).toLocaleString()}`, get("until") ? ` until ${new Date(get("until")).toLocaleString()}` : "", " ",
         el("a", { href: hashFor("events", [], new URLSearchParams()) }, "clear")) : null,
-      data.truncated ? el("p", { class: "error" }, "More events than shown: narrow the time window or the namespace.") : null,
+      data.completeFrom ? el("p", { class: "error" }, `More events than shown: the list is complete only after ${new Date(data.completeFrom).toLocaleString()}. `,
+        el("a", { href: hashFor("events", [], new URLSearchParams({ ...(get("namespace") ? { namespace: get("namespace") } : {}),
+          from: get("from") || new Date(Date.parse(data.from)).toISOString(), until: new Date(Date.parse(data.completeFrom) + 1).toISOString() })) }, "The older ones"),
+        " or narrow the namespace.") : null,
       el("div", { class: "controls" },
         from ? null : el("label", {}, "Last", select("since", since, [["15m", "15 minutes"], ["1h", "hour"], ["6h", "6 hours"], ["24h", "day"], ["168h", "7 days"]], (v) => refetch({ since: v }))),
         el("label", {}, "Namespace", el("input", { type: "text", value: get("namespace"), placeholder: "all", onchange: (e) => refetch({ namespace: e.target.value.trim() }) })),
         searchBox(q, "Search object, text, check", (v) => update({ q: v })),
+        el("label", {}, "Findings", select("level", minLevel, [["all", "all"], ["WARN", "WARN and above"], ["CRIT", "CRIT and UNKNOWN"]], (v) => update({ level: v === "WARN" ? null : v }))),
+        el("label", { title: "The conditions an object had when konmon first saw it: no change" },
+          el("input", { type: "checkbox", checked: get("initial") === "1", onchange: (e) => refetch({ initial: e.target.checked }) }), "initial conditions"),
+        el("label", { title: "Findings which ignore rules of --config hide" },
+          el("input", { type: "checkbox", checked: get("ignored") === "1", onchange: (e) => refetch({ ignored: e.target.checked }) }), "ignored"),
         Object.entries(kinds).map(([k, label]) => el("label", {},
           el("input", { type: "checkbox", checked: !hidden.has(k), onchange: (e) => {
             e.target.checked ? hidden.delete(k) : hidden.add(k);
