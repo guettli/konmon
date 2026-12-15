@@ -552,6 +552,44 @@ export default { name: "slow", forSeconds: 300, match: { resources: ["jobs.batch
 	}
 }
 
+func TestCheckIntervalKeepsFindings(t *testing.T) {
+	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "konmon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	// It finds something at its first run only, and counts its runs.
+	engine, err := checks.Load(nil, []checks.Source{{Path: "rare.js", Code: `
+let runs = 0;
+export default { name: "rare", intervalSeconds: 600, forSeconds: 1, match: { resources: ["jobs.batch"] },
+  check() { runs++; return runs === 1 ? [{ message: "x" }] : []; } };`}},
+		checks.Options{Workers: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := &fakeSource{synced: true, items: []watch.Item{{GVR: jobsGVR, Obj: job("j", "u1", false, "")}}}
+	n := &recordingNotifier{}
+	m := New(Config{
+		Checks: engine, For: time.Minute, EvalInterval: 30 * time.Second, ResendResolved: 15 * time.Minute,
+		Log: slog.New(slog.DiscardHandler),
+	}, st, src, n)
+	ctx := context.Background()
+	for _, at := range []time.Duration{0, 30 * time.Second, 9*time.Minute + 30*time.Second} {
+		if err := m.Evaluate(ctx, t0.Add(at)); err != nil {
+			t.Fatal(err)
+		}
+		if at > 0 && len(n.firing) != 1 {
+			t.Fatalf("at %s: the finding must stay open until the check runs again: %d firing", at, len(n.firing))
+		}
+	}
+	if err := m.Evaluate(ctx, t0.Add(10*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if len(n.firing) != 0 || len(n.resolved) != 1 {
+		t.Fatalf("the second run must resolve it: %d firing, %d resolved", len(n.firing), len(n.resolved))
+	}
+}
+
 func TestIgnoreRuleStartsAndStopsMatching(t *testing.T) {
 	src := &fakeSource{synced: true}
 	n := &recordingNotifier{}

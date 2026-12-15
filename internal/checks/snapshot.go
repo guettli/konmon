@@ -138,6 +138,22 @@ func (s *Snapshot) SetStale(gr schema.GroupResource, since time.Time) {
 
 // pendingErr returns an error if the type is pending (see SetPending) or
 // stale (see SetStale).
+// dependsOnPending reports whether the check depends on a type which is
+// pending or stale.
+func (s *Snapshot) dependsOnPending(d *Definition) bool {
+	for gr := range s.pending {
+		if d.DependsOn(gr) && s.pendingErr(gr) != nil {
+			return true
+		}
+	}
+	for gr := range s.stale {
+		if d.DependsOn(gr) && s.pendingErr(gr) != nil {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Snapshot) pendingErr(gr schema.GroupResource) error {
 	if _, ok := s.pending[gr]; ok && !s.Available(gr) {
 		return fmt.Errorf("resource %s is not synced yet", FormatResource(gr))
