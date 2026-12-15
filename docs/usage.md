@@ -47,6 +47,9 @@ konmon findings --db konmon.db -o wide                    # resource.group, as i
 # What happened to one object?
 konmon history --db konmon.db -n kube-system pods/coredns-6799fbcd5-abcde
 konmon history --db konmon.db machines.cluster.x-k8s.io/my-machine --since 24h
+
+# Browse it all in a web browser: http://127.0.0.1:8090
+konmon web --db konmon.db
 ```
 
 `konmon run -n` looks only into these namespaces: objects outside of them are not stored and not checked, so a check cannot read them either (cluster-scoped objects are always looked into, and `--exclude-namespace` still applies). konmon watches all namespaces either way, so `-n` does not change the permissions it needs. `konmon check -n` works differently: it only filters the findings (see [below](#coming-from-check-conditions)).
@@ -59,6 +62,17 @@ FROM objects WHERE resource = 'pods' AND deleted_at IS NULL;
 ```
 
 Times are stored as Unix milliseconds.
+
+## Web UI
+
+`konmon web` serves a web UI for the database on http://127.0.0.1:8090 (`--listen`):
+
+- **Findings**: open now, or also those resolved in the last day, week or month, with their level, check, object and message. Filter by level (WARN and above by default, like the CLI), check, namespace and resource, search all columns, and sort by any column. With `--config`, findings that ignore rules match are marked and hidden unless "ignored" is ticked.
+- **Objects**: the stored objects of a type, a namespace or search words (each a part of the name, namespace or kind), also deleted ones; sorted by the server, 2000 at a time.
+- **An object**: its findings, condition changes, the newest 200 stored revisions as diffs to the revision before (without `resourceVersion`, `managedFields` and `generation`), and its current YAML.
+- **Types**: all stored types with their number of objects.
+
+The filters are part of the URL, so a view can be bookmarked or shared. Like `findings`, it only reads the database, also while `konmon run` writes it, and never talks to the cluster (a database in a read-only directory is opened as an immutable copy: fine for a copy, not for the database of a running `konmon run`). It answers only requests to localhost (the Host header), so other web sites cannot read it through DNS rebinding. Another `--listen` address serves the UI without authentication to everyone who can reach it.
 
 Example `history` output:
 

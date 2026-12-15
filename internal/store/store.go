@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -143,6 +144,10 @@ CREATE TABLE IF NOT EXISTS volume_usage (
 CREATE INDEX IF NOT EXISTS volume_usage_by_bucket ON volume_usage(bucket);
 `
 
+// objectsByNamespaceSQL indexes the objects by namespace, for 'konmon web'.
+// Added without a schema version bump, like usage.
+const objectsByNamespaceSQL = `CREATE INDEX IF NOT EXISTS objects_by_namespace ON objects(namespace, name);`
+
 // nodeBootsSQL is the node_boots table: every boot ID (status.nodeInfo.bootID)
 // konmon saw of a Node (by uid), when it saw it first, and whether it was a
 // reboot (the Node had another boot ID before; not for the first boot
@@ -230,6 +235,10 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	if _, err := db.ExecContext(ctx, nodeBootsSQL); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("%s: create node_boots table: %w", path, err)
+	}
+	if _, err := db.ExecContext(ctx, objectsByNamespaceSQL); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("%s: create index of objects by namespace: %w", path, err)
 	}
 	if err := s.purgeCredentials(ctx); err != nil {
 		_ = db.Close()
@@ -826,20 +835,7 @@ func (s *Store) FindObjects(ctx context.Context, resource, group, namespace, nam
 	if err != nil {
 		return nil, fmt.Errorf("find objects: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
-	var result []ObjectRow
-	for rows.Next() {
-		var r ObjectRow
-		var first, updated int64
-		var deleted sql.NullInt64
-		if err := rows.Scan(&r.UID, &r.GVR.Group, &r.GVR.Version, &r.GVR.Resource, &r.Kind, &r.Namespace, &r.Name,
-			&first, &updated, &deleted); err != nil {
-			return nil, err
-		}
-		r.FirstSeen, r.UpdatedAt, r.DeletedAt = fromMS(first), fromMS(updated), fromNullMS(deleted)
-		result = append(result, r)
-	}
-	return result, rows.Err()
+	return scanObjectRows(rows)
 }
 
 // ConditionHistorySince returns the condition changes of all objects after
@@ -928,7 +924,7 @@ type Revision struct {
 func (s *Store) Revisions(ctx context.Context, uid string, since time.Time) ([]Revision, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT resource_version, observed_at, object_gz FROM revisions
-		WHERE uid = ? AND observed_at >= ? ORDER BY observed_at`, uid, ms(since))
+		WHERE uid = ? AND observed_at >= ? ORDER BY observed_at, rowid`, uid, ms(since))
 	if err != nil {
 		return nil, fmt.Errorf("read revisions of %s: %w", uid, err)
 	}
@@ -1203,4 +1199,215 @@ func (s *Store) NodeBoots(ctx context.Context) (map[string][]NodeBoot, error) {
 		result[b.NodeUID] = append(result[b.NodeUID], b)
 	}
 	return result, rows.Err()
+}
+
+// FindingsSince returns the findings which are open, or were open at or
+// after since (resolved since then), ordered by first_seen.
+func (s *Store) FindingsSince(ctx context.Context, since time.Time) ([]FindingRow, error) {
+	rows, err := s.db.QueryContext(ctx, findingSelect+
+		" WHERE resolved_at IS NULL OR resolved_at >= ? ORDER BY first_seen, id", ms(since))
+	if err != nil {
+		return nil, fmt.Errorf("read findings: %w", err)
+	}
+	return scanFindings(rows)
+}
+
+// ObjectQuery selects stored objects, see ListObjects. Empty fields match
+// everything.
+type ObjectQuery struct {
+	Group, Resource, Namespace string
+	// Search: each word is a substring of the name, namespace or kind
+	// (case-insensitive).
+	Search string
+	// Deleted also returns deleted objects.
+	Deleted bool
+	// Sort is one of name, namespace, resource, first_seen, updated_at,
+	// deleted_at; "" sorts by resource, namespace and name.
+	Sort string
+	Desc bool
+	// Limit is the maximum number of rows; 0 means 1000.
+	Limit int
+}
+
+// MaxObjectCount caps the count of ListObjects: counting more would scan
+// the whole table for each keystroke of a search.
+const MaxObjectCount = 100000
+
+var objectSorts = map[string]string{
+	"name":       "name",
+	"namespace":  "namespace",
+	"resource":   "resource",
+	"first_seen": "first_seen",
+	"updated_at": "updated_at",
+	"deleted_at": "deleted_at",
+}
+
+// ListObjects returns the stored objects without content, and the number
+// of matching objects (which may be more than the rows returned; at most
+// MaxObjectCount+1).
+func (s *Store) ListObjects(ctx context.Context, q ObjectQuery) ([]ObjectRow, int, error) {
+	where := []string{"1=1"}
+	var args []any
+	if q.Group != "" || q.Resource != "" {
+		where = append(where, "api_group = ? AND resource = ?")
+		args = append(args, q.Group, q.Resource)
+	}
+	if q.Namespace != "" {
+		where = append(where, "namespace = ?")
+		args = append(args, q.Namespace)
+	}
+	for _, word := range strings.Fields(strings.ToLower(q.Search)) {
+		where = append(where, `(instr(lower(name), ?) > 0 OR instr(lower(namespace), ?) > 0 OR instr(lower(kind), ?) > 0)`)
+		args = append(args, word, word, word)
+	}
+	if !q.Deleted {
+		where = append(where, "deleted_at IS NULL")
+	}
+	cond := strings.Join(where, " AND ")
+	var total int
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM (SELECT 1 FROM objects WHERE "+cond+" LIMIT ?)",
+		append(slices.Clone(args), MaxObjectCount+1)...).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("count objects: %w", err)
+	}
+	limit := q.Limit
+	if limit <= 0 {
+		limit = 1000
+	}
+	order := "api_group, resource, namespace, name"
+	if col, ok := objectSorts[q.Sort]; ok {
+		dir := "ASC"
+		if q.Desc {
+			dir = "DESC"
+		}
+		order = col + " " + dir + ", namespace, name, uid"
+	}
+	//nolint:gosec // cond and order are made of constant fragments, the values are bound
+	rows, err := s.db.QueryContext(ctx, `SELECT uid, api_group, api_version, resource, kind, namespace, name, first_seen, updated_at, deleted_at
+		FROM objects WHERE `+cond+` ORDER BY `+order+` LIMIT ?`, append(args, limit)...)
+	if err != nil {
+		return nil, 0, fmt.Errorf("list objects: %w", err)
+	}
+	result, err := scanObjectRows(rows)
+	return result, total, err
+}
+
+func scanObjectRows(rows *sql.Rows) ([]ObjectRow, error) {
+	defer func() { _ = rows.Close() }()
+	var result []ObjectRow
+	for rows.Next() {
+		var r ObjectRow
+		var first, updated int64
+		var deleted sql.NullInt64
+		if err := rows.Scan(&r.UID, &r.GVR.Group, &r.GVR.Version, &r.GVR.Resource, &r.Kind, &r.Namespace, &r.Name,
+			&first, &updated, &deleted); err != nil {
+			return nil, err
+		}
+		r.FirstSeen, r.UpdatedAt, r.DeletedAt = fromMS(first), fromMS(updated), fromNullMS(deleted)
+		result = append(result, r)
+	}
+	return result, rows.Err()
+}
+
+// ObjectByUID returns a stored object with its JSON; sql.ErrNoRows if there
+// is none.
+func (s *Store) ObjectByUID(ctx context.Context, uid string) (ObjectRow, []byte, error) {
+	row := s.db.QueryRowContext(ctx, `SELECT uid, api_group, api_version, resource, kind, namespace, name, first_seen, updated_at, deleted_at, object
+		FROM objects WHERE uid = ?`, uid)
+	var r ObjectRow
+	var first, updated int64
+	var deleted sql.NullInt64
+	var data []byte
+	if err := row.Scan(&r.UID, &r.GVR.Group, &r.GVR.Version, &r.GVR.Resource, &r.Kind, &r.Namespace, &r.Name,
+		&first, &updated, &deleted, &data); err != nil {
+		return ObjectRow{}, nil, err
+	}
+	r.FirstSeen, r.UpdatedAt, r.DeletedAt = fromMS(first), fromMS(updated), fromNullMS(deleted)
+	return r, data, nil
+}
+
+// ResourceCount is the number of stored objects of a type.
+type ResourceCount struct {
+	Group, Resource, Kind string
+	Objects, Deleted      int
+}
+
+// ResourceCounts returns the number of objects and deleted objects of each
+// stored type, ordered by group and resource.
+func (s *Store) ResourceCounts(ctx context.Context) ([]ResourceCount, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT api_group, resource, max(kind),
+		sum(deleted_at IS NULL), sum(deleted_at IS NOT NULL)
+		FROM objects GROUP BY api_group, resource ORDER BY api_group, resource`)
+	if err != nil {
+		return nil, fmt.Errorf("count objects: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var result []ResourceCount
+	for rows.Next() {
+		var c ResourceCount
+		if err := rows.Scan(&c.Group, &c.Resource, &c.Kind, &c.Objects, &c.Deleted); err != nil {
+			return nil, err
+		}
+		result = append(result, c)
+	}
+	return result, rows.Err()
+}
+
+// RevisionTimes returns the resource versions and times of the newest
+// limit stored revisions of an object, newest first, without their content,
+// and the number of all its revisions.
+func (s *Store) RevisionTimes(ctx context.Context, uid string, limit int) ([]Revision, int, error) {
+	var total int
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM revisions WHERE uid = ?", uid).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("count revisions of %s: %w", uid, err)
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT resource_version, observed_at FROM revisions
+		WHERE uid = ? ORDER BY observed_at DESC, rowid DESC LIMIT ?`, uid, limit)
+	if err != nil {
+		return nil, 0, fmt.Errorf("read revisions of %s: %w", uid, err)
+	}
+	defer func() { _ = rows.Close() }()
+	var result []Revision
+	for rows.Next() {
+		var r Revision
+		var observed int64
+		if err := rows.Scan(&r.ResourceVersion, &observed); err != nil {
+			return nil, 0, err
+		}
+		r.ObservedAt = fromMS(observed)
+		result = append(result, r)
+	}
+	return result, total, rows.Err()
+}
+
+// RevisionWithPrevious returns the stored revision of an object with the
+// resource version, and the one stored before it (nil for the first).
+// sql.ErrNoRows if there is no such revision.
+func (s *Store) RevisionWithPrevious(ctx context.Context, uid, resourceVersion string) (*Revision, *Revision, error) {
+	var cur Revision
+	var rowid, observed int64
+	var gz []byte
+	err := s.db.QueryRowContext(ctx, `SELECT rowid, observed_at, object_gz FROM revisions
+		WHERE uid = ? AND resource_version = ? ORDER BY observed_at DESC, rowid DESC LIMIT 1`, uid, resourceVersion).Scan(&rowid, &observed, &gz)
+	if err != nil {
+		return nil, nil, err
+	}
+	cur.ResourceVersion, cur.ObservedAt = resourceVersion, fromMS(observed)
+	if cur.Object, err = gunzipBytes(gz); err != nil {
+		return nil, nil, fmt.Errorf("decompress revision %s of %s: %w", resourceVersion, uid, err)
+	}
+	var prev Revision
+	err = s.db.QueryRowContext(ctx, `SELECT resource_version, observed_at, object_gz FROM revisions
+		WHERE uid = ? AND (observed_at < ? OR (observed_at = ? AND rowid < ?))
+		ORDER BY observed_at DESC, rowid DESC LIMIT 1`, uid, observed, observed, rowid).Scan(&prev.ResourceVersion, &observed, &gz)
+	if errors.Is(err, sql.ErrNoRows) {
+		return &cur, nil, nil
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("read revision before %s of %s: %w", resourceVersion, uid, err)
+	}
+	prev.ObservedAt = fromMS(observed)
+	if prev.Object, err = gunzipBytes(gz); err != nil {
+		return nil, nil, fmt.Errorf("decompress revision %s of %s: %w", prev.ResourceVersion, uid, err)
+	}
+	return &cur, &prev, nil
 }

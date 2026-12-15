@@ -1,0 +1,223 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"k8s.io/apimachinery/pkg/runtime/schema"
+
+	"github.com/guettli/konmon/internal/checks"
+	"github.com/guettli/konmon/internal/config"
+	"github.com/guettli/konmon/internal/store"
+)
+
+var t0 = time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
+
+var deployGVR = schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}
+
+func testServer(t *testing.T) *Server {
+	t.Helper()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "konmon.db")
+	st, err := store.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := store.ObjectRef{GVR: deployGVR, Kind: "Deployment", Namespace: "shop", Name: "web", UID: "uid-web"}
+	obj := func(rv string, replicas int) []byte {
+		return []byte(`{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"web","namespace":"shop","uid":"uid-web","resourceVersion":"` +
+			rv + `"},"spec":{"replicas":` + strconv.Itoa(replicas) + `}}`)
+	}
+	err = st.Update(ctx, func(tx *store.Tx) error {
+		if _, err := tx.UpsertObject(ref, "1", "h1", obj("1", 1), true, t0); err != nil {
+			return err
+		}
+		if _, err := tx.UpsertObject(ref, "2", "h2", obj("2", 3), true, t0.Add(time.Minute)); err != nil {
+			return err
+		}
+		other := store.ObjectRef{GVR: schema.GroupVersionResource{Version: "v1", Resource: "pods"}, Kind: "Pod", Namespace: "kube-system", Name: "dns", UID: "uid-dns"}
+		if _, err := tx.UpsertObject(other, "5", "h5", []byte(`{"kind":"Pod"}`), false, t0); err != nil {
+			return err
+		}
+		if _, err := tx.UpdateConditions("uid-web", []store.Condition{{Type: "Available", Status: "False", Reason: "MinimumReplicasUnavailable"}}, t0); err != nil {
+			return err
+		}
+		_, _, err := tx.SyncFindings([]checks.Finding{
+			{Check: "conditions", Severity: "warning", GVR: deployGVR, Kind: "Deployment", Namespace: "shop", Name: "web", UID: "uid-web", Message: "Available=False"},
+			{Check: "container-cpu-limit", Severity: "info", GVR: deployGVR, Kind: "Deployment", Namespace: "shop", Name: "web", UID: "uid-web", Key: "c", Message: "limit"},
+			{Check: "old", Severity: "critical", GVR: deployGVR, Kind: "Deployment", Namespace: "shop", Name: "web", UID: "uid-web", Message: "gone"},
+		}, nil, t0)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = st.Update(ctx, func(tx *store.Tx) error {
+		_, _, err := tx.SyncFindings([]checks.Finding{
+			{Check: "conditions", Severity: "warning", GVR: deployGVR, Kind: "Deployment", Namespace: "shop", Name: "web", UID: "uid-web", Message: "Available=False"},
+			{Check: "container-cpu-limit", Severity: "info", GVR: deployGVR, Kind: "Deployment", Namespace: "shop", Name: "web", UID: "uid-web", Key: "c", Message: "limit"},
+		}, nil, t0.Add(2*time.Minute))
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = st.Close()
+	ro, err := store.OpenExisting(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ro.Close() })
+	cfg, err := config.Parse([]byte("ignore:\n- check: container-cpu-limit\n  comment: fine\n"), "ignore.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &Server{Store: ro, Config: cfg, DB: "konmon.db", Now: func() time.Time { return t0.Add(time.Hour) }}
+}
+
+func get(t *testing.T, h http.Handler, path string, v any) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://localhost:8090"+path, nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if v != nil {
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", path, rec.Code, rec.Body)
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), v); err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+	}
+	return rec
+}
+
+func TestFindings(t *testing.T) {
+	h := testServer(t).Handler()
+	var open struct{ Findings []Finding }
+	get(t, h, "/api/findings", &open)
+	if len(open.Findings) != 2 || open.Findings[0].Level != "WARN" || open.Findings[1].Level != "INFO" {
+		t.Fatalf("open: %+v", open.Findings)
+	}
+	if !strings.HasPrefix(open.Findings[1].Ignored, "ignore.yaml") || !strings.HasSuffix(open.Findings[1].Ignored, ": fine") || open.Findings[0].Ignored != "" {
+		t.Errorf("ignored: %+v", open.Findings)
+	}
+	var all struct{ Findings []Finding }
+	get(t, h, "/api/findings?since=24h", &all)
+	if len(all.Findings) != 3 || all.Findings[0].Check != "old" || all.Findings[0].Resolved.IsZero() {
+		t.Errorf("since: %+v", all.Findings)
+	}
+	if rec := get(t, h, "/api/findings?since=yesterday", nil); rec.Code != http.StatusBadRequest {
+		t.Errorf("bad since: %d", rec.Code)
+	}
+	var sum summary
+	get(t, h, "/api/summary", &sum)
+	if sum.Levels["WARN"] != 1 || sum.Levels["INFO"] != 0 || sum.Objects != 2 || sum.Types != 2 {
+		t.Errorf("summary: %+v", sum)
+	}
+}
+
+func TestObjects(t *testing.T) {
+	h := testServer(t).Handler()
+	var list struct {
+		Objects []Object
+		Total   int
+	}
+	get(t, h, "/api/objects?resource=deployments.apps", &list)
+	if list.Total != 1 || list.Objects[0].UID != "uid-web" || list.Objects[0].Resource != "deployments.apps" {
+		t.Errorf("by resource: %+v", list)
+	}
+	get(t, h, "/api/objects?q=DNS", &list)
+	if list.Total != 1 || list.Objects[0].Name != "dns" {
+		t.Errorf("search: %+v", list)
+	}
+	get(t, h, "/api/objects?q=kube-system+dns", &list)
+	if list.Total != 1 {
+		t.Errorf("search words: %+v", list)
+	}
+	get(t, h, "/api/objects?q=kube-system+web", &list)
+	if list.Total != 0 {
+		t.Errorf("search words, no match: %+v", list)
+	}
+	get(t, h, "/api/objects?sort=name&dir=desc", &list)
+	if len(list.Objects) != 2 || list.Objects[0].Name != "web" {
+		t.Errorf("sort: %+v", list)
+	}
+	get(t, h, "/api/objects?namespace=shop&resource=pods", &list)
+	if list.Total != 0 {
+		t.Errorf("no match: %+v", list)
+	}
+	var types []Resource
+	get(t, h, "/api/resources", &types)
+	if len(types) != 2 || types[0].Resource != "pods" || types[1].Resource != "deployments.apps" {
+		t.Errorf("resources: %+v", types)
+	}
+
+	var d objectDetail
+	get(t, h, "/api/objects/uid-web", &d)
+	if d.Kind != "Deployment" || !strings.Contains(d.YAML, "replicas: 3") || len(d.Findings) != 3 ||
+		len(d.Conditions) != 1 || len(d.Revisions) != 2 || d.RevisionCount != 2 || d.Revisions[0].ResourceVersion != "2" {
+		t.Errorf("object: %+v", d)
+	}
+	if rec := get(t, h, "/api/objects/nope", nil); rec.Code != http.StatusNotFound {
+		t.Errorf("missing object: %d", rec.Code)
+	}
+
+	var rev revisionDetail
+	get(t, h, "/api/objects/uid-web/revisions/2", &rev)
+	if rev.Previous != "1" || !strings.Contains(rev.Diff, "-  replicas: 1\n+  replicas: 3") || strings.Contains(rev.Diff, "resourceVersion:") {
+		t.Errorf("revision diff:\n%s", rev.Diff)
+	}
+	var first revisionDetail
+	get(t, h, "/api/objects/uid-web/revisions/1", &first)
+	if first.Previous != "" || first.Diff != "" || !strings.Contains(first.YAML, "replicas: 1") {
+		t.Errorf("first revision: %+v", first)
+	}
+	if rec := get(t, h, "/api/objects/uid-web/revisions/9", nil); rec.Code != http.StatusNotFound {
+		t.Errorf("missing revision: %d", rec.Code)
+	}
+}
+
+func TestGuard(t *testing.T) {
+	s := testServer(t)
+	h := s.Handler()
+	for _, tc := range []struct {
+		method, host string
+		want         int
+	}{
+		{http.MethodGet, "localhost:8090", http.StatusOK},
+		{http.MethodGet, "127.0.0.1:8090", http.StatusOK},
+		{http.MethodGet, "[::1]:8090", http.StatusOK},
+		{http.MethodGet, "evil.example:8090", http.StatusForbidden},
+		{http.MethodPost, "localhost:8090", http.StatusMethodNotAllowed},
+	} {
+		req := httptest.NewRequestWithContext(t.Context(), tc.method, "http://x/api/summary", nil)
+		req.Host = tc.host
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Errorf("%s %s: got %d, want %d", tc.method, tc.host, rec.Code, tc.want)
+		}
+	}
+	s.AllowAnyHost = true
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://evil.example/api/summary", nil)
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Errorf("AllowAnyHost: %d", rec.Code)
+	}
+	rec = get(t, h, "/", nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "app.js") {
+		t.Errorf("index: %d", rec.Code)
+	}
+	if !IsLoopbackAddr(&net.TCPAddr{IP: net.IPv6loopback}) || IsLoopbackAddr(&net.TCPAddr{IP: net.IPv4zero}) {
+		t.Error("IsLoopbackAddr")
+	}
+}

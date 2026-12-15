@@ -1,0 +1,422 @@
+// konmon web UI: plain JavaScript, no build step. All data is inserted as
+// text (never as HTML), so object content cannot inject markup.
+"use strict";
+
+const LEVELS = ["CRIT", "UNKNOWN", "WARN", "INFO"];
+const LEVEL_RANK = { CRIT: 0, UNKNOWN: 1, WARN: 2, INFO: 3 };
+
+// el creates an element: el("a", {href: "#"}, "text", child, ...).
+function el(tag, attrs, ...children) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k === "value") e.value = v;
+    else if (k === "checked") e.checked = !!v;
+    else e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of children.flat(Infinity)) {
+    if (c === undefined || c === null || c === false) continue;
+    e.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  }
+  return e;
+}
+
+async function api(path) {
+  const r = await fetch(path, { headers: { Accept: "application/json" } });
+  if (!r.ok) throw new Error(`${path}: ${r.status} ${(await r.text()).trim()}`);
+  return r.json();
+}
+
+// --- routing: #/view/arg?param=value ---
+
+function parseHash() {
+  const h = location.hash.replace(/^#\/?/, "");
+  const [path, query] = h.split("?");
+  const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
+  return { view: parts[0] || "findings", args: parts.slice(1), params: new URLSearchParams(query || "") };
+}
+
+function hashFor(view, args, params) {
+  let h = "#/" + [view, ...args.map(encodeURIComponent)].join("/");
+  const q = params.toString();
+  return q ? h + "?" + q : h;
+}
+
+// setParam changes URL parameters of the current view without a new
+// history entry, and calls rerender.
+function setParams(updates, rerender) {
+  const r = parseHash();
+  for (const [k, v] of Object.entries(updates)) {
+    if (v === "" || v === null || v === undefined || v === false) r.params.delete(k);
+    else r.params.set(k, v === true ? "1" : v);
+  }
+  history.replaceState(null, "", hashFor(r.view, r.args, r.params));
+  rerender(r.params);
+}
+
+// --- formatting ---
+
+function ago(t, now) {
+  if (!t) return "";
+  const s = Math.round(((now ? new Date(now) : new Date()) - new Date(t)) / 1000);
+  const abs = Math.abs(s);
+  let v;
+  if (abs < 60) v = `${abs}s`;
+  else if (abs < 3600) v = `${Math.floor(abs / 60)}m`;
+  else if (abs < 86400) v = `${Math.floor(abs / 3600)}h${Math.floor((abs % 3600) / 60) ? Math.floor((abs % 3600) / 60) + "m" : ""}`;
+  else v = `${Math.floor(abs / 86400)}d${Math.floor((abs % 86400) / 3600) ? Math.floor((abs % 86400) / 3600) + "h" : ""}`;
+  return s >= 0 ? `${v} ago` : `in ${v}`;
+}
+
+function timeCell(t, now) {
+  if (!t) return el("td", { class: "nowrap" });
+  return el("td", { class: "nowrap", title: new Date(t).toISOString() }, ago(t, now));
+}
+
+function levelSpan(level) {
+  return el("span", { class: `level level-${level}` }, level);
+}
+
+function objectLink(uid, text) {
+  return uid ? el("a", { href: hashFor("object", [uid], new URLSearchParams()) }, text) : text;
+}
+
+// --- tables ---
+
+// renderTable returns a table of rows. columns: {key, label, value(row)
+// for sorting and search, cell(row) -> td (optional), cls}. The sort is
+// kept in params (sort, dir); onSort(key, dir) is called on a click.
+function renderTable(columns, rows, params, onSort) {
+  const sortKey = params.get("sort") || "";
+  const dir = params.get("dir") === "desc" ? -1 : 1;
+  const col = columns.find((c) => c.key === sortKey);
+  if (col) {
+    const v = col.sortValue || col.value;
+    rows = [...rows].sort((a, b) => {
+      const x = v(a), y = v(b);
+      if (x === y) return 0;
+      if (x === undefined || x === null || x === "") return 1;
+      if (y === undefined || y === null || y === "") return -1;
+      return (x < y ? -1 : 1) * dir;
+    });
+  }
+  const head = el("tr", {}, columns.map((c) =>
+    el("th", {
+      class: c.key === sortKey ? (dir < 0 ? "sorted-desc" : "sorted-asc") : "",
+      title: "Sort",
+      onclick: () => onSort(c.key, c.key === sortKey && dir > 0 ? "desc" : "asc"),
+    }, c.label)));
+  const body = el("tbody", {});
+  const max = 2000;
+  for (const r of rows.slice(0, max)) {
+    const tr = el("tr", { class: r._class || "" });
+    for (const c of columns) tr.append(c.cell ? c.cell(r) : el("td", { class: c.cls || "" }, c.value(r) ?? ""));
+    body.append(tr);
+  }
+  const table = el("div", { class: "table-wrap" }, el("table", {}, el("thead", {}, head), body));
+  if (rows.length > max) table.append(el("p", { class: "muted" }, `Showing ${max} of ${rows.length} rows: filter to see the others.`));
+  return table;
+}
+
+// localTable is a table which keeps its sort itself (not in the URL), for
+// tables on a page with others.
+function localTable(columns, rows, sort, dir) {
+  const box = el("div", {});
+  const p = new URLSearchParams({ sort: sort || "", dir: dir || "asc" });
+  const render = () => box.replaceChildren(renderTable(columns, rows, p, (key, d) => {
+    p.set("sort", key);
+    p.set("dir", d);
+    render();
+  }));
+  render();
+  return box;
+}
+
+// matchesSearch: every word of q is in one of the values (case-insensitive).
+function matchesSearch(values, q) {
+  if (!q) return true;
+  const text = values.join("\u0000").toLowerCase();
+  return q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => text.includes(w));
+}
+
+function select(name, value, options, onchange) {
+  return el("select", { name, onchange: (e) => onchange(e.target.value) },
+    options.map(([v, label]) => el("option", { value: v, selected: v === value }, label)));
+}
+
+function facetOptions(rows, get, allLabel) {
+  const values = [...new Set(rows.map(get).filter(Boolean))].sort();
+  return [["", allLabel], ...values.map((v) => [v, v])];
+}
+
+function searchBox(value, placeholder, onchange) {
+  let timer;
+  return el("input", {
+    type: "search", value, placeholder,
+    oninput: (e) => { clearTimeout(timer); timer = setTimeout(() => onchange(e.target.value), 200); },
+  });
+}
+
+// --- views ---
+
+const main = () => document.getElementById("main");
+
+function show(...nodes) {
+  main().replaceChildren(...nodes.flat(Infinity).filter((n) => n !== null && n !== undefined && n !== false));
+}
+
+async function viewFindings(params) {
+  const since = params.get("since") || "";
+  const token = routing;
+  const data = await api("/api/findings" + (since ? "?since=" + encodeURIComponent(since) : ""));
+  const all = data.findings.map((f) => ({
+    ...f,
+    _class: [f.resolved ? "resolved" : "", f.ignored ? "ignored" : ""].join(" "),
+  }));
+  const render = (p) => {
+    const minLevel = p.get("level") || "WARN";
+    const q = p.get("q") || "";
+    const check = p.get("check") || "", ns = p.get("namespace") || "", res = p.get("resource") || "";
+    const showIgnored = p.get("ignored") === "1";
+    let hidden = 0;
+    const rows = all.filter((f) => {
+      if (!showIgnored && f.ignored) return false;
+      if (check && f.check !== check) return false;
+      if (ns && f.namespace !== ns) return false;
+      if (res && f.resource !== res) return false;
+      if (!matchesSearch([f.level, f.check, f.namespace, f.resource, f.kind, f.name, f.message, f.container, f.condition, f.key], q)) return false;
+      // CRIT also shows UNKNOWN: a condition which is not known may be critical.
+      if (minLevel !== "all" && LEVEL_RANK[f.level] > Math.max(LEVEL_RANK[minLevel] ?? 3, 1)) {
+        hidden++;
+        return false;
+      }
+      return true;
+    });
+    const update = (u) => setParams(u, render);
+    const columns = [
+      { key: "level", label: "Level", value: (f) => f.level, sortValue: (f) => LEVEL_RANK[f.level], cell: (f) => el("td", {}, levelSpan(f.level)) },
+      { key: "check", label: "Check", value: (f) => f.check, cls: "nowrap" },
+      { key: "namespace", label: "Namespace", value: (f) => f.namespace, cls: "nowrap" },
+      { key: "resource", label: "Resource", value: (f) => f.resource, cls: "nowrap" },
+      { key: "name", label: "Name", value: (f) => f.name, cell: (f) => el("td", { class: "nowrap" }, objectLink(f.uid, f.name)) },
+      {
+        key: "message", label: "Message", value: (f) => f.message,
+        cell: (f) => el("td", { class: "msg" }, f.message, f.ignored ? el("div", { class: "muted" }, "ignored: " + f.ignored) : null),
+      },
+      { key: "firstSeen", label: "First seen", value: (f) => f.firstSeen, cell: (f) => timeCell(f.firstSeen, data.now) },
+      { key: "resolved", label: "Resolved", value: (f) => f.resolved || "", cell: (f) => timeCell(f.resolved, data.now) },
+    ];
+    const controls = el("div", { class: "controls" },
+      el("label", {}, "Show", select("since", since, [["", "open now"], ["24h", "open or resolved in 24h"], ["168h", "… in 7 days"], ["720h", "… in 30 days"]],
+        (v) => { setParams({ since: v }, () => {}); route(); })),
+      el("label", {}, "Level", select("level", minLevel, [["all", "all"], ["WARN", "WARN and above"], ["CRIT", "CRIT and UNKNOWN"]], (v) => update({ level: v === "WARN" ? null : v }))),
+      el("label", {}, "Check", select("check", check, facetOptions(all, (f) => f.check, "all"), (v) => update({ check: v }))),
+      el("label", {}, "Namespace", select("namespace", ns, facetOptions(all, (f) => f.namespace, "all"), (v) => update({ namespace: v }))),
+      el("label", {}, "Resource", select("resource", res, facetOptions(all, (f) => f.resource, "all"), (v) => update({ resource: v }))),
+      searchBox(q, "Search findings", (v) => update({ q: v })),
+      all.some((f) => f.ignored) ? el("label", {}, el("input", { type: "checkbox", checked: showIgnored, onchange: (e) => update({ ignored: e.target.checked }) }), "ignored") : null,
+      el("button", { onclick: () => route() }, "Reload"),
+    );
+    const counts = LEVELS.map((l) => [l, rows.filter((f) => f.level === l).length]).filter(([, n]) => n > 0);
+    show(
+      el("h1", {}, since ? "Findings" : "Open findings"),
+      controls,
+      el("p", { class: "count" }, `${rows.length} findings`,
+        counts.length ? " (" : "", counts.map(([l, n], i) => [i ? ", " : "", el("span", { class: `level-${l}` }, `${n} ${l}`)]), counts.length ? ")" : "",
+        hidden ? `, ${hidden} below the level` : ""),
+      renderTable(columns, rows, p, (key, dir) => update({ sort: key, dir })),
+    );
+  };
+  if (token === routing) render(params);
+}
+
+let resourcesCache, resourcesAt = 0;
+async function resources() {
+  if (!resourcesCache || Date.now() - resourcesAt > 60000) {
+    resourcesCache = await api("/api/resources");
+    resourcesAt = Date.now();
+  }
+  return resourcesCache;
+}
+
+async function viewObjects(params) {
+  const token = routing;
+  const types = await resources();
+  const resource = params.get("resource") || "", ns = params.get("namespace") || "", q = params.get("q") || "";
+  const deleted = params.get("deleted") === "1";
+  const qs = new URLSearchParams({ limit: "2000" });
+  // The server sorts, so a sort covers all objects, not only those shown.
+  const serverSort = { resource: "resource", namespace: "namespace", name: "name", firstSeen: "first_seen", updatedAt: "updated_at", deletedAt: "deleted_at" };
+  if (serverSort[params.get("sort")]) {
+    qs.set("sort", serverSort[params.get("sort")]);
+    if (params.get("dir") === "desc") qs.set("dir", "desc");
+  }
+  if (resource) qs.set("resource", resource);
+  if (ns) qs.set("namespace", ns);
+  if (q) qs.set("q", q);
+  if (deleted) qs.set("deleted", "1");
+  const data = await api("/api/objects?" + qs);
+  if (token !== routing) return;
+  const refetch = (u) => { setParams(u, () => {}); route(); };
+  const render = (p) => {
+    const columns = [
+      { key: "resource", label: "Resource", value: (o) => o.resource, cls: "nowrap" },
+      { key: "namespace", label: "Namespace", value: (o) => o.namespace, cls: "nowrap" },
+      { key: "name", label: "Name", value: (o) => o.name, cell: (o) => el("td", {}, objectLink(o.uid, o.name)) },
+      { key: "firstSeen", label: "First seen", value: (o) => o.firstSeen, cell: (o) => timeCell(o.firstSeen) },
+      { key: "updatedAt", label: "Changed", value: (o) => o.updatedAt, cell: (o) => timeCell(o.updatedAt) },
+      { key: "deletedAt", label: "Deleted", value: (o) => o.deletedAt || "", cell: (o) => timeCell(o.deletedAt) },
+    ];
+    const rows = data.objects.map((o) => ({ ...o, _class: o.deletedAt ? "resolved" : "" }));
+    show(
+      el("h1", {}, "Objects"),
+      el("div", { class: "controls" },
+        el("label", {}, "Type", select("resource", resource,
+          [["", "all"], ...types.filter((t) => t.objects > 0 || deleted).map((t) => [t.resource, `${t.resource} (${t.objects})`])],
+          (v) => refetch({ resource: v }))),
+        el("label", {}, "Namespace", el("input", { type: "text", value: ns, placeholder: "all", onchange: (e) => refetch({ namespace: e.target.value.trim() }) })),
+        searchBox(q, "Search name, namespace, kind", (v) => refetch({ q: v })),
+        el("label", {}, el("input", { type: "checkbox", checked: deleted, onchange: (e) => refetch({ deleted: e.target.checked }) }), "deleted"),
+      ),
+      el("p", { class: "count" }, data.totalCapped ? `${data.objects.length} of more than ${data.total - 1} objects`
+        : data.total > data.objects.length ? `${data.objects.length} of ${data.total} objects: narrow the type, namespace or search to see the others` : `${data.total} objects`),
+      renderTable(columns, rows, p, (key, dir) => refetch({ sort: key, dir })),
+    );
+  };
+  render(params);
+}
+
+async function viewTypes(params) {
+  const token = routing;
+  resourcesCache = undefined;
+  const types = await resources();
+  if (token !== routing) return;
+  const render = (p) => {
+    const q = p.get("q") || "";
+    const rows = types.filter((t) => matchesSearch([t.resource, t.kind], q));
+    const columns = [
+      { key: "resource", label: "Resource", value: (t) => t.resource,
+        cell: (t) => el("td", {}, el("a", { href: hashFor("objects", [], new URLSearchParams({ resource: t.resource })) }, t.resource)) },
+      { key: "kind", label: "Kind", value: (t) => t.kind },
+      { key: "objects", label: "Objects", value: (t) => t.objects },
+      { key: "deleted", label: "Deleted", value: (t) => t.deleted },
+    ];
+    show(
+      el("h1", {}, "Types"),
+      el("div", { class: "controls" }, searchBox(q, "Search types", (v) => setParams({ q: v }, render))),
+      el("p", { class: "count" }, `${rows.length} types`),
+      renderTable(columns, rows, p, (key, dir) => setParams({ sort: key, dir }, render)),
+    );
+  };
+  render(params);
+}
+
+function diffPre(text) {
+  const pre = el("pre", {});
+  for (const line of text.split("\n")) {
+    let cls = "";
+    if (line.startsWith("+") && !line.startsWith("+++")) cls = "add";
+    else if (line.startsWith("-") && !line.startsWith("---")) cls = "del";
+    else if (line.startsWith("@@")) cls = "hunk";
+    pre.append(cls ? el("span", { class: cls }, line) : document.createTextNode(line + "\n"));
+  }
+  return pre;
+}
+
+async function viewObject(args, params) {
+  const uid = args[0];
+  const token = routing;
+  const o = await api("/api/objects/" + encodeURIComponent(uid));
+  if (token !== routing) return;
+  const findingRows = o.findings.map((f) => ({ ...f, _class: f.resolved ? "resolved" : "" }));
+  const revBox = el("div", {});
+  const showRevision = async (rv) => {
+    revBox.replaceChildren(el("p", { class: "muted" }, "Loading…"));
+    try {
+      const r = await api(`/api/objects/${encodeURIComponent(uid)}/revisions/${encodeURIComponent(rv)}`);
+      revBox.replaceChildren(
+        el("h2", {}, `Revision ${r.resourceVersion}`, el("span", { class: "muted" }, ` observed ${ago(r.observedAt)}`)),
+        r.diff ? diffPre(r.diff) : el("p", { class: "muted" }, r.previous ? "No change besides metadata." : "The first stored revision."),
+        el("details", {}, el("summary", {}, "Full YAML of this revision"), el("pre", {}, r.yaml)),
+      );
+    } catch (e) {
+      revBox.replaceChildren(el("p", { class: "error" }, e.message));
+    }
+  };
+  show(
+    el("h1", {}, `${o.kind} ${o.namespace ? o.namespace + "/" : ""}${o.name}`),
+    el("dl", { class: "meta" },
+      el("dt", {}, "Resource"), el("dd", {}, el("a", { href: hashFor("objects", [], new URLSearchParams({ resource: o.resource })) }, o.resource), " ", el("span", { class: "muted" }, o.apiVersion)),
+      o.namespace ? [el("dt", {}, "Namespace"), el("dd", {}, el("a", { href: hashFor("objects", [], new URLSearchParams({ namespace: o.namespace })) }, o.namespace))] : null,
+      el("dt", {}, "UID"), el("dd", { class: "mono" }, o.uid),
+      el("dt", {}, "First seen"), el("dd", { title: o.firstSeen }, ago(o.firstSeen)),
+      el("dt", {}, "Changed"), el("dd", { title: o.updatedAt }, ago(o.updatedAt)),
+      o.deletedAt ? [el("dt", {}, "Deleted"), el("dd", { title: o.deletedAt }, ago(o.deletedAt))] : null,
+    ),
+    el("h2", {}, `Findings (${o.findings.length})`),
+    o.findings.length ? localTable([
+      { key: "level", label: "Level", value: (f) => f.level, sortValue: (f) => LEVEL_RANK[f.level], cell: (f) => el("td", {}, levelSpan(f.level)) },
+      { key: "check", label: "Check", value: (f) => f.check, cls: "nowrap" },
+      { key: "message", label: "Message", value: (f) => f.message, cls: "msg" },
+      { key: "firstSeen", label: "First seen", value: (f) => f.firstSeen, cell: (f) => timeCell(f.firstSeen) },
+      { key: "resolved", label: "Resolved", value: (f) => f.resolved || "", cell: (f) => timeCell(f.resolved) },
+    ], findingRows, "level") : el("p", { class: "muted" }, "None recorded."),
+    el("h2", {}, `Condition changes (${o.conditions.length})`),
+    o.conditions.length ? localTable([
+      { key: "observedAt", label: "Observed", value: (c) => c.observedAt, cell: (c) => timeCell(c.observedAt) },
+      { key: "type", label: "Type", value: (c) => c.type },
+      { key: "status", label: "Status", value: (c) => (c.change === "removed" ? "removed" : c.status) },
+      { key: "reason", label: "Reason", value: (c) => c.reason },
+      { key: "message", label: "Message", value: (c) => c.message, cls: "msg" },
+    ], o.conditions, "observedAt", "desc") : el("p", { class: "muted" }, "None recorded."),
+    el("h2", {}, `Revisions (${o.revisionCount})`),
+    o.revisionCount > o.revisions.length ? el("p", { class: "muted" }, `The newest ${o.revisions.length} of ${o.revisionCount}.`) : null,
+    o.revisions.length ? el("select", { size: Math.min(o.revisions.length, 8), class: "revisions", onchange: (e) => showRevision(e.target.value) },
+      o.revisions.map((r, i) => el("option", { value: r.resourceVersion, title: r.observedAt },
+        `${new Date(r.observedAt).toLocaleString()} · ${ago(r.observedAt)} · resourceVersion ${r.resourceVersion}${i === o.revisions.length - 1 && o.revisionCount === o.revisions.length ? " (first stored)" : ""}`)))
+      : el("p", { class: "muted" }, "None stored: the type is in --no-revisions-for, or they are older than --retention."),
+    revBox,
+    el("h2", {}, "Current object"),
+    el("pre", {}, o.yaml),
+  );
+}
+
+// --- main ---
+
+async function refreshSummary() {
+  try {
+    const s = await api("/api/summary");
+    const levels = LEVELS.filter((l) => s.levels[l]).map((l) =>
+      el("a", { class: `level level-${l}`, href: hashFor("findings", [], new URLSearchParams({ level: "all" })), title: "Open findings" }, `${s.levels[l]} ${l}`));
+    document.getElementById("summary").replaceChildren(
+      el("span", { class: "badges" }, levels.length ? levels : el("span", {}, "no open findings")),
+      ` · ${s.objects} objects of ${s.types} types`,
+      s.lastSeen ? ` · last evaluation ${ago(s.lastSeen, s.now)}` : "",
+      el("span", { title: s.version }, ` · ${s.db}`),
+    );
+  } catch (e) {
+    document.getElementById("summary").replaceChildren(el("span", { class: "error" }, e.message));
+  }
+}
+
+let routing = 0;
+async function route() {
+  const id = ++routing;
+  try {
+    const { view, args, params } = parseHash();
+    for (const a of document.querySelectorAll("nav a")) a.classList.toggle("active", a.dataset.nav === view || (view === "object" && a.dataset.nav === "objects"));
+    if (view === "objects") await viewObjects(params);
+    else if (view === "types") await viewTypes(params);
+    else if (view === "object") await viewObject(args, params);
+    else await viewFindings(params);
+  } catch (e) {
+    if (id === routing) show(el("p", { class: "error" }, e.message));
+  }
+}
+
+window.addEventListener("hashchange", route);
+route();
+refreshSummary();
+setInterval(refreshSummary, 30000);

@@ -1,0 +1,494 @@
+// Package web serves a read-only web UI and a JSON API for the database of
+// 'konmon run': findings, stored objects, their revisions and condition
+// history. It never writes to the database or talks to the cluster.
+package web
+
+import (
+	"cmp"
+	"database/sql"
+	"embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"net"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/pmezard/go-difflib/difflib"
+	"sigs.k8s.io/yaml"
+
+	"github.com/guettli/konmon/internal/checks"
+	"github.com/guettli/konmon/internal/config"
+	"github.com/guettli/konmon/internal/store"
+)
+
+//go:embed static
+var static embed.FS
+
+// Server serves the UI and the API.
+type Server struct {
+	Store *store.Store
+	// Config holds ignore rules: findings they match are marked ignored.
+	// nil: none.
+	Config *config.Config
+	// DB is the path of the database, shown in the UI.
+	DB      string
+	Version string
+	// AllowAnyHost disables the check of the Host header (which blocks DNS
+	// rebinding); set when listening on a non-loopback address on purpose.
+	AllowAnyHost bool
+	Log          *slog.Logger
+	// Now returns the current time; time.Now if nil.
+	Now func() time.Time
+}
+
+// Handler returns the HTTP handler of the server.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	files, err := fs.Sub(static, "static")
+	if err != nil {
+		panic(err)
+	}
+	mux.Handle("GET /", http.FileServerFS(files))
+	mux.HandleFunc("GET /api/summary", s.summary)
+	mux.HandleFunc("GET /api/findings", s.findings)
+	mux.HandleFunc("GET /api/resources", s.resources)
+	mux.HandleFunc("GET /api/objects", s.objects)
+	mux.HandleFunc("GET /api/objects/{uid}", s.object)
+	mux.HandleFunc("GET /api/objects/{uid}/revisions/{rv}", s.revision)
+	return s.guard(mux)
+}
+
+// guard allows only GET and HEAD, and with a loopback listener only Host
+// headers of loopback names: a web page of another site cannot read the
+// API through DNS rebinding.
+func (s *Server) guard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			http.Error(w, "read-only", http.StatusMethodNotAllowed)
+			return
+		}
+		if !s.AllowAnyHost && !loopbackHost(r.Host) {
+			http.Error(w, "konmon web answers only requests to localhost", http.StatusForbidden)
+			return
+		}
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// loopbackHost reports whether the Host header names this machine.
+func loopbackHost(hostport string) bool {
+	host := hostport
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		host = h
+	}
+	host = strings.Trim(host, "[]")
+	if strings.EqualFold(host, "localhost") || strings.HasSuffix(strings.ToLower(host), ".localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// IsLoopbackAddr reports whether a listener's address is a loopback IP.
+func IsLoopbackAddr(addr net.Addr) bool {
+	tcp, ok := addr.(*net.TCPAddr)
+	return ok && tcp.IP.IsLoopback()
+}
+
+func (s *Server) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
+func (s *Server) writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	enc := json.NewEncoder(w)
+	if err := enc.Encode(v); err != nil && s.Log != nil {
+		s.Log.Debug("write response", "err", err)
+	}
+}
+
+func (s *Server) fail(w http.ResponseWriter, err error) {
+	if errors.Is(err, sql.ErrNoRows) {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	if s.Log != nil {
+		s.Log.Warn("web request failed", "err", err)
+	}
+	http.Error(w, err.Error(), http.StatusInternalServerError)
+}
+
+// Finding is a finding of the API.
+type Finding struct {
+	ID        int64             `json:"id"`
+	Level     string            `json:"level"`
+	Check     string            `json:"check"`
+	Severity  string            `json:"severity"`
+	Resource  string            `json:"resource,omitempty"`
+	Kind      string            `json:"kind,omitempty"`
+	Namespace string            `json:"namespace,omitempty"`
+	Name      string            `json:"name,omitempty"`
+	UID       string            `json:"uid,omitempty"`
+	Key       string            `json:"key,omitempty"`
+	Message   string            `json:"message"`
+	Condition string            `json:"condition,omitempty"`
+	Container string            `json:"container,omitempty"`
+	Details   map[string]string `json:"details,omitempty"`
+	Group     string            `json:"group,omitempty"`
+	Since     time.Time         `json:"since,omitzero"`
+	FirstSeen time.Time         `json:"firstSeen"`
+	LastSeen  time.Time         `json:"lastSeen"`
+	Resolved  time.Time         `json:"resolved,omitzero"`
+	// Ignored names the ignore rule of --config which matches it.
+	Ignored string `json:"ignored,omitempty"`
+}
+
+func (s *Server) toFinding(r *store.FindingRow, now time.Time) Finding {
+	f := &r.Finding
+	j := Finding{
+		ID: r.ID, Level: f.Level(), Check: f.Check, Severity: f.Severity,
+		Kind: f.Kind, Namespace: f.Namespace, Name: f.Name, UID: f.UID, Key: f.Key,
+		Message: f.Message, Condition: f.Condition, Container: f.Container, Details: f.Details,
+		Group: f.Group, Since: f.Since, FirstSeen: r.FirstSeen, LastSeen: r.LastSeen, Resolved: r.ResolvedAt,
+	}
+	if f.GVR.Resource != "" {
+		j.Resource = checks.FormatResource(f.GVR.GroupResource())
+	}
+	if s.Config != nil {
+		if rule := s.Config.Ignored(f, now); rule != nil {
+			j.Ignored = ruleText(rule)
+		}
+	}
+	return j
+}
+
+func ruleText(r *config.IgnoreRule) string {
+	if r.Source == "" {
+		return r.Comment
+	}
+	return r.Source + ": " + r.Comment
+}
+
+type summary struct {
+	DB      string    `json:"db"`
+	Version string    `json:"version"`
+	Now     time.Time `json:"now"`
+	// Levels counts the open findings by level.
+	Levels  map[string]int `json:"levels"`
+	Objects int            `json:"objects"`
+	Deleted int            `json:"deleted"`
+	Types   int            `json:"types"`
+	// LastSeen is the newest last_seen of a finding: when 'konmon run'
+	// evaluated last (zero if there are no findings).
+	LastSeen time.Time `json:"lastSeen,omitzero"`
+}
+
+func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
+	now := s.now()
+	rows, err := s.Store.FindingsAt(r.Context(), now)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	sum := summary{DB: s.DB, Version: s.Version, Now: now, Levels: map[string]int{}}
+	for i := range rows {
+		if s.Config != nil && s.Config.Ignored(&rows[i].Finding, now) != nil {
+			continue
+		}
+		sum.Levels[rows[i].Finding.Level()]++
+		if rows[i].LastSeen.After(sum.LastSeen) {
+			sum.LastSeen = rows[i].LastSeen
+		}
+	}
+	counts, err := s.Store.ResourceCounts(r.Context())
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	for _, c := range counts {
+		sum.Objects += c.Objects
+		sum.Deleted += c.Deleted
+		if c.Objects > 0 {
+			sum.Types++
+		}
+	}
+	s.writeJSON(w, sum)
+}
+
+// findings returns the open findings, with ?since= (a duration like 24h)
+// also those resolved since then.
+func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
+	now := s.now()
+	var rows []store.FindingRow
+	var err error
+	if v := r.URL.Query().Get("since"); v != "" {
+		d, perr := time.ParseDuration(v)
+		if perr != nil || d < 0 {
+			http.Error(w, "since: a duration like 24h", http.StatusBadRequest)
+			return
+		}
+		rows, err = s.Store.FindingsSince(r.Context(), now.Add(-d))
+	} else {
+		rows, err = s.Store.FindingsAt(r.Context(), now)
+	}
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	result := make([]Finding, 0, len(rows))
+	for i := range rows {
+		result = append(result, s.toFinding(&rows[i], now))
+	}
+	sortFindings(result)
+	s.writeJSON(w, map[string]any{"now": now, "findings": result})
+}
+
+// Resource is a stored type with its number of objects.
+type Resource struct {
+	Resource string `json:"resource"` // resource.group
+	Group    string `json:"group"`
+	Name     string `json:"name"` // plural name
+	Kind     string `json:"kind"`
+	Objects  int    `json:"objects"`
+	Deleted  int    `json:"deleted"`
+}
+
+func (s *Server) resources(w http.ResponseWriter, r *http.Request) {
+	counts, err := s.Store.ResourceCounts(r.Context())
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	result := make([]Resource, 0, len(counts))
+	for _, c := range counts {
+		result = append(result, Resource{
+			Resource: formatGR(c.Group, c.Resource), Group: c.Group, Name: c.Resource, Kind: c.Kind,
+			Objects: c.Objects, Deleted: c.Deleted,
+		})
+	}
+	s.writeJSON(w, result)
+}
+
+func formatGR(group, resource string) string {
+	if group == "" {
+		return resource
+	}
+	return resource + "." + group
+}
+
+// Object is a stored object without content.
+type Object struct {
+	UID        string    `json:"uid"`
+	Resource   string    `json:"resource"`
+	APIVersion string    `json:"apiVersion"`
+	Kind       string    `json:"kind"`
+	Namespace  string    `json:"namespace,omitempty"`
+	Name       string    `json:"name"`
+	FirstSeen  time.Time `json:"firstSeen"`
+	UpdatedAt  time.Time `json:"updatedAt"`
+	DeletedAt  time.Time `json:"deletedAt,omitzero"`
+}
+
+func toObject(o *store.ObjectRow) Object {
+	apiVersion := o.GVR.Version
+	if o.GVR.Group != "" {
+		apiVersion = o.GVR.Group + "/" + o.GVR.Version
+	}
+	return Object{
+		UID: o.UID, Resource: formatGR(o.GVR.Group, o.GVR.Resource), APIVersion: apiVersion, Kind: o.Kind,
+		Namespace: o.Namespace, Name: o.Name, FirstSeen: o.FirstSeen, UpdatedAt: o.UpdatedAt, DeletedAt: o.DeletedAt,
+	}
+}
+
+// objects lists stored objects: ?resource=resource.group, ?namespace=,
+// ?q= (substring of name, namespace or kind), ?deleted=1, ?limit=.
+func (s *Server) objects(w http.ResponseWriter, r *http.Request) {
+	v := r.URL.Query()
+	q := store.ObjectQuery{
+		Namespace: v.Get("namespace"), Search: v.Get("q"), Deleted: v.Get("deleted") == "1",
+		Sort: v.Get("sort"), Desc: v.Get("dir") == "desc",
+	}
+	if res := v.Get("resource"); res != "" {
+		q.Resource, q.Group, _ = strings.Cut(res, ".")
+	}
+	if l, err := strconv.Atoi(v.Get("limit")); err == nil && l > 0 {
+		q.Limit = min(l, 20000)
+	}
+	rows, total, err := s.Store.ListObjects(r.Context(), q)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	result := make([]Object, 0, len(rows))
+	for i := range rows {
+		result = append(result, toObject(&rows[i]))
+	}
+	s.writeJSON(w, map[string]any{"objects": result, "total": total, "totalCapped": total > store.MaxObjectCount})
+}
+
+// ConditionChange is a recorded change of a condition.
+type ConditionChange struct {
+	ObservedAt         time.Time `json:"observedAt"`
+	Change             string    `json:"change"`
+	Type               string    `json:"type"`
+	Status             string    `json:"status"`
+	Reason             string    `json:"reason,omitempty"`
+	Message            string    `json:"message,omitempty"`
+	LastTransitionTime string    `json:"lastTransitionTime,omitempty"`
+}
+
+// RevisionInfo is a stored revision without content.
+type RevisionInfo struct {
+	ResourceVersion string    `json:"resourceVersion"`
+	ObservedAt      time.Time `json:"observedAt"`
+}
+
+type objectDetail struct {
+	Object
+	YAML       string            `json:"yaml"`
+	Findings   []Finding         `json:"findings"`
+	Conditions []ConditionChange `json:"conditions"`
+	// Revisions are the newest maxRevisions, newest first, of
+	// RevisionCount.
+	Revisions     []RevisionInfo `json:"revisions"`
+	RevisionCount int            `json:"revisionCount"`
+}
+
+// maxRevisions is the number of revisions the object page lists.
+const maxRevisions = 200
+
+func (s *Server) object(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	uid := r.PathValue("uid")
+	row, data, err := s.Store.ObjectByUID(ctx, uid)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	now := s.now()
+	d := objectDetail{Object: toObject(&row), Findings: []Finding{}, Conditions: []ConditionChange{}, Revisions: []RevisionInfo{}}
+	d.YAML = toYAML(data)
+	findings, err := s.Store.FindingsOfObject(ctx, uid, time.Time{})
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	for i := range findings {
+		d.Findings = append(d.Findings, s.toFinding(&findings[i], now))
+	}
+	history, err := s.Store.ConditionHistory(ctx, uid, time.Time{})
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	for _, h := range history {
+		d.Conditions = append(d.Conditions, ConditionChange{
+			ObservedAt: h.ObservedAt, Change: h.Change, Type: h.Type, Status: h.Status,
+			Reason: h.Reason, Message: h.Message, LastTransitionTime: h.LastTransitionTime,
+		})
+	}
+	revs, total, err := s.Store.RevisionTimes(ctx, uid, maxRevisions)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	d.RevisionCount = total
+	for _, rv := range revs {
+		d.Revisions = append(d.Revisions, RevisionInfo{ResourceVersion: rv.ResourceVersion, ObservedAt: rv.ObservedAt})
+	}
+	s.writeJSON(w, d)
+}
+
+func toYAML(data []byte) string {
+	y, err := yaml.JSONToYAML(data)
+	if err != nil {
+		return string(data)
+	}
+	return string(y)
+}
+
+type revisionDetail struct {
+	RevisionInfo
+	YAML string `json:"yaml"`
+	// Previous is the revision before; empty for the first one.
+	Previous string `json:"previous,omitempty"`
+	// Diff is a unified diff from the previous revision.
+	Diff string `json:"diff,omitempty"`
+}
+
+// noisyFields change on every write and hide the real change in a diff.
+var noisyFields = []string{"resourceVersion", "managedFields", "generation"}
+
+func (s *Server) revision(w http.ResponseWriter, r *http.Request) {
+	uid, rv := r.PathValue("uid"), r.PathValue("rv")
+	cur, prev, err := s.Store.RevisionWithPrevious(r.Context(), uid, rv)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	d := revisionDetail{RevisionInfo: RevisionInfo{ResourceVersion: rv, ObservedAt: cur.ObservedAt}, YAML: toYAML(cur.Object)}
+	if prev != nil {
+		d.Previous = prev.ResourceVersion
+		d.Diff, err = diff(prev.Object, cur.Object, d.Previous, rv)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+	}
+	s.writeJSON(w, d)
+}
+
+// diff returns a unified diff of two versions of an object as YAML,
+// without the fields which change on every write.
+func diff(a, b []byte, nameA, nameB string) (string, error) {
+	ya, err := quietYAML(a)
+	if err != nil {
+		return "", err
+	}
+	yb, err := quietYAML(b)
+	if err != nil {
+		return "", err
+	}
+	return difflib.GetUnifiedDiffString(difflib.UnifiedDiff{
+		A: difflib.SplitLines(ya), B: difflib.SplitLines(yb),
+		FromFile: "resourceVersion " + nameA, ToFile: "resourceVersion " + nameB, Context: 3,
+	})
+}
+
+func quietYAML(data []byte) (string, error) {
+	var obj map[string]any
+	if err := json.Unmarshal(data, &obj); err != nil {
+		return "", fmt.Errorf("decode revision: %w", err)
+	}
+	if md, ok := obj["metadata"].(map[string]any); ok {
+		for _, f := range noisyFields {
+			delete(md, f)
+		}
+	}
+	y, err := yaml.Marshal(obj)
+	return string(y), err
+}
+
+// sortFindings orders findings like the text output: by level (CRIT
+// first), then namespace, resource, name.
+func sortFindings(fs []Finding) {
+	rank := map[string]int{"CRIT": 0, "UNKNOWN": 1, "WARN": 2, "INFO": 3}
+	slices.SortFunc(fs, func(a, b Finding) int {
+		return cmp.Or(cmp.Compare(rank[a.Level], rank[b.Level]), cmp.Compare(a.Namespace, b.Namespace),
+			cmp.Compare(a.Resource, b.Resource), cmp.Compare(a.Name, b.Name), cmp.Compare(a.Check, b.Check))
+	})
+}
