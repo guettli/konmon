@@ -379,7 +379,8 @@ function lineChart({ title, series, marks = [], format, width = 360, height = 12
   let xmin = Math.min(...xs),
     xmax = Math.max(...xs);
   if (xmax === xmin) xmax = xmin + 3600000;
-  const ymax = Math.max(...points.map((p) => p[1]), ...marks.map((m) => m.value)) * 1.1 || 1;
+  const top0 = Math.max(...points.map((p) => p[1]), ...marks.map((m) => m.value));
+  const ymax = top0 * 1.1 || 1;
   const x = (t) => left + ((t - xmin) / (xmax - xmin)) * (width - left - right);
   const y = (v) => height - bottom - (v / ymax) * (height - top - bottom);
   const svg = svgEl("svg", {
@@ -388,17 +389,24 @@ function lineChart({ title, series, marks = [], format, width = 360, height = 12
     height,
     viewBox: `0 0 ${width} ${height}`,
     role: "img",
-    "aria-label": title,
+    "aria-label": `${title}: up to ${format(top0)}, ${shortTime(xmin)} to ${shortTime(xmax)}`,
   });
   svg.append(
     svgEl("text", { x: left, y: 11, class: "chart-title" }, title),
     svgEl("line", { x1: left, y1: height - bottom, x2: width - right, y2: height - bottom, class: "axis" }),
     svgEl("text", { x: left - 4, y: y(0), class: "label end" }, format(0)),
-    svgEl("text", { x: left - 4, y: y(ymax / 1.1) + 4, class: "label end" }, format(ymax / 1.1)),
+    top0 > 0 ? svgEl("text", { x: left - 4, y: y(top0) + 4, class: "label end" }, format(top0)) : null,
     svgEl("text", { x: left, y: height - 4, class: "label" }, shortTime(xmin)),
     svgEl("text", { x: width - right, y: height - 4, class: "label end" }, shortTime(xmax)),
   );
+  // One label for marks of the same value (a request equal to the limit).
+  const merged = [];
   for (const m of marks) {
+    const same = merged.find((x) => x.value === m.value);
+    if (same) same.label += " = " + m.label;
+    else merged.push({ ...m });
+  }
+  for (const m of merged) {
     svg.append(
       svgEl("line", { x1: left, y1: y(m.value), x2: width - right, y2: y(m.value), class: `mark ${m.cls}` }),
       svgEl(

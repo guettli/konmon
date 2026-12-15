@@ -251,7 +251,7 @@ function usageCharts(c) {
         el(
           "h3",
           {},
-          `Container ${c.container}`,
+          `${c.kind}/${c.workload}, container ${c.container}`,
           points.length < 24 ? el("span", { class: "muted" }, ` (${points.length} h of data: not yet a trend)`) : null,
         ),
         lineChart({

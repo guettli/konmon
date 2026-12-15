@@ -409,11 +409,13 @@ nav .group + .group {
 .key.series-b::before {
   background: var(--unknown);
 }
-.chart .mark-request {
+.chart line.mark-request {
   stroke: var(--muted);
 }
-.chart .mark-limit {
+.chart line.mark-limit {
   stroke: var(--crit);
+}
+.chart text.mark-limit {
   fill: var(--crit);
 }
 .legend {
