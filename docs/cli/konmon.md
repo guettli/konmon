@@ -37,4 +37,5 @@ False positives: 'konmon triage' fixes them in your config file, and
 * [konmon triage](konmon_triage.md)	 - Walk through the findings and write ignore rules and condition polarity to a config file
 * [konmon version](konmon_version.md)	 - Print the version
 * [konmon volumes](konmon_volumes.md)	 - Show how full the volumes of PersistentVolumeClaims are, the fullest first
+* [konmon web](konmon_web.md)	 - Browse the findings and objects of the database in a web browser
 

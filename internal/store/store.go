@@ -826,20 +826,7 @@ func (s *Store) FindObjects(ctx context.Context, resource, group, namespace, nam
 	if err != nil {
 		return nil, fmt.Errorf("find objects: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
-	var result []ObjectRow
-	for rows.Next() {
-		var r ObjectRow
-		var first, updated int64
-		var deleted sql.NullInt64
-		if err := rows.Scan(&r.UID, &r.GVR.Group, &r.GVR.Version, &r.GVR.Resource, &r.Kind, &r.Namespace, &r.Name,
-			&first, &updated, &deleted); err != nil {
-			return nil, err
-		}
-		r.FirstSeen, r.UpdatedAt, r.DeletedAt = fromMS(first), fromMS(updated), fromNullMS(deleted)
-		result = append(result, r)
-	}
-	return result, rows.Err()
+	return scanObjectRows(rows)
 }
 
 // ConditionHistorySince returns the condition changes of all objects after
@@ -1201,6 +1188,153 @@ func (s *Store) NodeBoots(ctx context.Context) (map[string][]NodeBoot, error) {
 		}
 		b.FirstSeen = fromMS(first)
 		result[b.NodeUID] = append(result[b.NodeUID], b)
+	}
+	return result, rows.Err()
+}
+
+// FindingsSince returns the findings which are open, or were open at or
+// after since (resolved since then), ordered by first_seen.
+func (s *Store) FindingsSince(ctx context.Context, since time.Time) ([]FindingRow, error) {
+	rows, err := s.db.QueryContext(ctx, findingSelect+
+		" WHERE resolved_at IS NULL OR resolved_at >= ? ORDER BY first_seen, id", ms(since))
+	if err != nil {
+		return nil, fmt.Errorf("read findings: %w", err)
+	}
+	return scanFindings(rows)
+}
+
+// ObjectQuery selects stored objects, see ListObjects. Empty fields match
+// everything.
+type ObjectQuery struct {
+	Group, Resource, Namespace string
+	// Search is a substring of the name, namespace or kind
+	// (case-insensitive).
+	Search string
+	// Deleted also returns deleted objects.
+	Deleted bool
+	// Limit is the maximum number of rows; 0 means 1000.
+	Limit int
+}
+
+// ListObjects returns the stored objects without content, ordered by
+// group, resource, namespace and name, and the number of matching objects
+// (which may be more than the rows returned).
+func (s *Store) ListObjects(ctx context.Context, q ObjectQuery) ([]ObjectRow, int, error) {
+	where := []string{"1=1"}
+	var args []any
+	if q.Group != "" || q.Resource != "" {
+		where = append(where, "api_group = ? AND resource = ?")
+		args = append(args, q.Group, q.Resource)
+	}
+	if q.Namespace != "" {
+		where = append(where, "namespace = ?")
+		args = append(args, q.Namespace)
+	}
+	if q.Search != "" {
+		where = append(where, `(instr(lower(name), ?) > 0 OR instr(lower(namespace), ?) > 0 OR instr(lower(kind), ?) > 0)`)
+		term := strings.ToLower(q.Search)
+		args = append(args, term, term, term)
+	}
+	if !q.Deleted {
+		where = append(where, "deleted_at IS NULL")
+	}
+	cond := strings.Join(where, " AND ")
+	var total int
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM objects WHERE "+cond, args...).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("count objects: %w", err)
+	}
+	limit := q.Limit
+	if limit <= 0 {
+		limit = 1000
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT uid, api_group, api_version, resource, kind, namespace, name, first_seen, updated_at, deleted_at
+		FROM objects WHERE `+cond+` ORDER BY api_group, resource, namespace, name LIMIT ?`, append(args, limit)...)
+	if err != nil {
+		return nil, 0, fmt.Errorf("list objects: %w", err)
+	}
+	result, err := scanObjectRows(rows)
+	return result, total, err
+}
+
+func scanObjectRows(rows *sql.Rows) ([]ObjectRow, error) {
+	defer func() { _ = rows.Close() }()
+	var result []ObjectRow
+	for rows.Next() {
+		var r ObjectRow
+		var first, updated int64
+		var deleted sql.NullInt64
+		if err := rows.Scan(&r.UID, &r.GVR.Group, &r.GVR.Version, &r.GVR.Resource, &r.Kind, &r.Namespace, &r.Name,
+			&first, &updated, &deleted); err != nil {
+			return nil, err
+		}
+		r.FirstSeen, r.UpdatedAt, r.DeletedAt = fromMS(first), fromMS(updated), fromNullMS(deleted)
+		result = append(result, r)
+	}
+	return result, rows.Err()
+}
+
+// ObjectByUID returns a stored object with its JSON; sql.ErrNoRows if there
+// is none.
+func (s *Store) ObjectByUID(ctx context.Context, uid string) (ObjectRow, []byte, error) {
+	row := s.db.QueryRowContext(ctx, `SELECT uid, api_group, api_version, resource, kind, namespace, name, first_seen, updated_at, deleted_at, object
+		FROM objects WHERE uid = ?`, uid)
+	var r ObjectRow
+	var first, updated int64
+	var deleted sql.NullInt64
+	var data []byte
+	if err := row.Scan(&r.UID, &r.GVR.Group, &r.GVR.Version, &r.GVR.Resource, &r.Kind, &r.Namespace, &r.Name,
+		&first, &updated, &deleted, &data); err != nil {
+		return ObjectRow{}, nil, err
+	}
+	r.FirstSeen, r.UpdatedAt, r.DeletedAt = fromMS(first), fromMS(updated), fromNullMS(deleted)
+	return r, data, nil
+}
+
+// ResourceCount is the number of stored objects of a type.
+type ResourceCount struct {
+	Group, Resource, Kind string
+	Objects, Deleted      int
+}
+
+// ResourceCounts returns the number of objects and deleted objects of each
+// stored type, ordered by group and resource.
+func (s *Store) ResourceCounts(ctx context.Context) ([]ResourceCount, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT api_group, resource, max(kind),
+		sum(deleted_at IS NULL), sum(deleted_at IS NOT NULL)
+		FROM objects GROUP BY api_group, resource ORDER BY api_group, resource`)
+	if err != nil {
+		return nil, fmt.Errorf("count objects: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var result []ResourceCount
+	for rows.Next() {
+		var c ResourceCount
+		if err := rows.Scan(&c.Group, &c.Resource, &c.Kind, &c.Objects, &c.Deleted); err != nil {
+			return nil, err
+		}
+		result = append(result, c)
+	}
+	return result, rows.Err()
+}
+
+// RevisionTimes returns the resource versions and times of the stored
+// revisions of an object, oldest first, without their content.
+func (s *Store) RevisionTimes(ctx context.Context, uid string) ([]Revision, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT resource_version, observed_at FROM revisions
+		WHERE uid = ? ORDER BY observed_at`, uid)
+	if err != nil {
+		return nil, fmt.Errorf("read revisions of %s: %w", uid, err)
+	}
+	defer func() { _ = rows.Close() }()
+	var result []Revision
+	for rows.Next() {
+		var r Revision
+		var observed int64
+		if err := rows.Scan(&r.ResourceVersion, &observed); err != nil {
+			return nil, err
+		}
+		r.ObservedAt = fromMS(observed)
+		result = append(result, r)
 	}
 	return result, rows.Err()
 }
