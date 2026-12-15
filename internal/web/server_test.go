@@ -568,12 +568,18 @@ func TestRelatedRulesNamespaces(t *testing.T) {
 			return err
 		}
 		_, _, err := tx.SyncFindings([]checks.Finding{
-			{Check: "conditions", Severity: "warning", GVR: deployGVR, Kind: "Deployment", Namespace: "shop", Name: "web", UID: "uid-web",
-				Condition: "Available", Message: `Condition Available=False MinimumReplicasUnavailable "x"`},
-			{Check: "conditions", Severity: "warning", GVR: deployGVR, Kind: "Deployment", Namespace: "other", Name: "api", UID: "uid-api",
-				Condition: "Available", Message: `Condition Available=False MinimumReplicasUnavailable "y"`},
-			{Check: "conditions", Severity: "warning", GVR: deployGVR, Kind: "Deployment", Namespace: "other", Name: "db", UID: "uid-db",
-				Condition: "Available", Message: `Condition Available=False Other "z"`},
+			{
+				Check: "conditions", Severity: "warning", GVR: deployGVR, Kind: "Deployment", Namespace: "shop", Name: "web", UID: "uid-web",
+				Condition: "Available", Message: `Condition Available=False MinimumReplicasUnavailable "x"`,
+			},
+			{
+				Check: "conditions", Severity: "warning", GVR: deployGVR, Kind: "Deployment", Namespace: "other", Name: "api", UID: "uid-api",
+				Condition: "Available", Message: `Condition Available=False MinimumReplicasUnavailable "y"`,
+			},
+			{
+				Check: "conditions", Severity: "warning", GVR: deployGVR, Kind: "Deployment", Namespace: "other", Name: "db", UID: "uid-db",
+				Condition: "Available", Message: `Condition Available=False Other "z"`,
+			},
 		}, nil, t0)
 		return err
 	})
