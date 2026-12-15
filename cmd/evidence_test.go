@@ -15,11 +15,11 @@ func TestAssess(t *testing.T) {
 	recent := now.Add(-5 * time.Minute).Format(time.RFC3339)
 	// obj has condition typ=status since since, and Ready (if not "").
 	obj := func(uid, typ, status, since, ready string) objectConditions {
-		o := objectConditions{uid: uid, conditions: map[string]store.Condition{
+		o := objectConditions{UID: uid, Conditions: map[string]store.Condition{
 			typ: {Type: typ, Status: status, LastTransitionTime: since},
 		}}
 		if ready != "" {
-			o.conditions["Ready"] = store.Condition{Type: "Ready", Status: ready}
+			o.Conditions["Ready"] = store.Condition{Type: "Ready", Status: ready}
 		}
 		return o
 	}
@@ -89,7 +89,7 @@ func TestAssess(t *testing.T) {
 		},
 		{
 			name: "two types on one object count as one object", condition: "Failed/Stalled", status: "True", group: []string{"a"},
-			objects: []objectConditions{{uid: "a", conditions: map[string]store.Condition{"Failed": {Status: "True", LastTransitionTime: old}, "Stalled": {Status: "True", LastTransitionTime: old}, "Ready": {Status: "True"}}}},
+			objects: []objectConditions{{UID: "a", Conditions: map[string]store.Condition{"Failed": {Status: "True", LastTransitionTime: old}, "Stalled": {Status: "True", LastTransitionTime: old}, "Ready": {Status: "True"}}}},
 			history: map[string][]store.HistoryRow{"a": {row(30*time.Minute, "set", "Failed", "True"), row(30*time.Minute, "set", "Stalled", "True"), row(28*time.Minute, "set", "Ready", "False"), row(5*time.Minute, "set", "Ready", "True")}},
 			verdict: verdictReal, reason: "Ready became unhealthy within 10m after Failed/Stalled=True on 1 of 1 object",
 		},
@@ -121,8 +121,8 @@ func TestAssess(t *testing.T) {
 		{
 			name: "multi-type group: every type must agree", condition: "Failed/Stalled", status: "True", group: []string{"a", "b"},
 			objects: []objectConditions{
-				{uid: "a", conditions: map[string]store.Condition{"Failed": {Status: "True", LastTransitionTime: old}, "Stalled": {Status: "True", LastTransitionTime: recent}, "Ready": {Status: "True"}}},
-				{uid: "b", conditions: map[string]store.Condition{"Failed": {Status: "True", LastTransitionTime: old}, "Stalled": {Status: "True", LastTransitionTime: old}, "Ready": {Status: "True"}}},
+				{UID: "a", Conditions: map[string]store.Condition{"Failed": {Status: "True", LastTransitionTime: old}, "Stalled": {Status: "True", LastTransitionTime: recent}, "Ready": {Status: "True"}}},
+				{UID: "b", Conditions: map[string]store.Condition{"Failed": {Status: "True", LastTransitionTime: old}, "Stalled": {Status: "True", LastTransitionTime: old}, "Ready": {Status: "True"}}},
 			},
 		},
 	}
@@ -131,14 +131,14 @@ func TestAssess(t *testing.T) {
 		for _, uid := range c.group {
 			g.findings = append(g.findings, &checks.Finding{UID: uid})
 		}
-		h := &historyData{objects: map[string][]objectConditions{g.resource: c.objects}, history: c.history, since: now.Add(-24 * time.Hour)}
-		ev := h.assess(g, now)
-		if ev.verdict != c.verdict || (c.reason != "" && ev.reason != c.reason) {
-			t.Errorf("%s: got %q %q", c.name, ev.verdict, ev.reason)
+		h := &historyData{Objects: map[string][]objectConditions{g.resource: c.objects}, Rows: c.history, Since: now.Add(-24 * time.Hour)}
+		ev := assess(h, g, now)
+		if ev.Verdict != c.verdict || (c.reason != "" && ev.Reason != c.reason) {
+			t.Errorf("%s: got %q %q", c.name, ev.Verdict, ev.Reason)
 		}
 	}
 	var nilHist *historyData
-	if nilHist.assess(&triageGroup{check: "conditions", condition: "X"}, now).verdict != verdictNone {
+	if assess(nilHist, &triageGroup{check: "conditions", condition: "X"}, now).Verdict != verdictNone {
 		t.Error("no history, no verdict")
 	}
 }
@@ -150,16 +150,16 @@ func TestTriageRanksByHistory(t *testing.T) {
 	fp2 := conditionFinding("a", "w3", "Stalled", "True", "Waiting")
 	since := now.Add(-48 * time.Hour).Format(time.RFC3339)
 	stalled := func(uid string) objectConditions {
-		return objectConditions{uid: uid, conditions: map[string]store.Condition{
+		return objectConditions{UID: uid, Conditions: map[string]store.Condition{
 			"Stalled": {Status: "True", LastTransitionTime: since}, "Ready": {Status: "True"},
 		}}
 	}
-	h := &historyData{objects: map[string][]objectConditions{"widgets.example.com": {stalled(fp1.UID), stalled(fp2.UID)}}}
+	h := &historyData{Objects: map[string][]objectConditions{"widgets.example.com": {stalled(fp1.UID), stalled(fp2.UID)}}}
 	groups := groupFindings([]*checks.Finding{realProblem, realProblem, realProblem, fp1, fp2}, h, now)
-	if groups[0].condition != "Stalled" || groups[0].ev.verdict != verdictFalsePositive {
+	if groups[0].condition != "Stalled" || groups[0].ev.Verdict != verdictFalsePositive {
 		t.Errorf("the possibly normal group comes first: %+v", groups[0])
 	}
-	if !strings.Contains(groups[0].ev.reason, "2 objects") {
-		t.Errorf("reason: %s", groups[0].ev.reason)
+	if !strings.Contains(groups[0].ev.Reason, "2 objects") {
+		t.Errorf("reason: %s", groups[0].ev.Reason)
 	}
 }
