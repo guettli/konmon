@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -808,7 +807,7 @@ func groupRule(g *triageGroup) config.IgnoreRule {
 	}
 	if g.check == "conditions" && g.condition != "" {
 		// The message of the conditions check starts with this.
-		r.Message = "^" + regexp.QuoteMeta(fmt.Sprintf("Condition %s=%s %s ", g.condition, g.status, g.reason))
+		r.Message = config.ConditionMessage(g.condition, g.status, g.reason)
 	}
 	return r
 }

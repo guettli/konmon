@@ -571,14 +571,17 @@ func TestRelatedRulesNamespaces(t *testing.T) {
 			{
 				Check: "conditions", Severity: "warning", GVR: deployGVR, Kind: "Deployment", Namespace: "shop", Name: "web", UID: "uid-web",
 				Condition: "Available", Message: `Condition Available=False MinimumReplicasUnavailable "x"`,
+				Details: map[string]string{"status": "False", "reason": "MinimumReplicasUnavailable"},
 			},
 			{
 				Check: "conditions", Severity: "warning", GVR: deployGVR, Kind: "Deployment", Namespace: "other", Name: "api", UID: "uid-api",
 				Condition: "Available", Message: `Condition Available=False MinimumReplicasUnavailable "y"`,
+				Details: map[string]string{"status": "False", "reason": "MinimumReplicasUnavailable"},
 			},
 			{
 				Check: "conditions", Severity: "warning", GVR: deployGVR, Kind: "Deployment", Namespace: "other", Name: "db", UID: "uid-db",
 				Condition: "Available", Message: `Condition Available=False Other "z"`,
+				Details: map[string]string{"status": "False", "reason": "Other"},
 			},
 		}, nil, t0)
 		return err
@@ -614,9 +617,26 @@ func TestRelatedRulesNamespaces(t *testing.T) {
 	}
 	// only this one; in namespace shop; everywhere with the same status and
 	// reason (not db); every finding of the check.
-	if !slices.Equal(matches, []int{1, 1, 2, 3}) || !strings.Contains(rules[0].YAML, "  - check: conditions\n") ||
+	if !slices.Equal(matches, []int{1, 1, 2, 3}) || !strings.HasPrefix(rules[0].YAML, "- check: conditions\n") ||
 		!strings.Contains(rules[2].YAML, `message: '^Condition Available=False MinimumReplicasUnavailable '`) {
 		t.Errorf("rules: %+v", rules)
+	}
+	// Every rule is valid in a config file.
+	for _, r := range rules {
+		indented := "ignore:\n  " + strings.ReplaceAll(strings.TrimSpace(r.YAML), "\n", "\n  ") + "\n"
+		if _, err := config.Parse([]byte(indented), "x.yaml"); err != nil {
+			t.Errorf("%s: %v\n%s", r.Label, err, indented)
+		}
+	}
+	// What the config already hides is not counted.
+	cfg, err := config.Parse([]byte("ignore:\n- name: api\n  comment: known\n"), "c.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h2 := (&Server{Store: st, Config: cfg, Now: func() time.Time { return t0.Add(time.Hour) }}).Handler()
+	get(t, h2, "/api/findings/"+id+"/rules", &rules)
+	if rules[2].Matches != 1 {
+		t.Errorf("with config: %+v", rules)
 	}
 	if rec := get(t, h, "/api/findings/x/rules", nil); rec.Code != http.StatusBadRequest {
 		t.Errorf("bad id: %d", rec.Code)

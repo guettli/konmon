@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"regexp"
 	"slices"
 	"strconv"
 	"time"
@@ -33,7 +32,7 @@ type related struct {
 func (s *Server) related(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	uid := r.PathValue("uid")
-	_, data, err := s.Store.ObjectByUID(ctx, uid)
+	self, data, err := s.Store.ObjectByUID(ctx, uid)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -74,7 +73,7 @@ func (s *Server) related(w http.ResponseWriter, r *http.Request) {
 		}
 		res.Owners = append(res.Owners, toObject(&row))
 	}
-	owned, err := s.Store.OwnedBy(ctx, uid, maxOwned+1)
+	owned, err := s.Store.OwnedBy(ctx, uid, self.Namespace, maxOwned+1)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -136,10 +135,7 @@ func (s *Server) rules(w http.ResponseWriter, r *http.Request) {
 		}})
 		same := config.IgnoreRule{Check: q(f.Check), Resource: q(resource), Condition: q(f.Condition)}
 		if f.Check == "conditions" && f.Condition != "" {
-			// The message of the conditions check starts with this.
-			if m := regexp.MustCompile(`^Condition \S+=\S+ \S+ `).FindString(f.Message); m != "" {
-				same.Message = "^" + regexp.QuoteMeta(m)
-			}
+			same.Message = config.ConditionMessage(f.Condition, f.Details["status"], f.Details["reason"])
 		}
 		if f.Namespace != "" {
 			ns := same
@@ -150,14 +146,20 @@ func (s *Server) rules(w http.ResponseWriter, r *http.Request) {
 		options = append(options, option{"every finding of check " + f.Check, config.IgnoreRule{Check: q(f.Check)}})
 	}
 	result := []RuleOption{}
+	var kept []config.IgnoreRule
 	for _, o := range options {
 		rule := o.rule
 		rule.Comment = "-"
-		if rule.Compile() != nil {
+		if rule.Compile() != nil || slices.ContainsFunc(kept, func(k config.IgnoreRule) bool { return sameRule(&k, &rule) }) {
 			continue
 		}
+		kept = append(kept, rule)
 		n := 0
 		for i := range open {
+			// What the config hides already is not counted again.
+			if s.Config != nil && s.Config.Ignored(&open[i].Finding, now) != nil {
+				continue
+			}
 			if rule.Match(&open[i].Finding, now) {
 				n++
 			}
@@ -167,13 +169,19 @@ func (s *Server) rules(w http.ResponseWriter, r *http.Request) {
 		var buf bytes.Buffer
 		enc := yaml.NewEncoder(&buf)
 		enc.SetIndent(2)
-		if err := enc.Encode(map[string][]config.IgnoreRule{"ignore": {rule}}); err != nil {
+		// A list item, to add under ignore: in the config file.
+		if err := enc.Encode([]config.IgnoreRule{rule}); err != nil {
 			s.fail(w, fmt.Errorf("rule as YAML: %w", err))
 			return
 		}
 		result = append(result, RuleOption{Label: o.label, YAML: buf.String(), Matches: n})
 	}
 	s.writeJSON(w, result)
+}
+
+func sameRule(a, b *config.IgnoreRule) bool {
+	return a.Check == b.Check && a.Resource == b.Resource && a.Namespace == b.Namespace && a.Name == b.Name &&
+		a.Condition == b.Condition && a.Container == b.Container && a.Key == b.Key && a.Message == b.Message
 }
 
 // NamespaceSummary is the state of a namespace.

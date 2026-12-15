@@ -162,19 +162,26 @@ function facetOptions(rows, get, allLabel) {
 function ruleLink(f) {
   const box = el("div", {});
   const link = el("a", { href: "#", title: "Ignore rules which would hide this finding, for the config file" }, "ignore rule…");
+  let loading = null, open = false;
   link.addEventListener("click", async (e) => {
     e.preventDefault();
-    if (box.childNodes.length) { fill(box); return; }
+    open = !open;
+    if (!open) { box.hidden = true; return; }
+    box.hidden = false;
+    if (loading) return;
     fill(box, el("p", { class: "muted" }, "Loading…"));
+    loading = api(`/api/findings/${f.id}/rules`);
     try {
-      const rules = await api(`/api/findings/${f.id}/rules`);
-      fill(box, el("div", { class: "rules" }, rules.map((r) => el("details", {},
+      const rules = await loading;
+      fill(box, el("p", { class: "muted" }, "Add one to the list under ignore: in the config file (--config), and say why in comment:"),
+        el("div", { class: "rules" }, rules.map((r) => el("details", {},
         el("summary", {}, `${r.label}: hides ${r.matches} open finding${r.matches === 1 ? "" : "s"}`),
         el("pre", {}, r.yaml),
         el("button", { onclick: async (ev) => {
           try { await navigator.clipboard.writeText(r.yaml); ev.target.textContent = "copied"; } catch { window.prompt("Copy the rule:", r.yaml); }
         } }, "copy")))));
     } catch (err) {
+      loading = null;
       fill(box, el("p", { class: "error" }, err.message));
     }
   });
@@ -244,6 +251,9 @@ async function viewFindings(params) {
       return true;
     });
     const update = (u) => setParams(u, render);
+    // The filter lists count what the level and ignored filters leave.
+    const shownLevels = all.filter((f) => (showIgnored || !f.ignored) &&
+      (minLevel === "all" || LEVEL_RANK[f.level] <= Math.max(LEVEL_RANK[minLevel] ?? 3, 1)));
     const columns = [
       { key: "level", label: "Level", value: (f) => f.level, sortValue: (f) => LEVEL_RANK[f.level], cell: (f) => el("td", {}, levelSpan(f.level)) },
       { key: "check", label: "Check", value: (f) => f.check, cls: "nowrap" },
@@ -254,7 +264,7 @@ async function viewFindings(params) {
         key: "message", label: "Message", value: (f) => f.message,
         cell: (f) => el("td", { class: "msg" }, f.message, f.group ? el("div", { class: "muted" }, f.group) : null,
           f.ignored ? el("div", { class: "muted" }, "ignored: " + f.ignored) : null,
-          el("div", { class: "small" }, changesBefore(f), " · ", ruleLink(f))),
+          el("div", { class: "small" }, changesBefore(f), f.resolved ? null : [" · ", ruleLink(f)])),
       },
       { key: "firstSeen", label: "First seen", value: (f) => f.firstSeen, cell: (f) => timeCell(f.firstSeen, data.now) },
       { key: "resolved", label: "Resolved", value: (f) => f.resolved || "", cell: (f) => timeCell(f.resolved, data.now) },
@@ -269,9 +279,9 @@ async function viewFindings(params) {
       } }, el("input", { type: "datetime-local", name: "at", value: localInput(data.at), title: "Local time", max: localInput(data.now) }),
         el("button", { type: "submit" }, "Show")) : null,
       el("label", {}, "Level", select("level", minLevel, [["all", "all"], ["WARN", "WARN and above"], ["CRIT", "CRIT and UNKNOWN"]], (v) => update({ level: v === "WARN" ? null : v }))),
-      el("label", {}, "Check", select("check", check, facetOptions(all, (f) => f.check, "all"), (v) => update({ check: v }))),
-      el("label", {}, "Namespace", select("namespace", ns, facetOptions(all, (f) => f.namespace, "all"), (v) => update({ namespace: v }))),
-      el("label", {}, "Resource", select("resource", res, facetOptions(all, (f) => f.resource, "all"), (v) => update({ resource: v }))),
+      el("label", {}, "Check", select("check", check, facetOptions(shownLevels, (f) => f.check, "all"), (v) => update({ check: v }))),
+      el("label", {}, "Namespace", select("namespace", ns, facetOptions(shownLevels, (f) => f.namespace, "all"), (v) => update({ namespace: v }))),
+      el("label", {}, "Resource", select("resource", res, facetOptions(shownLevels, (f) => f.resource, "all"), (v) => update({ resource: v }))),
       searchBox(q, "Search findings", (v) => update({ q: v })),
       all.some((f) => f.ignored) ? el("label", {}, el("input", { type: "checkbox", checked: showIgnored, onchange: (e) => update({ ignored: e.target.checked }) }), "ignored") : null,
       el("button", { onclick: () => route() }, "Reload"),
