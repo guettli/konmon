@@ -3,6 +3,8 @@ package usage
 import (
 	"encoding/json"
 	"testing"
+
+	corev1 "k8s.io/api/core/v1"
 )
 
 func decode(t *testing.T, s string) map[string]any {
@@ -61,5 +63,22 @@ func TestSetResourcesCommand(t *testing.T) {
 		if got := SetResourcesCommand("ns", kind, "x", "app", "5m", "4Mi"); got != "" {
 			t.Errorf("%s: got %q", kind, got)
 		}
+	}
+}
+
+func TestPodRequests(t *testing.T) {
+	var spec corev1.PodSpec
+	err := json.Unmarshal([]byte(`{
+		"initContainers":[{"name":"migrate","resources":{"requests":{"cpu":"2"}}},{"name":"proxy","restartPolicy":"Always","resources":{"requests":{"cpu":"100m","memory":"64Mi"}}}],
+		"containers":[{"name":"app","resources":{"requests":{"cpu":"500m"},"limits":{"memory":"1Gi"}}}],
+		"overhead":{"cpu":"10m"}}`), &spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cpu, mem := PodRequests(&spec)
+	// The init container (2) is more than app + sidecar (0.6); memory of
+	// app is its limit, plus the sidecar.
+	if cpu != 2.01 || mem != (1<<30)+(64<<20) {
+		t.Errorf("got %v %v", cpu, mem)
 	}
 }

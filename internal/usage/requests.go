@@ -3,6 +3,7 @@ package usage
 import (
 	"fmt"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -152,4 +153,47 @@ func Quantity(s string) (resource.Quantity, bool) {
 	}
 	q, err := resource.ParseQuantity(s)
 	return q, err == nil
+}
+
+// PodRequests returns the CPU (cores) and memory (bytes) a Pod requests,
+// as the scheduler counts them, like podRequests of the checks: the
+// containers and sidecars, or the largest init container if more; a
+// container without a request counts with its limit; the Pod-level
+// resources if set; plus the overhead.
+func PodRequests(spec *corev1.PodSpec) (cpu, memory float64) {
+	request := func(c *corev1.Container, r corev1.ResourceName) float64 {
+		if q, ok := c.Resources.Requests[r]; ok {
+			return q.AsApproximateFloat64()
+		}
+		if q, ok := c.Resources.Limits[r]; ok {
+			return q.AsApproximateFloat64()
+		}
+		return 0
+	}
+	sum := func(r corev1.ResourceName) float64 {
+		var app, sidecars, init float64
+		for i := range spec.InitContainers {
+			c := &spec.InitContainers[i]
+			v := request(c, r)
+			if c.RestartPolicy != nil && *c.RestartPolicy == corev1.ContainerRestartPolicyAlways {
+				sidecars += v
+			} else {
+				init = max(init, v+sidecars)
+			}
+		}
+		for i := range spec.Containers {
+			app += request(&spec.Containers[i], r)
+		}
+		total := max(app+sidecars, init)
+		if spec.Resources != nil {
+			if q, ok := spec.Resources.Requests[r]; ok {
+				total = q.AsApproximateFloat64()
+			}
+		}
+		if q, ok := spec.Overhead[r]; ok {
+			total += q.AsApproximateFloat64()
+		}
+		return total
+	}
+	return sum(corev1.ResourceCPU), sum(corev1.ResourceMemory)
 }
