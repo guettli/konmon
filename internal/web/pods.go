@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"slices"
@@ -59,15 +60,34 @@ var podResource = schema.GroupResource{Resource: "pods"}
 // ?owner= (the workload or the direct controller, Kind/name: a Deployment
 // or its ReplicaSet), ?selector= (a label selector like app=web,tier=db).
 func (s *Server) pods(w http.ResponseWriter, r *http.Request) {
-	ns, node := r.URL.Query().Get("namespace"), r.URL.Query().Get("node")
-	owner := r.URL.Query().Get("owner")
-	selector, err := labels.Parse(r.URL.Query().Get("selector"))
-	if err != nil {
+	f := podFilter{namespace: r.URL.Query().Get("namespace"), node: r.URL.Query().Get("node"), owner: r.URL.Query().Get("owner")}
+	var err error
+	if f.selector, err = labels.Parse(r.URL.Query().Get("selector")); err != nil {
 		http.Error(w, "selector: "+err.Error(), http.StatusBadRequest)
 		return
 	}
+	result, err := s.podList(r.Context(), f)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.writeJSON(w, result)
+}
+
+// podFilter selects Pods; empty fields match all.
+type podFilter struct {
+	namespace, node, owner string
+	selector               labels.Selector
+}
+
+// podList returns the stored Pods (not deleted) which match f.
+func (s *Server) podList(ctx context.Context, f podFilter) ([]Pod, error) {
+	ns, node, owner, selector := f.namespace, f.node, f.owner, f.selector
+	if selector == nil {
+		selector = labels.Everything()
+	}
 	result := []Pod{}
-	err = s.Store.LiveObjectsOf(r.Context(), podResource, func(row store.ObjectRow, data []byte) error {
+	err := s.Store.LiveObjectsOf(ctx, podResource, func(row store.ObjectRow, data []byte) error {
 		if ns != "" && row.Namespace != ns {
 			return nil
 		}
@@ -96,16 +116,14 @@ func (s *Server) pods(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	if err != nil {
-		s.fail(w, err)
-		return
+		return nil, err
 	}
-	boots, err := s.Store.NodeBoots(r.Context())
+	boots, err := s.Store.NodeBoots(ctx)
 	if err != nil {
-		s.fail(w, err)
-		return
+		return nil, err
 	}
 	markReboots(result, boots)
-	s.writeJSON(w, result)
+	return result, nil
 }
 
 func toPod(row store.ObjectRow, p *corev1.Pod) Pod {
@@ -292,63 +310,20 @@ type NodeSummary struct {
 	Reboots           []time.Time `json:"reboots"`
 }
 
-// node serves the summary of a Node, by name.
+// node serves the summary of a Node, by name, as the nodes page has it.
 func (s *Server) node(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	name := r.PathValue("name")
-	row, data, err := s.Store.LiveObject(ctx, schema.GroupResource{Resource: "nodes"}, "", name)
+	rows, err := s.nodeRows(r.Context())
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	if row == nil {
-		http.Error(w, "not found", http.StatusNotFound)
-		return
-	}
-	var n corev1.Node
-	_ = json.Unmarshal(data, &n)
-	sum := NodeSummary{Reboots: []time.Time{}}
-	if q, ok := n.Status.Allocatable[corev1.ResourceCPU]; ok {
-		sum.AllocatableCPU = q.AsApproximateFloat64()
-	}
-	if q, ok := n.Status.Allocatable[corev1.ResourceMemory]; ok {
-		sum.AllocatableMemory = q.AsApproximateFloat64()
-	}
-	if q, ok := n.Status.Allocatable[corev1.ResourcePods]; ok {
-		sum.AllocatablePods = q.Value()
-	}
-	err = s.Store.LiveObjectsOf(ctx, podResource, func(_ store.ObjectRow, data []byte) error {
-		if !bytes.Contains(data, []byte(`"nodeName":"`+name+`"`)) {
-			return nil
-		}
-		var p corev1.Pod
-		if err := json.Unmarshal(data, &p); err != nil {
-			return nil //nolint:nilerr // not decodable: not counted
-		}
-		if p.Spec.NodeName != name || p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed {
-			return nil
-		}
-		cpu, mem := usage.PodRequests(&p.Spec)
-		sum.RequestedCPU += cpu
-		sum.RequestedMemory += mem
-		sum.Pods++
-		return nil
-	})
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	boots, err := s.Store.NodeBoots(ctx)
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
-	for _, b := range boots[row.UID] {
-		if b.Reboot {
-			sum.Reboots = append(sum.Reboots, b.FirstSeen)
+	for _, n := range rows {
+		if n.Name == r.PathValue("name") {
+			s.writeJSON(w, n.NodeSummary)
+			return
 		}
 	}
-	s.writeJSON(w, sum)
+	http.Error(w, "not found", http.StatusNotFound)
 }
 
 // controlledBy reports whether the controller of a Pod is owner
