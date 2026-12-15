@@ -141,6 +141,15 @@ func TestFindings(t *testing.T) {
 	if !both.At.Equal(time.Date(2026, 10, 24, 10, 1, 0, 5e8, time.UTC)) || !both.Oldest.Equal(t0) {
 		t.Errorf("at with offset takes precedence over since: %+v", both)
 	}
+	var some struct{ Findings []Finding }
+	get(t, h, "/api/findings?since=24h&uids=uid-web,uid-x", &some)
+	if len(some.Findings) != 3 {
+		t.Errorf("uids: %+v", some.Findings)
+	}
+	get(t, h, "/api/findings?uids=uid-x", &some)
+	if len(some.Findings) != 0 {
+		t.Errorf("uids, none: %+v", some.Findings)
+	}
 	if rec := get(t, h, "/api/findings?since=yesterday", nil); rec.Code != http.StatusBadRequest {
 		t.Errorf("bad since: %d", rec.Code)
 	}
@@ -740,5 +749,27 @@ func TestCompareAndAt(t *testing.T) {
 	get(t, h, "/api/summary", &sum)
 	if !sum.LastWrite.Equal(t0.Add(time.Minute)) {
 		t.Errorf("last write: %v", sum.LastWrite)
+	}
+}
+
+func TestServiceSelector(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "konmon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	svc := store.ObjectRef{GVR: schema.GroupVersionResource{Version: "v1", Resource: "services"}, Kind: "Service", Namespace: "shop", Name: "web", UID: "uid-svc"}
+	err = st.Update(ctx, func(tx *store.Tx) error {
+		_, err := tx.UpsertObject(svc, "1", "h", []byte(`{"metadata":{"labels":{"team":"a"}},"spec":{"selector":{"app":"web","tier":"fe"}}}`), false, t0)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d objectDetail
+	get(t, (&Server{Store: st}).Handler(), "/api/objects/uid-svc", &d)
+	if d.Selector != "app=web,tier=fe" || d.Labels["team"] != "a" {
+		t.Errorf("got %+v", d)
 	}
 }

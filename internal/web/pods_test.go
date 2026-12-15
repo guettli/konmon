@@ -135,6 +135,25 @@ func TestPodsAPI(t *testing.T) {
 	if len(got) != 1 {
 		t.Errorf("namespace: %+v", got)
 	}
+	get(t, h, "/api/pods?owner=Deployment/web", &got)
+	if len(got) != 1 || got[0].Name != "web-abc-x1" {
+		t.Errorf("owner: %+v", got)
+	}
+	get(t, h, "/api/pods?owner=ReplicaSet/web-abc", &got)
+	if len(got) != 1 {
+		t.Errorf("direct controller: %+v", got)
+	}
+	get(t, h, "/api/pods?selector=pod-template-hash%3Dabc", &got)
+	if len(got) != 1 {
+		t.Errorf("selector: %+v", got)
+	}
+	get(t, h, "/api/pods?selector=pod-template-hash%3Dother", &got)
+	if len(got) != 0 {
+		t.Errorf("selector, no match: %+v", got)
+	}
+	if rec := get(t, h, "/api/pods?selector=a%3D%3D%3D", nil); rec.Code != http.StatusBadRequest {
+		t.Errorf("bad selector: %d", rec.Code)
+	}
 }
 
 func TestMarkReboots(t *testing.T) {

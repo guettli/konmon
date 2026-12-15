@@ -10,6 +10,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/guettli/konmon/internal/store"
@@ -54,11 +55,19 @@ type Pod struct {
 
 var podResource = schema.GroupResource{Resource: "pods"}
 
-// pods serves the stored Pods (not deleted): ?namespace=, ?node=.
+// pods serves the stored Pods (not deleted): ?namespace=, ?node=,
+// ?owner= (the workload or the direct controller, Kind/name: a Deployment
+// or its ReplicaSet), ?selector= (a label selector like app=web,tier=db).
 func (s *Server) pods(w http.ResponseWriter, r *http.Request) {
 	ns, node := r.URL.Query().Get("namespace"), r.URL.Query().Get("node")
+	owner := r.URL.Query().Get("owner")
+	selector, err := labels.Parse(r.URL.Query().Get("selector"))
+	if err != nil {
+		http.Error(w, "selector: "+err.Error(), http.StatusBadRequest)
+		return
+	}
 	result := []Pod{}
-	err := s.Store.LiveObjectsOf(r.Context(), podResource, func(row store.ObjectRow, data []byte) error {
+	err = s.Store.LiveObjectsOf(r.Context(), podResource, func(row store.ObjectRow, data []byte) error {
 		if ns != "" && row.Namespace != ns {
 			return nil
 		}
@@ -79,6 +88,9 @@ func (s *Server) pods(w http.ResponseWriter, r *http.Request) {
 		meta.SetOwnerReferences(p.OwnerReferences)
 		if kind, name := usage.Owner(&meta, row.Name); kind != "Pod" {
 			pod.Owner = kind + "/" + name
+		}
+		if owner != "" && pod.Owner != owner && !controlledBy(&p, owner) || !selector.Matches(labels.Set(p.Labels)) {
+			return nil
 		}
 		result = append(result, pod)
 		return nil
@@ -337,4 +349,15 @@ func (s *Server) node(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.writeJSON(w, sum)
+}
+
+// controlledBy reports whether the controller of a Pod is owner
+// (Kind/name).
+func controlledBy(p *corev1.Pod, owner string) bool {
+	for _, ref := range p.OwnerReferences {
+		if ref.Controller != nil && *ref.Controller && ref.Kind+"/"+ref.Name == owner {
+			return true
+		}
+	}
+	return false
 }

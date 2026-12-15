@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/pmezard/go-difflib/difflib"
+	"k8s.io/apimachinery/pkg/labels"
 	"sigs.k8s.io/yaml"
 
 	"github.com/guettli/konmon/internal/checks"
@@ -283,8 +284,19 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	// ?uids=: only the findings of these objects (comma-separated).
+	var uids map[string]bool
+	if v := r.URL.Query().Get("uids"); v != "" {
+		uids = map[string]bool{}
+		for u := range strings.SplitSeq(v, ",") {
+			uids[u] = true
+		}
+	}
 	result := make([]Finding, 0, len(rows))
 	for i := range rows {
+		if uids != nil && !uids[rows[i].Finding.UID] {
+			continue
+		}
 		f := s.toFinding(&rows[i], at)
 		f.Opened7d = opened[rows[i].Key]
 		result = append(result, f)
@@ -412,6 +424,10 @@ type RevisionInfo struct {
 
 type objectDetail struct {
 	Object
+	// Labels of the object; Selector: spec.selector of a Service (a map
+	// of labels), "" for others.
+	Labels   map[string]string `json:"labels,omitempty"`
+	Selector string            `json:"selector,omitempty"`
 	// CreatedAt is metadata.creationTimestamp; zero if not known.
 	CreatedAt  time.Time         `json:"createdAt,omitzero"`
 	YAML       string            `json:"yaml"`
@@ -439,11 +455,24 @@ func (s *Server) object(w http.ResponseWriter, r *http.Request) {
 	d.YAML = toYAML(data)
 	var meta struct {
 		Metadata struct {
-			CreationTimestamp time.Time `json:"creationTimestamp"`
+			CreationTimestamp time.Time         `json:"creationTimestamp"`
+			Labels            map[string]string `json:"labels"`
 		} `json:"metadata"`
+		Spec struct {
+			Selector any `json:"selector"`
+		} `json:"spec"`
 	}
 	if json.Unmarshal(data, &meta) == nil {
-		d.CreatedAt = meta.Metadata.CreationTimestamp
+		d.CreatedAt, d.Labels = meta.Metadata.CreationTimestamp, meta.Metadata.Labels
+		if sel, ok := meta.Spec.Selector.(map[string]any); ok && row.GVR.Group == "" && row.GVR.Resource == "services" && len(sel) > 0 {
+			set := labels.Set{}
+			for k, v := range sel {
+				if s, ok := v.(string); ok {
+					set[k] = s
+				}
+			}
+			d.Selector = set.String()
+		}
 	}
 	findings, err := s.Store.FindingsOfObject(ctx, uid, time.Time{})
 	if err != nil {
