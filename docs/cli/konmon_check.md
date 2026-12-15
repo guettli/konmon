@@ -6,9 +6,10 @@ Run all checks once and print the findings
 
 List all objects of the cluster once, run the checks and print the
 findings, like check-conditions does. Nothing is stored. Severities are
-like log levels: critical and warning alert in 'konmon run', info (best
-practice) never alerts and is hidden unless --min-severity info; then it
-comes below the others.
+like log levels: crit (critical) and warn (warning) alert in 'konmon run',
+info (best practice) never alerts and is hidden unless --min-severity info.
+Each line starts with its level: INFO, UNKNOWN (a condition whose status
+is Unknown), WARN, CRIT, in that order, so the most severe come last.
 
 With CHECK arguments (names, glob patterns allowed) only these checks run,
 and only the resource types they need are listed. A check which is off by
@@ -17,7 +18,7 @@ them); a glob pattern does not turn it on.
 
 Exit codes: 0 no such findings as for 1; 1 warning or critical findings,
 or any finding of a check named as an argument (of the findings shown:
-with --min-severity critical, warnings do not count); 2 no such findings, but some
+with --min-severity crit, warnings do not count); 2 no such findings, but some
 resource types or API groups could not be listed (other than forbidden
 ones, which are printed); 3 konmon could not check (invalid flags, cluster
 not reachable, --timeout). A glob pattern does not name a check: 'konmon
@@ -66,7 +67,7 @@ konmon check [CHECK...] [flags]
       --ignore-younger-than string         Hide findings whose problem started more recently than this: a duration (5m: started in the last 5 minutes) or an RFC3339 timestamp. Findings without a start time (e.g. a missing resource request) are always shown.
       --interval duration                  With --while or --repeat: pause between two runs. (default 15s)
       --kubeconfig string                  Path of the kubeconfig file. Default: $KUBECONFIG or ~/.kube/config, or the in-cluster config.
-      --min-severity string                Only show findings of this severity or higher: critical, warning or info (best practice, never alerts). Findings of a check named as an argument and failing checks are always shown. (default "warning")
+      --min-severity string                Only show findings of this severity or higher: crit (critical), warn (warning) or info (best practice, never alerts). Findings of a check named as an argument and failing checks are always shown. (default "warning")
       --name string                        Text for the summary line, to tell several terminals apart.
   -n, --namespace strings                  Only show findings of objects in these namespaces (cluster-scoped objects are left out; failing checks are always shown). Comma-separated, glob patterns allowed. A type which may not be listed in all namespaces (RBAC) is listed in each of them, if there is no glob pattern.
   -o, --output string                      Output format: text, wide (text with resource.group, as in ignore rules) or json. (default "text")
