@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -41,6 +42,9 @@ type ContainerUsage struct {
 	MemoryRequestBytes float64 `json:"memoryRequestBytes"`
 	SuggestCPUCores    float64 `json:"suggestCpuCores"`
 	SuggestMemoryBytes float64 `json:"suggestMemoryBytes"`
+	// Limits as numbers; -1 if unset.
+	CPULimitCores    float64 `json:"cpuLimitCores"`
+	MemoryLimitBytes float64 `json:"memoryLimitBytes"`
 	// AboveLimit: a suggested request is above the container's limit.
 	AboveLimit bool `json:"aboveLimit,omitempty"`
 	// RequestFromLimit: the request is unset, Kubernetes uses the limit.
@@ -108,6 +112,7 @@ func (s *Server) usageReport(w http.ResponseWriter, r *http.Request) {
 			Hours: hours, SpanHours: span, Batch: usage.Batch(st.Kind), Enough: enough, Replicas: 1,
 			CPUPercentile: st.CPUPct, CPUMax: st.CPUMax, MemoryPeak: st.MemPeak,
 			CPURequestCores: -1, MemoryRequestBytes: -1, SuggestCPUCores: -1, SuggestMemoryBytes: -1,
+			CPULimitCores: -1, MemoryLimitBytes: -1,
 		}
 		key := st.Namespace + "/" + st.Kind + "/" + st.Workload
 		wl, ok := workloads[key]
@@ -152,6 +157,12 @@ func (s *Server) usageReport(w http.ResponseWriter, r *http.Request) {
 		if memReq == "" && c.MemoryLimit != "" {
 			memReq, c.RequestFromLimit = c.MemoryLimit, true
 		}
+		if q, ok := usage.Quantity(c.CPULimit); ok {
+			c.CPULimitCores = q.AsApproximateFloat64()
+		}
+		if q, ok := usage.Quantity(c.MemoryLimit); ok {
+			c.MemoryLimitBytes = q.AsApproximateFloat64()
+		}
 		if q, ok := usage.Quantity(cpuReq); ok {
 			c.CPURequestCores = q.AsApproximateFloat64()
 		}
@@ -189,4 +200,54 @@ func workloadRef(kind string, obj map[string]any) (string, bool) {
 		return "", false
 	}
 	return name, true
+}
+
+// UsagePoint is the use of a container in one hour: the average and the
+// highest CPU (cores) and the highest memory (bytes) of its Pods.
+type UsagePoint struct {
+	Start   time.Time `json:"start"`
+	Samples int64     `json:"samples"`
+	CPUAvg  float64   `json:"cpuAvg"`
+	CPUMax  float64   `json:"cpuMax"`
+	MemMax  int64     `json:"memMax"`
+}
+
+// usageSeries serves the hourly use of one container of a workload:
+// ?namespace=, ?kind=, ?workload=, ?container=, ?since= (default 168h).
+func (s *Server) usageSeries(w http.ResponseWriter, r *http.Request) {
+	v := r.URL.Query()
+	now := s.now()
+	since := now.Add(-168 * time.Hour)
+	if d := v.Get("since"); d != "" {
+		dur, err := time.ParseDuration(d)
+		if err != nil || dur <= 0 {
+			http.Error(w, "since: a duration like 168h", http.StatusBadRequest)
+			return
+		}
+		since = now.Add(-dur)
+	}
+	ns, kind, workload, container := v.Get("namespace"), v.Get("kind"), v.Get("workload"), v.Get("container")
+	if ns == "" || kind == "" || workload == "" || container == "" {
+		http.Error(w, "namespace, kind, workload and container are needed", http.StatusBadRequest)
+		return
+	}
+	buckets, err := s.Store.Usage(r.Context(), since, ns)
+	if errors.Is(err, store.ErrNoUsage) {
+		buckets, err = nil, nil
+	}
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	points := []UsagePoint{}
+	for _, b := range buckets {
+		if b.Kind != kind || b.Workload != workload || b.Container != container || b.Samples == 0 {
+			continue
+		}
+		points = append(points, UsagePoint{
+			Start: b.Start, Samples: b.Samples, CPUAvg: b.CPUSum / float64(b.Samples), CPUMax: b.CPUMax, MemMax: b.MemMax,
+		})
+	}
+	slices.SortFunc(points, func(a, b UsagePoint) int { return a.Start.Compare(b.Start) })
+	s.writeJSON(w, points)
 }

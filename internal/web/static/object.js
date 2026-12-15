@@ -232,6 +232,49 @@ function rollouts(o) {
   return box;
 }
 
+// usageCharts draws the hourly use of a container over the last 7 days:
+// CPU (average and highest of each hour) and memory (highest), with the
+// request and the limit.
+function usageCharts(c) {
+  const box = el("div", {}, el("p", { class: "muted" }, `Loading the use of ${c.container}…`));
+  const q = new URLSearchParams({ namespace: c.namespace, kind: c.kind, workload: c.workload, container: c.container });
+  api("/api/usage/series?" + q)
+    .then((points) => {
+      const marks = (req, lim) =>
+        [
+          req >= 0 ? { value: req, label: "request", cls: "mark-request" } : null,
+          lim >= 0 ? { value: lim, label: "limit", cls: "mark-limit" } : null,
+        ].filter(Boolean);
+      const t = (p) => Date.parse(p.start);
+      fill(
+        box,
+        el(
+          "h3",
+          {},
+          `Container ${c.container}`,
+          points.length < 24 ? el("span", { class: "muted" }, ` (${points.length} h of data: not yet a trend)`) : null,
+        ),
+        lineChart({
+          title: "CPU per Pod",
+          format: cores,
+          series: [
+            { name: "hourly average", cls: "series-a", points: points.map((p) => [t(p), p.cpuAvg]) },
+            { name: "highest", cls: "series-b", points: points.map((p) => [t(p), p.cpuMax]) },
+          ],
+          marks: marks(c.cpuRequestCores, c.cpuLimitCores),
+        }),
+        lineChart({
+          title: "Memory per Pod",
+          format: bytes,
+          series: [{ name: "highest of the hour", cls: "series-a", points: points.map((p) => [t(p), p.memMax]) }],
+          marks: marks(c.memoryRequestBytes, c.memoryLimitBytes),
+        }),
+      );
+    })
+    .catch((err) => fill(box, el("p", { class: "error" }, err.message)));
+  return box;
+}
+
 // workloadPods shows the Pods of a workload (by owner) or of a Service
 // (by its selector), the open findings of the workload and its Pods, and
 // the usage of its containers; null for other objects.
@@ -364,6 +407,7 @@ function workloadPods(o) {
                     "container",
                   )
                 : el("p", { class: "muted" }, "No usage recorded (konmon run samples the metrics API)."),
+              containers.map((c) => usageCharts(c)),
             ]
           : null,
       );
