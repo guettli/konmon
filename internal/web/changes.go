@@ -110,8 +110,11 @@ const changeBatch = 1000
 func (s *Server) changePage(r *http.Request, q store.ChangeQuery, limit int, withStatus, withFirst bool) (changePage, error) {
 	ctx := r.Context()
 	page := changePage{Changes: []Change{}}
+	// Small pages read small batches first, more when filters drop rows.
+	batchSize := min(changeBatch, max(2*limit, 100))
 	for {
-		q.Limit = min(changeBatch, maxScan-page.Scanned)
+		q.Limit = min(batchSize, maxScan-page.Scanned)
+		batchSize = min(2*batchSize, changeBatch)
 		batch, err := s.Store.Changes(ctx, q)
 		if err != nil {
 			return page, err
@@ -136,7 +139,7 @@ func (s *Server) changePage(r *http.Request, q store.ChangeQuery, limit int, wit
 			}
 			b, err := batch[i].Object()
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("revision %s of %s/%s: %w", batch[i].ResourceVersion, batch[i].Namespace, batch[i].Name, err)
 			}
 			m := parseQuiet(b)
 			parsed[i] = m
@@ -177,6 +180,9 @@ func (s *Server) changePage(r *http.Request, q store.ChangeQuery, limit int, wit
 				} else {
 					ch.PreviousPruned = true
 				}
+				// Its last use: the newer change which needed it as the
+				// one before came earlier.
+				delete(parsed, i)
 			}
 			if ch.StatusOnly && !withStatus {
 				continue
