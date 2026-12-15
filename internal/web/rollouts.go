@@ -2,7 +2,9 @@ package web
 
 import (
 	"cmp"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strconv"
@@ -15,8 +17,15 @@ import (
 // pod template.
 type RolloutRevision struct {
 	Object
-	// Revision: the deployment.kubernetes.io/revision annotation.
-	Revision int64 `json:"revision"`
+	// Revision: the deployment.kubernetes.io/revision annotation; 0 if it
+	// has none (adopted): then it is not diffed. Was: the revisions it had
+	// before rollbacks (deployment.kubernetes.io/revision-history).
+	Revision int64  `json:"revision"`
+	Was      string `json:"was,omitempty"`
+	// GapBefore: the revisions between this one and the one listed after
+	// it are not stored (pruned by revisionHistoryLimit before konmon saw
+	// them).
+	GapBefore bool `json:"gapBefore,omitempty"`
 	// Replicas wanted and ready now.
 	Replicas      int32     `json:"replicas"`
 	ReadyReplicas int32     `json:"readyReplicas"`
@@ -42,7 +51,8 @@ func (s *Server) rollouts(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, result)
 		return
 	}
-	owned, err := s.Store.OwnedBy(ctx, uid, dep.Namespace, maxOwned)
+	// Also the deleted ReplicaSets: konmon stored them, they are history.
+	owned, err := s.Store.OwnedBy(ctx, uid, dep.Namespace, true, maxOwned)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -57,6 +67,9 @@ func (s *Server) rollouts(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		_, data, err := s.Store.ObjectByUID(ctx, owned[i].UID)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue // pruned meanwhile
+		}
 		if err != nil {
 			s.fail(w, err)
 			return
@@ -66,7 +79,13 @@ func (s *Server) rollouts(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		n, _ := strconv.ParseInt(rs.Annotations["deployment.kubernetes.io/revision"], 10, 64)
-		rr := RolloutRevision{Object: toObject(&owned[i]), Revision: n, ReadyReplicas: rs.Status.ReadyReplicas, CreatedAt: rs.CreationTimestamp.Time, Images: []string{}}
+		rr := RolloutRevision{
+			Object: toObject(&owned[i]), Revision: n, Was: rs.Annotations["deployment.kubernetes.io/revision-history"],
+			ReadyReplicas: rs.Status.ReadyReplicas, CreatedAt: rs.CreationTimestamp.Time, Images: []string{},
+		}
+		for _, c := range rs.Spec.Template.Spec.InitContainers {
+			rr.Images = append(rr.Images, "init: "+c.Image)
+		}
 		if rs.Spec.Replicas != nil {
 			rr.Replicas = *rs.Spec.Replicas
 		}
@@ -82,9 +101,12 @@ func (s *Server) rollouts(w http.ResponseWriter, r *http.Request) {
 		}
 		revs = append(revs, rev{rr, raw})
 	}
-	slices.SortFunc(revs, func(a, b rev) int { return cmp.Compare(a.Revision, b.Revision) })
+	slices.SortStableFunc(revs, func(a, b rev) int {
+		return cmp.Or(cmp.Compare(a.Revision, b.Revision), a.CreatedAt.Compare(b.CreatedAt))
+	})
 	for i := range revs {
-		if i > 0 {
+		if i > 0 && revs[i].Revision > 0 && revs[i-1].Revision > 0 {
+			revs[i].GapBefore = revs[i].Revision > revs[i-1].Revision+1
 			d, err := diff(revs[i-1].template, revs[i].template,
 				"revision "+strconv.FormatInt(revs[i-1].Revision, 10), "revision "+strconv.FormatInt(revs[i].Revision, 10))
 			if err != nil {

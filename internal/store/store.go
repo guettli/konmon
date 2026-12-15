@@ -1694,18 +1694,22 @@ func (s *Store) FindingByID(ctx context.Context, id int64) (FindingRow, error) {
 	return found[0], nil
 }
 
-// OwnedBy returns up to limit objects (not deleted) with an
-// ownerReference to uid, the owner in namespace ("" if cluster-scoped). It reads the JSON of all objects: slow on big
+// OwnedBy returns up to limit objects (with deleted: also deleted ones)
+// with an ownerReference to uid, the owner in namespace ("" if
+// cluster-scoped). It reads the JSON of all objects: slow on big
 // databases, for a click, not for a list.
-func (s *Store) OwnedBy(ctx context.Context, uid, namespace string, limit int) ([]ObjectRow, error) {
+func (s *Store) OwnedBy(ctx context.Context, uid, namespace string, deleted bool, limit int) ([]ObjectRow, error) {
 	// The dependents of a namespaced owner are in its namespace.
 	cond, args := "", []any{uid, uid}
+	if !deleted {
+		cond = " AND deleted_at IS NULL"
+	}
 	if namespace != "" {
-		cond, args = " AND namespace = ?", append(args, namespace)
+		cond, args = cond+" AND namespace = ?", append(args, namespace)
 	}
 	//nolint:gosec // cond is a constant fragment, the values are bound
 	rows, err := s.db.QueryContext(ctx, `SELECT uid, api_group, api_version, resource, kind, namespace, name, first_seen, updated_at, deleted_at
-		FROM objects o WHERE deleted_at IS NULL AND instr(object, ?) > 0
+		FROM objects o WHERE instr(object, ?) > 0
 		AND EXISTS (SELECT 1 FROM json_each(o.object, '$.metadata.ownerReferences') j WHERE json_extract(j.value, '$.uid') = ?)`+cond+`
 		ORDER BY api_group, resource, namespace, name LIMIT ?`, append(args, limit)...)
 	if err != nil {

@@ -962,9 +962,9 @@ function rollouts(o) {
       revs.length ? el("div", { class: "table-wrap" }, el("table", {},
         el("thead", {}, el("tr", {}, ["Revision", "ReplicaSet", "Pods", "Created", "Images", ""].map((h) => el("th", { class: "plain" }, h)))),
         el("tbody", {}, revs.map((x, i) => {
-          const row = el("tr", { class: x.replicas ? "" : "resolved" },
-            el("td", {}, String(x.revision)),
-            el("td", { class: "wrap" }, objectLink(x.uid, x.name)),
+          const row = el("tr", { class: x.replicas && !x.deletedAt ? "" : "resolved" },
+            el("td", { title: x.was ? `also revision ${x.was} before (rollbacks)` : "" }, x.revision ? String(x.revision) : "?", x.was ? el("div", { class: "muted" }, `was ${x.was}`) : null),
+            el("td", { class: "wrap" }, objectLink(x.uid, x.name), x.deletedAt ? el("div", { class: "muted" }, "deleted") : null),
             el("td", {}, `${x.readyReplicas}/${x.replicas}`),
             timeCell(x.createdAt),
             el("td", { class: "mono wrap" }, x.images.join(", ")),
@@ -972,10 +972,10 @@ function rollouts(o) {
               const next = row.nextSibling;
               if (next && next.classList.contains("diff-row")) { next.remove(); return; }
               row.after(el("tr", { class: "diff-row" }, el("td", { colspan: "6" }, diffPre(x.diff))));
-            } }, "what changed") : (i === revs.length - 1 ? el("span", { class: "muted" }, "oldest known") : "")),
+            } }, x.gapBefore ? "what changed (revisions between are not stored)" : "what changed") : (i === revs.length - 1 ? el("span", { class: "muted" }, "oldest stored") : "")),
           );
           return row;
-        })))) : el("p", { class: "muted" }, "No ReplicaSet stored."));
+        })))) : el("p", { class: "muted" }, "No ReplicaSet of it is stored."));
   }).catch((err) => fill(box, el("h2", {}, "Rollouts"), el("p", { class: "error" }, err.message)));
   return box;
 }

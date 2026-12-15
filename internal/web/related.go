@@ -73,7 +73,7 @@ func (s *Server) related(w http.ResponseWriter, r *http.Request) {
 		}
 		res.Owners = append(res.Owners, toObject(&row))
 	}
-	owned, err := s.Store.OwnedBy(ctx, uid, self.Namespace, maxOwned+1)
+	owned, err := s.Store.OwnedBy(ctx, uid, self.Namespace, false, maxOwned+1)
 	if err != nil {
 		s.fail(w, err)
 		return
