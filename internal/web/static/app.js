@@ -23,8 +23,8 @@ function el(tag, attrs, ...children) {
   return e;
 }
 
-async function api(path) {
-  const r = await fetch(path, { headers: { Accept: "application/json" } });
+async function api(path, signal) {
+  const r = await fetch(path, { headers: { Accept: "application/json" }, signal });
   if (!r.ok) throw new Error(`${path}: ${r.status} ${(await r.text()).trim()}`);
   return r.json();
 }
@@ -312,6 +312,8 @@ async function resources() {
   return resourcesCache;
 }
 
+let objectsAbort;
+
 async function viewObjects(params) {
   const token = routing;
   const types = await resources();
@@ -331,7 +333,19 @@ async function viewObjects(params) {
   if (labelSel) qs.set("labels", labelSel);
   if (contains) qs.set("contains", contains);
   if (deleted) qs.set("deleted", "1");
-  const data = await api("/api/objects?" + qs);
+  // A search with labels or contains reads every object: a new one
+  // cancels the one before.
+  objectsAbort?.abort();
+  objectsAbort = new AbortController();
+  let data, error = null;
+  try {
+    data = await api("/api/objects?" + qs, objectsAbort.signal);
+  } catch (err) {
+    if (err.name === "AbortError") return;
+    // Keep the controls, to fix a bad selector.
+    data = { objects: [], total: 0 };
+    error = err.message;
+  }
   if (token !== routing) return;
   const refetch = (u) => { setParams(u, () => {}); route(); };
   const render = (p) => {
@@ -358,6 +372,7 @@ async function viewObjects(params) {
           el("input", { type: "text", value: contains, placeholder: "text in the object", onchange: (e) => refetch({ contains: e.target.value }) })),
         el("label", {}, el("input", { type: "checkbox", checked: deleted, onchange: (e) => refetch({ deleted: e.target.checked }) }), "deleted"),
       ),
+      error ? el("p", { class: "error" }, error) : null,
       el("p", { class: "count" }, data.totalCapped ? `${data.objects.length} of more than ${data.total - 1} objects`
         : data.total > data.objects.length ? `${data.objects.length} of ${data.total} objects: narrow the type, namespace or search to see the others` : `${data.total} objects`),
       renderTable(columns, rows, p, (key, dir) => refetch({ sort: key, dir })),

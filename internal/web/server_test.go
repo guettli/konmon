@@ -786,7 +786,7 @@ func TestObjectLabelsAndContains(t *testing.T) {
 		for i, obj := range []string{
 			`{"metadata":{"labels":{"app":"web","tier":"fe"}},"spec":{"containers":[{"image":"nginx:1.27"}]}}`,
 			`{"metadata":{"labels":{"app":"web","tier":"db"}},"spec":{"containers":[{"image":"postgres:17"}]}}`,
-			`{"metadata":{},"spec":{"containers":[{"image":"nginx:1.27"}]}}`,
+			`{"metadata":{"annotations":{"url":"a=1\u0026b=2"}},"spec":{"containers":[{"image":"nginx:1.27"}]}}`,
 		} {
 			ref := store.ObjectRef{GVR: pods, Kind: "Pod", Namespace: "shop", Name: "p" + strconv.Itoa(i), UID: "u" + strconv.Itoa(i)}
 			if _, err := tx.UpsertObject(ref, "1", "h", []byte(obj), false, t0); err != nil {
@@ -821,6 +821,7 @@ func TestObjectLabelsAndContains(t *testing.T) {
 		"contains=nginx:1.27":                 {"p0", "p2"},
 		"contains=nginx:1.27&labels=app":      {"p0"},
 		"contains=NGINX":                      {},
+		"contains=a%3D1%26b%3D2":              {"p2"},
 		"labels=app%3Dweb&sort=name&dir=desc": {"p1", "p0"},
 	} {
 		if got := names(query); !slices.Equal(got, want) {

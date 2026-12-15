@@ -1275,8 +1275,11 @@ func (s *Store) ListObjects(ctx context.Context, q ObjectQuery) ([]ObjectRow, in
 		where = append(where, "deleted_at IS NULL")
 	}
 	if q.Contains != "" {
-		where = append(where, "instr(object, ?) > 0")
-		args = append(args, q.Contains)
+		// The JSON is stored as json.Marshal writes it: <, >, &, " and \
+		// are escaped there.
+		escaped, _ := json.Marshal(q.Contains)
+		where = append(where, "(instr(object, ?) > 0 OR instr(object, ?) > 0)")
+		args = append(args, q.Contains, string(escaped[1:len(escaped)-1]))
 	}
 	cond := strings.Join(where, " AND ")
 	if q.Labels != nil && !q.Labels.Empty() {
