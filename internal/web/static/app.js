@@ -1820,8 +1820,15 @@ async function viewEvents(params) {
     opened: "findings opened",
     resolved: "findings resolved",
     deleted: "deletions",
+    changed: "changes",
   };
-  const whatLabel = { condition: "condition", opened: "opened", resolved: "resolved", deleted: "deleted" };
+  const whatLabel = {
+    condition: "condition",
+    opened: "opened",
+    resolved: "resolved",
+    deleted: "deleted",
+    changed: "changed",
+  };
   const render = (p) => {
     const q = p.get("q") || "";
     const minLevel = p.get("level") || "WARN";
@@ -1887,8 +1894,15 @@ async function viewEvents(params) {
       el(
         "p",
         { class: "muted" },
-        "What happened in the cluster, newest first: condition changes, findings opened and resolved, deletions (konmon does not store Kubernetes Events).",
+        "What happened in the cluster, newest first: condition changes, findings opened and resolved, changes of objects, deletions (konmon does not store Kubernetes Events).",
       ),
+      data.changesCompleteFrom
+        ? el(
+            "p",
+            { class: "muted" },
+            `The changes of objects are listed after ${new Date(data.changesCompleteFrom).toLocaleString()} only (many changes, or many of status only); the other events are complete.`,
+          )
+        : null,
       data.completeFrom
         ? el(
             "p",

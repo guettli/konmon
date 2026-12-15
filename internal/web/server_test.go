@@ -673,7 +673,7 @@ func TestEventsAndOpened(t *testing.T) {
 	// The condition was there when konmon first saw the object: only
 	// with initial=1. 3 findings opened, of which the ignore rule hides
 	// one; 1 resolved.
-	if kinds := count(""); kinds["condition"] != 0 || kinds["opened"] != 2 || kinds["resolved"] != 1 {
+	if kinds := count(""); kinds["condition"] != 0 || kinds["opened"] != 2 || kinds["resolved"] != 1 || kinds["changed"] != 1 {
 		t.Errorf("events: %v %+v", kinds, resp.Events)
 	}
 	if kinds := count("&initial=1&ignored=1"); kinds["condition"] != 1 || kinds["opened"] != 3 {
@@ -685,8 +685,12 @@ func TestEventsAndOpened(t *testing.T) {
 		}
 	}
 	get(t, h, "/api/events?from=2026-10-24T12:01:00Z&until=2026-10-24T12:03:00Z&namespace=shop", &resp)
-	if len(resp.Events) != 1 || resp.Events[0].Kind != "resolved" || resp.Events[0].Check != "old" {
+	if len(resp.Events) != 2 || resp.Events[0].Kind != "resolved" || resp.Events[0].Check != "old" ||
+		resp.Events[1].Kind != "changed" || resp.Events[1].Text != "changed: spec.replicas" {
 		t.Errorf("window: %+v", resp.Events)
+	}
+	if kinds := count("&changes=0"); kinds["changed"] != 0 {
+		t.Errorf("without changes: %v", kinds)
 	}
 	if rec := get(t, h, "/api/events?since=x", nil); rec.Code != http.StatusBadRequest {
 		t.Errorf("bad since: %d", rec.Code)
@@ -869,5 +873,20 @@ func TestOverview(t *testing.T) {
 		o.Opened24h != 3 || o.Pods != 1 || o.PodProblemCount != 1 || len(o.PodProblems) != 1 || o.Changes24h != 1 || o.Changes1h != 1 ||
 		o.VolumeNote == "" || !o.LastWrite.Equal(t0.Add(time.Minute)) || len(o.Nodes) != 0 {
 		t.Errorf("got %+v", o)
+	}
+}
+
+func TestChangesCompleteFrom(t *testing.T) {
+	full := changePage{Changes: make([]Change, maxEvents+1)}
+	full.Changes[maxEvents].ObservedAt = t0
+	if got := changesCompleteFrom(full); !got.Equal(t0) {
+		t.Errorf("full: %v", got)
+	}
+	partial := changePage{Partial: true, Next: formatCursor(store.Cursor{At: t0.Add(time.Minute), RowID: 7})}
+	if got := changesCompleteFrom(partial); !got.Equal(t0.Add(time.Minute)) {
+		t.Errorf("partial: %v", got)
+	}
+	if got := changesCompleteFrom(changePage{Changes: make([]Change, 3), Next: "x"}); !got.IsZero() {
+		t.Errorf("complete: %v", got)
 	}
 }
