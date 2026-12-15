@@ -3,6 +3,7 @@ package web
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -32,9 +33,15 @@ type Pod struct {
 	Restarts   int32  `json:"restarts"`
 	// LastTermination: why a container last terminated (OOMKilled,
 	// Error, ...), with its exit code and time; "" if none did.
-	LastTermination   string    `json:"lastTermination,omitempty"`
-	LastTerminatedAt  time.Time `json:"lastTerminatedAt,omitzero"`
-	LastTerminatedBy  string    `json:"lastTerminatedContainer,omitempty"`
+	LastTermination  string    `json:"lastTermination,omitempty"`
+	LastTerminatedAt time.Time `json:"lastTerminatedAt,omitzero"`
+	LastTerminatedBy string    `json:"lastTerminatedContainer,omitempty"`
+	// LastTerminatedLimit: the memory limit of that container, for an
+	// OOM kill.
+	LastTerminatedLimit string `json:"lastTerminatedMemoryLimit,omitempty"`
+	// ByReboot: the node rebooted right after the termination: the
+	// restart is the reboot's, not the container's fault.
+	ByReboot          bool      `json:"byReboot,omitempty"`
 	CreatedAt         time.Time `json:"createdAt,omitzero"`
 	DeletionRequested bool      `json:"deletionRequested,omitempty"`
 }
@@ -67,6 +74,12 @@ func (s *Server) pods(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	boots, err := s.Store.NodeBoots(r.Context())
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	markReboots(result, boots)
 	s.writeJSON(w, result)
 }
 
@@ -98,7 +111,7 @@ func toPod(row store.ObjectRow, p *corev1.Pod) Pod {
 			waiting = c.State.Terminated.Reason
 		}
 	}
-	if waiting != "" && !(out.Phase == string(corev1.PodSucceeded) && waiting == "Completed") {
+	if waiting != "" {
 		out.Status = waiting
 	}
 	if out.Phase == string(corev1.PodSucceeded) {
@@ -107,7 +120,42 @@ func toPod(row store.ObjectRow, p *corev1.Pod) Pod {
 	if out.DeletionRequested {
 		out.Status = "Terminating"
 	}
+	if out.LastTerminatedBy != "" {
+		for _, c := range append(slices.Clone(p.Spec.InitContainers), p.Spec.Containers...) {
+			if c.Name == out.LastTerminatedBy {
+				if q, ok := c.Resources.Limits[corev1.ResourceMemory]; ok {
+					out.LastTerminatedLimit = q.String()
+				}
+			}
+		}
+	}
 	return out
+}
+
+// rebootWindow: a container which terminated this long before its node
+// booted again stopped because of the reboot.
+const rebootWindow = 15 * time.Minute
+
+// markReboots marks the terminations right before a reboot of the node.
+// boots are by node uid, as store.NodeBoots returns them.
+func markReboots(pods []Pod, bootsByUID map[string][]store.NodeBoot) {
+	boots := map[string][]store.NodeBoot{}
+	for _, list := range bootsByUID {
+		for _, b := range list {
+			boots[b.Node] = append(boots[b.Node], b)
+		}
+	}
+	for i := range pods {
+		p := &pods[i]
+		if p.LastTerminatedAt.IsZero() || p.Node == "" {
+			continue
+		}
+		for _, b := range boots[p.Node] {
+			if b.Reboot && !b.FirstSeen.Before(p.LastTerminatedAt) && b.FirstSeen.Sub(p.LastTerminatedAt) <= rebootWindow {
+				p.ByReboot = true
+			}
+		}
+	}
 }
 
 // noteTermination keeps the newest termination of a container.

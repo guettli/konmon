@@ -695,7 +695,9 @@ async function viewPods(params) {
       { key: "restarts", label: "Restarts", value: (x) => x.restarts },
       { key: "lastTermination", label: "Last termination", value: (x) => x.lastTerminatedAt || "",
         cell: (x) => el("td", { class: x.lastTermination?.startsWith("OOMKilled") ? "level-CRIT" : "" }, x.lastTermination || "",
-          x.lastTerminatedAt ? el("div", { class: "muted", title: x.lastTerminatedAt }, `${x.lastTerminatedContainer}, ${ago(x.lastTerminatedAt)}`) : null) },
+          x.lastTerminatedMemoryLimit && x.lastTermination?.startsWith("OOMKilled") ? ` at a limit of ${x.lastTerminatedMemoryLimit}` : "",
+          x.lastTerminatedAt ? el("div", { class: "muted", title: x.lastTerminatedAt }, `${x.lastTerminatedContainer}, ${ago(x.lastTerminatedAt)}`,
+            x.byReboot ? ", the node rebooted" : "") : null) },
       { key: "node", label: "Node", value: (x) => x.node || "", cls: "nowrap" },
       { key: "createdAt", label: "Age", value: (x) => x.createdAt || "", cell: (x) => timeCell(x.createdAt) },
     ];
@@ -709,7 +711,8 @@ async function viewPods(params) {
           el("input", { type: "checkbox", checked: problems, onchange: (e) => update({ problems: e.target.checked }) }), "only problems"),
       ),
       el("p", { class: "count" }, `${rows.length} pods`, ` (${data.filter((x) => !healthy(x)).length} with problems)`),
-      renderTable(columns, rows, p.get("sort") ? p : new URLSearchParams({ sort: "restarts", dir: "desc" }), (key, dir) => update({ sort: key, dir })),
+      // The newest termination first: old restarts (a reboot weeks ago) are no news.
+      renderTable(columns, rows, p.get("sort") ? p : new URLSearchParams({ sort: "lastTermination", dir: "desc" }), (key, dir) => update({ sort: key, dir })),
     );
   };
   render(params);

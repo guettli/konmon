@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -87,5 +88,14 @@ func TestPodsAPI(t *testing.T) {
 	get(t, h, "/api/pods?namespace=shop", &got)
 	if len(got) != 1 {
 		t.Errorf("namespace: %+v", got)
+	}
+}
+
+func TestMarkReboots(t *testing.T) {
+	at := t0
+	pods := []Pod{{Node: "n1", LastTerminatedAt: at}, {Node: "n1", LastTerminatedAt: at.Add(-time.Hour)}, {Node: "n2", LastTerminatedAt: at}}
+	markReboots(pods, map[string][]store.NodeBoot{"uid-n1": {{Node: "n1", FirstSeen: at.Add(5 * time.Minute), Reboot: true}}})
+	if !pods[0].ByReboot || pods[1].ByReboot || pods[2].ByReboot {
+		t.Errorf("got %+v", pods)
 	}
 }
