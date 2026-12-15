@@ -664,6 +664,57 @@ async function viewNamespaces(params) {
   render(params);
 }
 
+const workloadResource = { Deployment: "deployments.apps", StatefulSet: "statefulsets.apps", DaemonSet: "daemonsets.apps",
+  ReplicaSet: "replicasets.apps", Job: "jobs.batch", CronJob: "cronjobs.batch", Rollout: "rollouts.argoproj.io" };
+
+function ownerLink(namespace, owner) {
+  if (!owner) return "";
+  const [kind, name] = owner.split("/");
+  const res = workloadResource[kind];
+  return res ? el("a", { href: hashFor("objects", [], new URLSearchParams({ resource: res, namespace, q: name })) }, owner) : owner;
+}
+
+async function viewPods(params) {
+  const token = routing;
+  const data = await api("/api/pods");
+  if (token !== routing) return;
+  const healthy = (p) => (p.status === "Running" && p.ready === p.containers) || p.status === "Completed";
+  const render = (p) => {
+    const q = p.get("q") || "", ns = p.get("namespace") || "", status = p.get("status") || "";
+    const problems = p.get("problems") === "1";
+    const update = (u) => setParams(u, render);
+    const rows = data.filter((x) => (!ns || x.namespace === ns) && (!status || x.status === status) && (!problems || !healthy(x)) &&
+      matchesSearch([x.namespace, x.name, x.owner, x.node, x.status, x.lastTermination], q))
+      .map((x) => ({ ...x, _class: healthy(x) ? "" : "problem" }));
+    const columns = [
+      { key: "namespace", label: "Namespace", value: (x) => x.namespace, cls: "nowrap" },
+      { key: "name", label: "Pod", value: (x) => x.name, cell: (x) => el("td", { class: "wrap" }, objectLink(x.uid, x.name)) },
+      { key: "owner", label: "Workload", value: (x) => x.owner || "", cell: (x) => el("td", { class: "wrap" }, ownerLink(x.namespace, x.owner)) },
+      { key: "status", label: "Status", value: (x) => x.status, cell: (x) => el("td", { class: "nowrap" + (healthy(x) ? "" : " level-WARN") }, x.status) },
+      { key: "ready", label: "Ready", value: (x) => x.ready / Math.max(x.containers, 1), cell: (x) => el("td", {}, `${x.ready}/${x.containers}`) },
+      { key: "restarts", label: "Restarts", value: (x) => x.restarts },
+      { key: "lastTermination", label: "Last termination", value: (x) => x.lastTerminatedAt || "",
+        cell: (x) => el("td", { class: x.lastTermination?.startsWith("OOMKilled") ? "level-CRIT" : "" }, x.lastTermination || "",
+          x.lastTerminatedAt ? el("div", { class: "muted", title: x.lastTerminatedAt }, `${x.lastTerminatedContainer}, ${ago(x.lastTerminatedAt)}`) : null) },
+      { key: "node", label: "Node", value: (x) => x.node || "", cls: "nowrap" },
+      { key: "createdAt", label: "Age", value: (x) => x.createdAt || "", cell: (x) => timeCell(x.createdAt) },
+    ];
+    show(
+      el("h1", {}, "Pods"),
+      el("div", { class: "controls" },
+        el("label", {}, "Namespace", select("namespace", ns, facetOptions(data, (x) => x.namespace, "all"), (v) => update({ namespace: v }))),
+        el("label", {}, "Status", select("status", status, facetOptions(data, (x) => x.status, "all"), (v) => update({ status: v }))),
+        searchBox(q, "Search pod, workload, node, reason", (v) => update({ q: v })),
+        el("label", { title: "Not running with all containers ready, and not completed" },
+          el("input", { type: "checkbox", checked: problems, onchange: (e) => update({ problems: e.target.checked }) }), "only problems"),
+      ),
+      el("p", { class: "count" }, `${rows.length} pods`, ` (${data.filter((x) => !healthy(x)).length} with problems)`),
+      renderTable(columns, rows, p.get("sort") ? p : new URLSearchParams({ sort: "restarts", dir: "desc" }), (key, dir) => update({ sort: key, dir })),
+    );
+  };
+  render(params);
+}
+
 async function viewTypes(params) {
   const token = routing;
   resourcesCache = undefined;
@@ -851,6 +902,7 @@ async function route() {
     else if (view === "resources") await viewResources(params);
     else if (view === "volumes") await viewVolumes(params);
     else if (view === "namespaces") await viewNamespaces(params);
+    else if (view === "pods") await viewPods(params);
     else if (view === "types") await viewTypes(params);
     else if (view === "object") await viewObject(args, params);
     else await viewFindings(params);

@@ -1,0 +1,132 @@
+package web
+
+import (
+	"encoding/json"
+	"net/http"
+	"strconv"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+
+	"github.com/guettli/konmon/internal/store"
+	"github.com/guettli/konmon/internal/usage"
+)
+
+// Pod is a stored Pod, like a line of kubectl get pods.
+type Pod struct {
+	UID       string `json:"uid"`
+	Namespace string `json:"namespace"`
+	Name      string `json:"name"`
+	// Owner: the workload, "Kind/name" (a Deployment for the Pods of its
+	// ReplicaSets, a CronJob for those of its Jobs); "" for a bare Pod.
+	Owner string `json:"owner,omitempty"`
+	Node  string `json:"node,omitempty"`
+	Phase string `json:"phase"`
+	// Status: like the STATUS of kubectl (CrashLoopBackOff, Terminating,
+	// Completed, ...).
+	Status     string `json:"status"`
+	Ready      int    `json:"ready"`
+	Containers int    `json:"containers"`
+	Restarts   int32  `json:"restarts"`
+	// LastTermination: why a container last terminated (OOMKilled,
+	// Error, ...), with its exit code and time; "" if none did.
+	LastTermination   string    `json:"lastTermination,omitempty"`
+	LastTerminatedAt  time.Time `json:"lastTerminatedAt,omitzero"`
+	LastTerminatedBy  string    `json:"lastTerminatedContainer,omitempty"`
+	CreatedAt         time.Time `json:"createdAt,omitzero"`
+	DeletionRequested bool      `json:"deletionRequested,omitempty"`
+}
+
+var podResource = schema.GroupResource{Resource: "pods"}
+
+// pods serves the stored Pods (not deleted).
+func (s *Server) pods(w http.ResponseWriter, r *http.Request) {
+	ns := r.URL.Query().Get("namespace")
+	result := []Pod{}
+	err := s.Store.LiveObjectsOf(r.Context(), podResource, func(row store.ObjectRow, data []byte) error {
+		if ns != "" && row.Namespace != ns {
+			return nil
+		}
+		var p corev1.Pod
+		// Not decodable: listed with what the row knows.
+		_ = json.Unmarshal(data, &p)
+		pod := toPod(row, &p)
+		var m map[string]any
+		if json.Unmarshal(data, &m) == nil {
+			// The workload: a Deployment, not its ReplicaSet.
+			if kind, name := usage.Owner(&unstructured.Unstructured{Object: m}, row.Name); kind != "Pod" {
+				pod.Owner = kind + "/" + name
+			}
+		}
+		result = append(result, pod)
+		return nil
+	})
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.writeJSON(w, result)
+}
+
+func toPod(row store.ObjectRow, p *corev1.Pod) Pod {
+	out := Pod{
+		UID: row.UID, Namespace: row.Namespace, Name: row.Name, Node: p.Spec.NodeName,
+		Phase: string(p.Status.Phase), Containers: len(p.Spec.Containers),
+		CreatedAt: p.CreationTimestamp.Time, DeletionRequested: p.DeletionTimestamp != nil,
+	}
+	out.Status = out.Phase
+	if p.Status.Reason != "" {
+		out.Status = p.Status.Reason
+	}
+	for _, c := range p.Status.InitContainerStatuses {
+		out.Restarts += c.RestartCount
+		noteTermination(&out, c)
+	}
+	waiting := ""
+	for _, c := range p.Status.ContainerStatuses {
+		out.Restarts += c.RestartCount
+		if c.Ready {
+			out.Ready++
+		}
+		noteTermination(&out, c)
+		switch {
+		case c.State.Waiting != nil && c.State.Waiting.Reason != "":
+			waiting = c.State.Waiting.Reason
+		case c.State.Terminated != nil && c.State.Terminated.Reason != "" && waiting == "":
+			waiting = c.State.Terminated.Reason
+		}
+	}
+	if waiting != "" && !(out.Phase == string(corev1.PodSucceeded) && waiting == "Completed") {
+		out.Status = waiting
+	}
+	if out.Phase == string(corev1.PodSucceeded) {
+		out.Status = "Completed"
+	}
+	if out.DeletionRequested {
+		out.Status = "Terminating"
+	}
+	return out
+}
+
+// noteTermination keeps the newest termination of a container.
+func noteTermination(p *Pod, c corev1.ContainerStatus) {
+	t := c.LastTerminationState.Terminated
+	if t == nil {
+		t = c.State.Terminated
+	}
+	if t == nil || t.Reason == "" || t.Reason == "Completed" {
+		return
+	}
+	if at := t.FinishedAt.Time; at.After(p.LastTerminatedAt) || p.LastTermination == "" {
+		p.LastTermination, p.LastTerminatedAt, p.LastTerminatedBy = t.Reason, at, c.Name
+		if t.ExitCode != 0 {
+			p.LastTermination += " (exit " + itoa(t.ExitCode) + ")"
+		}
+	}
+}
+
+func itoa(n int32) string {
+	return strconv.Itoa(int(n))
+}
