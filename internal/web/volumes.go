@@ -1,0 +1,146 @@
+package web
+
+import (
+	"cmp"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"slices"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+
+	"github.com/guettli/konmon/internal/checks"
+	"github.com/guettli/konmon/internal/store"
+	"github.com/guettli/konmon/internal/volumestats"
+)
+
+// Volume is a PersistentVolumeClaim with the usage of its volume.
+type Volume struct {
+	Namespace    string `json:"namespace"`
+	PVC          string `json:"pvc"`
+	UID          string `json:"uid,omitempty"`
+	StorageClass string `json:"storageClass,omitempty"`
+	// Requested: spec.resources.requests.storage of the PVC.
+	Requested string `json:"requested,omitempty"`
+	// Mounted: the kubelet reported numbers (the newest sample is current).
+	Mounted bool   `json:"mounted"`
+	Node    string `json:"node,omitempty"`
+	Pod     string `json:"pod,omitempty"`
+	// NodeFilesystem: a directory on the node's filesystem (local-path):
+	// the numbers are the node's disk.
+	NodeFilesystem    bool       `json:"nodeFilesystem,omitempty"`
+	CapacityBytes     *uint64    `json:"capacityBytes,omitempty"`
+	UsedBytes         *uint64    `json:"usedBytes,omitempty"`
+	AvailableBytes    *uint64    `json:"availableBytes,omitempty"`
+	FreePercent       *float64   `json:"freePercent,omitempty"`
+	InodesFreePercent *float64   `json:"inodesFreePercent,omitempty"`
+	GrowthBytesPerDay *float64   `json:"growthBytesPerDay,omitempty"`
+	GrowthSince       *time.Time `json:"growthSince,omitempty"`
+	FullAt            *time.Time `json:"fullAt,omitempty"`
+	SampledAt         time.Time  `json:"sampledAt,omitzero"`
+}
+
+var (
+	pvcResource = schema.GroupResource{Resource: "persistentvolumeclaims"}
+	pvResource  = schema.GroupResource{Resource: "persistentvolumes"}
+)
+
+// volumes serves the PVCs with the newest usage of their volumes and
+// their growth, from the volume_usage table.
+func (s *Server) volumes(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	now := s.now()
+	stats, newest, err := volumestats.StatsFromDB(ctx, s.Store, now)
+	note := ""
+	switch {
+	case errors.Is(err, volumestats.ErrNoVolumeUsage):
+		note, err = err.Error(), nil
+	case err != nil && !newest.IsZero():
+		note, err = err.Error(), nil // too old: konmon run is not running
+	}
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	pvOf := map[checks.VolumeKey]*corev1.PersistentVolume{}
+	err = s.Store.LiveObjectsOf(ctx, pvResource, func(_ store.ObjectRow, data []byte) error {
+		var pv corev1.PersistentVolume
+		if json.Unmarshal(data, &pv) == nil && pv.Spec.ClaimRef != nil {
+			pvOf[checks.VolumeKey{Namespace: pv.Spec.ClaimRef.Namespace, PVC: pv.Spec.ClaimRef.Name}] = &pv
+		}
+		return nil
+	})
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	result := []Volume{}
+	seen := map[checks.VolumeKey]bool{}
+	add := func(k checks.VolumeKey, v Volume) {
+		seen[k] = true
+		v.NodeFilesystem = volumestats.NodeFilesystem(pvOf[k])
+		if st, ok := stats[k]; ok {
+			v.Mounted, v.Node, v.Pod, v.SampledAt = true, st.Node, st.Pod, st.Time
+			v.CapacityBytes, v.UsedBytes, v.AvailableBytes = st.CapacityBytes, st.UsedBytes, st.AvailableBytes
+			v.FreePercent = volumestats.FreePercent(st.UsedBytes, st.AvailableBytes, st.CapacityBytes)
+			v.InodesFreePercent = volumestats.FreePercent(st.InodesUsed, st.InodesFree, st.Inodes)
+			if t := st.Trend; t != nil {
+				g, since := t.BytesPerDay, t.Since
+				v.GrowthBytesPerDay, v.GrowthSince = &g, &since
+				if !t.FullAt.IsZero() {
+					f := t.FullAt
+					v.FullAt = &f
+				}
+			}
+		}
+		result = append(result, v)
+	}
+	err = s.Store.LiveObjectsOf(ctx, pvcResource, func(row store.ObjectRow, data []byte) error {
+		var pvc corev1.PersistentVolumeClaim
+		if json.Unmarshal(data, &pvc) != nil {
+			return nil
+		}
+		v := Volume{Namespace: row.Namespace, PVC: row.Name, UID: row.UID}
+		if pvc.Spec.StorageClassName != nil {
+			v.StorageClass = *pvc.Spec.StorageClassName
+		}
+		if q, ok := pvc.Spec.Resources.Requests[corev1.ResourceStorage]; ok {
+			v.Requested = q.String()
+		}
+		add(checks.VolumeKey{Namespace: row.Namespace, PVC: row.Name}, v)
+		return nil
+	})
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	// Stats of PVCs which are not stored (excluded types or namespaces).
+	for k := range stats {
+		if !seen[k] {
+			add(k, Volume{Namespace: k.Namespace, PVC: k.PVC})
+		}
+	}
+	// The fullest first, of space or inodes; unknown last.
+	low := func(v Volume) *float64 {
+		a, b := v.FreePercent, v.InodesFreePercent
+		if a == nil || b != nil && *b < *a {
+			return b
+		}
+		return a
+	}
+	slices.SortFunc(result, func(a, b Volume) int {
+		la, lb := low(a), low(b)
+		switch {
+		case la == nil && lb != nil:
+			return 1
+		case la != nil && lb == nil:
+			return -1
+		case la != nil && lb != nil && *la != *lb:
+			return cmp.Compare(*la, *lb)
+		}
+		return cmp.Or(cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.PVC, b.PVC))
+	})
+	s.writeJSON(w, map[string]any{"now": now, "newest": newest, "note": note, "volumes": result})
+}

@@ -1582,3 +1582,27 @@ func (s *Store) LiveObject(ctx context.Context, gr schema.GroupResource, namespa
 	r.FirstSeen, r.UpdatedAt, r.DeletedAt = fromMS(first), fromMS(updated), fromNullMS(deleted)
 	return &r, data, nil
 }
+
+// LiveObjectsOf calls fn for every object of a type which is not deleted,
+// with its JSON.
+func (s *Store) LiveObjectsOf(ctx context.Context, gr schema.GroupResource, fn func(row ObjectRow, object []byte) error) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT uid, api_group, api_version, resource, kind, namespace, name, first_seen, updated_at, object
+		FROM objects WHERE api_group = ? AND resource = ? AND deleted_at IS NULL ORDER BY namespace, name`, gr.Group, gr.Resource)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", gr, err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var r ObjectRow
+		var first, updated int64
+		var data []byte
+		if err := rows.Scan(&r.UID, &r.GVR.Group, &r.GVR.Version, &r.GVR.Resource, &r.Kind, &r.Namespace, &r.Name, &first, &updated, &data); err != nil {
+			return err
+		}
+		r.FirstSeen, r.UpdatedAt = fromMS(first), fromMS(updated)
+		if err := fn(r, data); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
