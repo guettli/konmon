@@ -371,10 +371,15 @@ async function viewFindings(params) {
       ns = p.get("namespace") || "",
       res = p.get("resource") || "";
     const showIgnored = p.get("ignored") === "1";
+    // new: only findings first seen within this duration before now (or
+    // the time shown).
+    const newWithin = { "1h": 3600000, "24h": 86400000, "168h": 7 * 86400000 }[p.get("new")] || 0;
+    const ref = Date.parse(data.at || data.now);
     const byCheck = p.get("group") === "check";
     let hidden = 0;
     const rows = all.filter((f) => {
       if (!showIgnored && f.ignored) return false;
+      if (newWithin && ref - Date.parse(f.firstSeen) > newWithin) return false;
       if (check && f.check !== check) return false;
       if (ns && f.namespace !== ns) return false;
       if (res && f.resource !== res) return false;
@@ -397,6 +402,7 @@ async function viewFindings(params) {
     const shownLevels = all.filter(
       (f) =>
         (showIgnored || !f.ignored) &&
+        (!newWithin || ref - Date.parse(f.firstSeen) <= newWithin) &&
         (minLevel === "all" || LEVEL_RANK[f.level] <= Math.max(LEVEL_RANK[minLevel] ?? 3, 1)),
     );
     const columns = [
@@ -574,6 +580,22 @@ async function viewFindings(params) {
           onchange: (e) => update({ group: e.target.checked ? "check" : null }),
         }),
         "by check",
+      ),
+      el(
+        "label",
+        { title: "Only findings first seen recently: what is new" },
+        "First seen",
+        select(
+          "new",
+          p.get("new") || "",
+          [
+            ["", "any time"],
+            ["1h", "in the last hour"],
+            ["24h", "in the last day"],
+            ["168h", "in the last 7 days"],
+          ],
+          (v) => update({ new: v }),
+        ),
       ),
       el("button", { onclick: () => route() }, "Reload"),
     );
@@ -972,6 +994,8 @@ async function viewChanges(params) {
                   return;
                 }
                 rows.push(...data.changes);
+                // More rows than a refresh would show: no auto-refresh.
+                count.dataset.more = "1";
                 addRows(data.changes);
                 renderMore();
               },
@@ -3231,6 +3255,43 @@ async function route() {
 }
 
 window.addEventListener("hashchange", route);
+
+// Auto-refresh: every 30 s the page is loaded again, keeping the URL (its
+// filters) and the scroll position; not while the tab is hidden or a time
+// in the past is shown, and not on object pages (open diffs would close).
+const autoRefresh = document.getElementById("autorefresh");
+try {
+  autoRefresh.checked = localStorage.getItem("konmon-autorefresh") === "1";
+} catch {
+  // No storage (a private window): off.
+}
+autoRefresh.addEventListener("change", () => {
+  try {
+    localStorage.setItem("konmon-autorefresh", autoRefresh.checked ? "1" : "0");
+  } catch {
+    // Not remembered.
+  }
+});
+
+// busy: the user works on the page: types in a field, or opened
+// something (an ignore rule, a diff, more rows) which a refresh would
+// close.
+function busy() {
+  const a = document.activeElement;
+  if (a && main().contains(a) && a.matches("input, select, textarea")) return true;
+  return !!main().querySelector("details[open], tr.diff-row, .rules, [data-more]");
+}
+
+setInterval(async () => {
+  if (!autoRefresh.checked || document.hidden || busy()) return;
+  const { view, params } = parseHash();
+  if (view === "object" || params.get("at") || params.get("until")) return;
+  const hash = location.hash,
+    y = window.scrollY;
+  await route();
+  // Not if another page was opened meanwhile.
+  if (location.hash === hash) window.scrollTo(0, y);
+}, 30000);
 // "/" jumps to the search box of the page, as on many sites.
 window.addEventListener("keydown", (e) => {
   if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;

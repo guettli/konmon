@@ -362,3 +362,7 @@ nav .group + .group {
   background: none;
   padding: 0 4px;
 }
+.autorefresh {
+  color: var(--muted);
+  font-size: 13px;
+}
