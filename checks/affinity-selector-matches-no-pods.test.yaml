@@ -60,7 +60,7 @@ cases:
     expect:
       - key: spec.template.spec.topologySpreadConstraints[0].labelSelector
         message: "spec.template.spec.topologySpreadConstraints[0].labelSelector (app=web) matches no Pod in the namespace, the labels of its Pods are: app.kubernetes.io/name=web"
-  - name: not checked - other namespaces, namespaceSelector, controller labels, owned objects
+  - name: not checked - controller labels, empty selectors, namespaceSelector without Namespaces
     resource: pods
     available: [pods]
     object:
@@ -69,11 +69,120 @@ cases:
         affinity:
           podAntiAffinity:
             requiredDuringSchedulingIgnoredDuringExecution:
-              - {topologyKey: h, labelSelector: {matchLabels: {app: x}}, namespaces: [other]}
               - {topologyKey: h, labelSelector: {matchLabels: {app: x}}, namespaceSelector: {}}
               - {topologyKey: h, labelSelector: {matchLabels: {job-name: x}}}
               - {topologyKey: h, labelSelector: {}}
     expect: []
+  - name: other namespaces, by name and by namespaceSelector
+    resource: pods
+    available: [pods, namespaces, deployments.apps]
+    object:
+      metadata: {name: p, namespace: ns, labels: {app: p}}
+      spec:
+        affinity:
+          podAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              - {topologyKey: h, labelSelector: {matchLabels: {app: db}}, namespaces: [data]}
+              - {topologyKey: h, labelSelector: {matchLabels: {app: db}}, namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: data}}}
+              - {topologyKey: h, labelSelector: {matchLabels: {app: dbb}}, namespaceSelector: {matchLabels: {team: a}}}
+              - {topologyKey: h, labelSelector: {matchLabels: {app: db}}, namespaceSelector: {matchLabels: {team: nobody}}}
+              - {topologyKey: h, labelSelector: {matchLabels: {app: db}}, namespaces: [ns]}
+              - {topologyKey: h, labelSelector: {matchLabels: {app: db}}, namespaceSelector: {}}
+              - {topologyKey: h, labelSelector: {matchLabels: {app: cache}}, namespaces: [ns], namespaceSelector: {matchExpressions: [{key: team, operator: In, values: [a, b]}]}}
+              - {topologyKey: h, labelSelector: {matchLabels: {app: db}}, namespaces: [gone]}
+          podAntiAffinity:
+            preferredDuringSchedulingIgnoredDuringExecution:
+              - weight: 1
+                podAffinityTerm: {topologyKey: h, labelSelector: {matchLabels: {app: worker}}, namespaces: [data]}
+    related:
+      - {resource: namespaces, object: {metadata: {name: data, labels: {team: a}}}}
+      - {resource: namespaces, object: {metadata: {name: ns}}}
+      - {resource: pods, object: {metadata: {name: db-0, namespace: data, labels: {app: db}}}}
+      - resource: deployments.apps
+        object:
+          metadata: {name: cache, namespace: data}
+          spec: {replicas: 0, template: {metadata: {labels: {app: cache}}}}
+    expect:
+      - key: spec.affinity.podAffinity.requiredDuringSchedulingIgnoredDuringExecution[2].labelSelector
+        message: "spec.affinity.podAffinity.requiredDuringSchedulingIgnoredDuringExecution[2].labelSelector (app=dbb) matches no Pod in the namespaces with the labels team=a"
+      - key: spec.affinity.podAffinity.requiredDuringSchedulingIgnoredDuringExecution[3].labelSelector
+        message: "spec.affinity.podAffinity.requiredDuringSchedulingIgnoredDuringExecution[3].labelSelector (app=db) matches no Pod in the namespaces with the labels team=nobody"
+      - key: spec.affinity.podAffinity.requiredDuringSchedulingIgnoredDuringExecution[4].labelSelector
+        message: "spec.affinity.podAffinity.requiredDuringSchedulingIgnoredDuringExecution[4].labelSelector (app=db) matches no Pod in the namespace, the labels of its Pods are: app=p"
+      - key: spec.affinity.podAffinity.requiredDuringSchedulingIgnoredDuringExecution[7].labelSelector
+        message: "spec.affinity.podAffinity.requiredDuringSchedulingIgnoredDuringExecution[7].labelSelector (app=db) matches no Pod in the namespaces gone"
+      - key: spec.affinity.podAntiAffinity.preferredDuringSchedulingIgnoredDuringExecution[0].podAffinityTerm.labelSelector
+        message: "spec.affinity.podAntiAffinity.preferredDuringSchedulingIgnoredDuringExecution[0].podAffinityTerm.labelSelector (app=worker) matches no Pod in the namespaces data"
+  - name: a namespace konmon does not look into is not checked
+    resource: pods
+    available: [pods, namespaces]
+    skippedNamespaces: [data]
+    object:
+      metadata: {name: p, namespace: ns, labels: {app: p}}
+      spec:
+        affinity:
+          podAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              - {topologyKey: h, labelSelector: {matchLabels: {app: db}}, namespaces: [data]}
+              - {topologyKey: h, labelSelector: {matchLabels: {app: db}}, namespaceSelector: {}}
+              - {topologyKey: h, labelSelector: {matchLabels: {app: db}}, namespaces: [data, other]}
+              - {topologyKey: h, labelSelector: {matchLabels: {app: p}}, namespaces: [data, ns]}
+    related:
+      - {resource: namespaces, object: {metadata: {name: data}}}
+      - {resource: namespaces, object: {metadata: {name: ns}}}
+    expect: []
+  - name: an Argo Rollout with workloadRef has no template
+    resource: rollouts.argoproj.io
+    available: [pods, rollouts.argoproj.io]
+    object:
+      metadata: {name: web, namespace: ns}
+      spec: {workloadRef: {apiVersion: apps/v1, kind: Deployment, name: web}}
+    expect: []
+  - name: a blue-green Rollout, its preview labels count
+    resource: rollouts.argoproj.io
+    available: [pods]
+    object:
+      metadata: {name: web, namespace: ns}
+      spec:
+        strategy: {blueGreen: {previewMetadata: {labels: {role: preview}}}}
+        template:
+          metadata: {labels: {app: web}}
+          spec:
+            topologySpreadConstraints:
+              - {topologyKey: h, maxSkew: 1, labelSelector: {matchLabels: {role: preview}}}
+    related:
+      - resource: rollouts.argoproj.io
+        object:
+          metadata: {name: web, namespace: ns}
+          spec:
+            strategy: {blueGreen: {previewMetadata: {labels: {role: preview}}}}
+            template: {metadata: {labels: {app: web}}}
+    expect: []
+  - name: an Argo Rollout, its canary labels count
+    resource: rollouts.argoproj.io
+    available: [pods, rollouts.argoproj.io]
+    object:
+      metadata: {name: web, namespace: ns}
+      spec:
+        strategy: {canary: {canaryMetadata: {labels: {role: canary}}}}
+        template:
+          metadata: {labels: {app: web}}
+          spec:
+            affinity:
+              podAntiAffinity:
+                requiredDuringSchedulingIgnoredDuringExecution:
+                  - {topologyKey: h, labelSelector: {matchLabels: {app: web, role: canary}}}
+                  - {topologyKey: h, labelSelector: {matchLabels: {app: wbe}}}
+    related:
+      - resource: rollouts.argoproj.io
+        object:
+          metadata: {name: web, namespace: ns}
+          spec:
+            strategy: {canary: {canaryMetadata: {labels: {role: canary}}}}
+            template: {metadata: {labels: {app: web}}}
+    expect:
+      - key: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[1].labelSelector
+        message: "spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[1].labelSelector (app=wbe) matches no Pod in the namespace, the labels of its Pods are: app=web"
   - name: a ReplicaSet of a Deployment is checked at the Deployment
     resource: replicasets.apps
     available: [pods]

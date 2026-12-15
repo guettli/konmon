@@ -451,6 +451,7 @@ func (m *Monitor) Evaluate(ctx context.Context, now time.Time) error {
 	// are sent again, or Alertmanager would resolve them.
 	evalCtx, cancel := context.WithTimeout(ctx, 3*m.cfg.EvalInterval)
 	snap := checks.NewSnapshot(items, m.source.Available())
+	snap.SetSkippedNamespaces(m.excluded)
 	for gr := range pending {
 		snap.SetPending(gr)
 	}

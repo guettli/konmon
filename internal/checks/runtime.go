@@ -267,6 +267,9 @@ func (rt *jsRuntime) newContextBase(lc *loadedCheck) *goja.Object {
 		}
 		return rt.snap.Available(gr)
 	})
+	rt.set(ctx, "coversNamespace", func(namespace string) bool {
+		return rt.snap.CoversNamespace(namespace)
+	})
 	rt.set(ctx, "resources", func() goja.Value {
 		// The same frozen array for all calls of an evaluation, so a check
 		// can cache what it derives from it.
@@ -705,12 +708,13 @@ var workloadKinds = map[string][2]string{
 	"replicasets":            {"apps/v1", "ReplicaSet"},
 	"jobs":                   {"batch/v1", "Job"},
 	"cronjobs":               {"batch/v1", "CronJob"},
+	"rollouts":               {"argoproj.io/v1alpha1", "Rollout"},
 }
 
-// podSelectors returns the pod template of a Pod or a built-in workload
-// with the selectors of its pod affinity, anti-affinity and topology
-// spread constraints which select Pods of its namespace (see package
-// podselector of kubenorm), or null.
+// podSelectors returns the pod template of a Pod, a built-in workload or
+// an Argo Rollout with the selectors of its pod affinity, anti-affinity
+// and topology spread constraints, and the namespaces they select (see
+// package podselector of kubenorm), or null.
 func (rt *jsRuntime) podSelectors(obj goja.Value, resource string) goja.Value {
 	kind, ok := workloadKinds[resource]
 	if !ok || obj == nil || goja.IsUndefined(obj) || goja.IsNull(obj) {
@@ -741,28 +745,67 @@ func (rt *jsRuntime) podSelectors(obj goja.Value, resource string) goja.Value {
 	}
 	rt.freeze(podLabels)
 	selectors := make([]any, 0)
-	for _, s := range podselector.SelectorsOf(t.Spec, joinPath(t.Path, "spec"), t.Namespace) {
-		data, err := json.Marshal(s.LabelSelector)
-		if err != nil {
+	for _, s := range podselector.AllSelectorsOf(t.Spec, joinPath(t.Path, "spec"), t.Namespace) {
+		ls, ok := rt.plainValue(s.LabelSelector)
+		if !ok {
 			continue
 		}
-		var ls any
-		if err := json.Unmarshal(data, &ls); err != nil {
-			continue
+		nsSelector := goja.Null()
+		if s.NamespaceLabelSelector != nil {
+			if nsSelector, ok = rt.plainValue(s.NamespaceLabelSelector); !ok {
+				continue
+			}
 		}
+		namespaces := make([]any, 0, len(s.Namespaces))
+		for _, n := range s.Namespaces {
+			namespaces = append(namespaces, n)
+		}
+		nsArray := vm.NewArray(namespaces...)
+		rt.freeze(nsArray)
 		o := vm.NewObject()
 		must(o.Set("path", s.Path))
-		must(o.Set("labelSelector", vm.ToValue(ls)))
+		must(o.Set("labelSelector", ls))
 		must(o.Set("selector", s.Selector.String()))
+		must(o.Set("namespaces", nsArray))
+		must(o.Set("namespaceSelector", nsSelector))
+		must(o.Set("ownNamespaceOnly", s.OwnNamespaceOnly(t.Namespace)))
 		rt.freeze(o)
 		selectors = append(selectors, o)
 	}
+	sets := make([]any, 0, 1+len(t.ExtraLabels))
+	for _, set := range t.LabelSets() {
+		l := vm.NewObject()
+		for k, v := range set {
+			must(l.Set(k, v))
+		}
+		rt.freeze(l)
+		sets = append(sets, l)
+	}
+	setArray := vm.NewArray(sets...)
+	rt.freeze(setArray)
+	selArray := vm.NewArray(selectors...)
+	rt.freeze(selArray)
 	o := vm.NewObject()
 	must(o.Set("path", t.Path))
 	must(o.Set("labels", podLabels))
-	must(o.Set("selectors", vm.NewArray(selectors...)))
+	must(o.Set("labelSets", setArray))
+	must(o.Set("selectors", selArray))
 	rt.freeze(o)
 	return o
+}
+
+// plainValue converts v to a plain JS value via JSON (e.g. a
+// metav1.LabelSelector to {matchLabels, matchExpressions}).
+func (rt *jsRuntime) plainValue(v any) (goja.Value, bool) {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return nil, false
+	}
+	var plain any
+	if err := json.Unmarshal(data, &plain); err != nil {
+		return nil, false
+	}
+	return rt.vm.ToValue(plain), true
 }
 
 func joinPath(path, key string) string {
