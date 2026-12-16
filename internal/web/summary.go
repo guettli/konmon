@@ -1,12 +1,20 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/util/intstr"
+
+	"github.com/guettli/konmon/internal/store"
 )
 
 // WorkloadStatus is the state of a Deployment, StatefulSet or DaemonSet
@@ -431,4 +439,106 @@ func jobStatus(resource string, data []byte) *JobStatus {
 		return nil
 	}
 	return js
+}
+
+// ServicePort is one port of a Service and where it lands in its Pods.
+type ServicePort struct {
+	Name       string `json:"name,omitempty"`
+	Port       int32  `json:"port"`
+	Protocol   string `json:"protocol"`
+	TargetPort string `json:"targetPort"`
+	// Lands: the container ports it reaches, "8080 (app) on 3 Pods"; for
+	// a number no container declares, just the number (it works anyway).
+	Lands []string `json:"lands,omitempty"`
+	// Missing: a named targetPort which none of the Pods has (like the
+	// service-target-port-missing check).
+	Missing bool `json:"missing,omitempty"`
+}
+
+// ServicePorts is the port summary of a Service with a selector.
+type ServicePorts struct {
+	Pods  int           `json:"pods"`
+	Ports []ServicePort `json:"ports"`
+}
+
+// servicePorts maps the ports of a stored Service to the container ports
+// of the running Pods its selector matches; nil for ExternalName Services
+// and those without a selector.
+func (s *Server) servicePorts(ctx context.Context, namespace string, data []byte) (*ServicePorts, error) {
+	var svc corev1.Service
+	if json.Unmarshal(data, &svc) != nil || svc.Spec.Type == corev1.ServiceTypeExternalName || len(svc.Spec.Selector) == 0 {
+		return nil, nil
+	}
+	selector := labels.SelectorFromSet(svc.Spec.Selector)
+	var pods []corev1.Pod
+	err := s.Store.LiveObjectsIn(ctx, podResource, namespace, func(_ store.ObjectRow, data []byte) error {
+		var p corev1.Pod
+		if json.Unmarshal(data, &p) != nil || !selector.Matches(labels.Set(p.Labels)) ||
+			p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed {
+			return nil
+		}
+		pods = append(pods, p)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	result := &ServicePorts{Pods: len(pods), Ports: []ServicePort{}}
+	for _, sp := range svc.Spec.Ports {
+		protocol := string(sp.Protocol)
+		if protocol == "" {
+			protocol = "TCP"
+		}
+		target := sp.TargetPort
+		if target.Type == intstr.Int && target.IntVal == 0 {
+			target = intstr.FromInt32(sp.Port) // unset: the port itself
+		}
+		row := ServicePort{Name: sp.Name, Port: sp.Port, Protocol: protocol, TargetPort: target.String()}
+		lands := map[string]int{}
+		for i := range pods {
+			if where := landing(&pods[i], target, protocol); where != "" {
+				lands[where]++
+			}
+		}
+		for _, where := range slices.Sorted(maps.Keys(lands)) {
+			row.Lands = append(row.Lands, fmt.Sprintf("%s on %d of %d Pods", where, lands[where], len(pods)))
+		}
+		row.Missing = target.Type == intstr.String && len(pods) > 0 && len(lands) == 0
+		result.Ports = append(result.Ports, row)
+	}
+	return result, nil
+}
+
+// landing: the container port of a Pod a Service targetPort reaches,
+// "8080 (app/http)"; for a number no container declares just the number;
+// "" for a name the Pod does not have. Sidecars count (like the check).
+func landing(p *corev1.Pod, target intstr.IntOrString, protocol string) string {
+	containers := slices.Clone(p.Spec.Containers)
+	for _, c := range p.Spec.InitContainers {
+		if c.RestartPolicy != nil && *c.RestartPolicy == corev1.ContainerRestartPolicyAlways {
+			containers = append(containers, c)
+		}
+	}
+	for _, c := range containers {
+		for _, cp := range c.Ports {
+			cpProtocol := string(cp.Protocol)
+			if cpProtocol == "" {
+				cpProtocol = "TCP"
+			}
+			if cpProtocol != protocol {
+				continue
+			}
+			if (target.Type == intstr.String && cp.Name == target.StrVal) || (target.Type == intstr.Int && cp.ContainerPort == target.IntVal) {
+				label := c.Name
+				if cp.Name != "" {
+					label += "/" + cp.Name
+				}
+				return fmt.Sprintf("%d (%s)", cp.ContainerPort, label)
+			}
+		}
+	}
+	if target.Type == intstr.Int {
+		return fmt.Sprintf("%d (not declared)", target.IntVal)
+	}
+	return ""
 }

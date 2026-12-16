@@ -1,9 +1,13 @@
 package web
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
+
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
 )
 
 func TestWorkloadStatus(t *testing.T) {
@@ -119,5 +123,31 @@ func TestJobStatus(t *testing.T) {
 	}
 	if jobStatus("deployments.apps", []byte(`{}`)) != nil {
 		t.Error("a Deployment is no Job")
+	}
+}
+
+func TestLanding(t *testing.T) {
+	var p corev1.Pod
+	if err := json.Unmarshal([]byte(`{"spec":{
+		"initContainers":[{"name":"proxy","restartPolicy":"Always","ports":[{"name":"admin","containerPort":9901}]}],
+		"containers":[{"name":"app","ports":[{"name":"http","containerPort":8080},{"name":"dns","containerPort":53,"protocol":"UDP"}]}]}}`), &p); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		target   intstr.IntOrString
+		protocol string
+		want     string
+	}{
+		{intstr.FromString("http"), "TCP", "8080 (app/http)"},
+		{intstr.FromString("admin"), "TCP", "9901 (proxy/admin)"},
+		{intstr.FromString("dns"), "TCP", ""}, // UDP only
+		{intstr.FromString("dns"), "UDP", "53 (app/dns)"},
+		{intstr.FromInt32(8080), "TCP", "8080 (app/http)"},
+		{intstr.FromInt32(9999), "TCP", "9999 (not declared)"},
+		{intstr.FromString("nope"), "TCP", ""},
+	} {
+		if got := landing(&p, tc.target, tc.protocol); got != tc.want {
+			t.Errorf("%s/%s: got %q, want %q", tc.target.String(), tc.protocol, got, tc.want)
+		}
 	}
 }
