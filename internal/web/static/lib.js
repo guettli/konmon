@@ -789,7 +789,11 @@ let logsOnce = null;
 function logsOn() {
   logsOnce ??= api("/api/summary").then(
     (s) => !!s.logs,
-    () => false,
+    () => {
+      // Ask again next time.
+      logsOnce = null;
+      return false;
+    },
   );
   return logsOnce;
 }
@@ -802,13 +806,15 @@ function logsHash(uid, container, previous) {
   return hashFor("object", [uid], p);
 }
 
-// logsLink: a link to the logs of the container of an open finding about
-// a Pod's container which ran (restarts, crash loop, memory near the
-// limit); null for others or when logs are off (on: the result of
-// logsOn()). A restarted container: its previous instance, which ended.
+// logsLink: " · logs", a link to the logs of the container of an open
+// finding about a Pod's container which ran: restarts (crash loops too:
+// its previous instance, which ended), memory near the limit (the current
+// one); null for others or when logs are off (on: the result of
+// logsOn()). The waiting reasons of pod-container-waiting (image pull,
+// config errors) mean the container never started: no logs.
 function logsLink(f, on) {
   if (!on || f.resolved || f.resource !== "pods" || !f.container) return null;
-  const restarted = f.check === "pod-container-restarts" || f.details?.reason === "CrashLoopBackOff";
+  const restarted = f.check === "pod-container-restarts";
   if (!restarted && f.check !== "container-memory-near-limit") return null;
-  return el("a", { href: logsHash(f.uid, f.container, restarted) }, "logs");
+  return [" · ", el("a", { href: logsHash(f.uid, f.container, restarted) }, "logs")];
 }

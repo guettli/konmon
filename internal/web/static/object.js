@@ -398,7 +398,7 @@ function workloadPods(o) {
                       key: "logs",
                       label: "Logs",
                       value: () => "",
-                      cell: (x) => el("td", {}, el("a", { href: logsHash(x.uid) }, "logs")),
+                      cell: (x) => el("td", { "data-csv": "" }, el("a", { href: logsHash(x.uid) }, "logs")),
                     }
                   : null,
               ].filter(Boolean),
@@ -433,7 +433,7 @@ function workloadPods(o) {
                       "td",
                       { class: "msg", "data-csv": f.message },
                       f.message,
-                      logsLink(f, logs) ? el("div", { class: "small" }, logsLink(f, logs)) : null,
+                      el("div", { class: "small" }, logsLink(f, logs)?.[1]),
                     ),
                 },
               ],
@@ -854,7 +854,7 @@ async function viewObject(args, params) {
     o.ingress?.length ? [el("h2", {}, `Rules (${o.ingress.length})`), ingressTable(o.ingress)] : null,
     o.binding ? bindingSummary(o.binding, o.namespace) : null,
     o.containers?.length ? [el("h2", {}, `Containers (${o.containers.length})`), containerTable(o.containers)] : null,
-    o.resource === "pods" ? [el("h2", { id: "logs" }, "Logs"), logBox(o, params.has("logs") ? params : null)] : null,
+    o.resource === "pods" ? [el("h2", {}, "Logs"), logBox(o, params.has("logs") ? params : null)] : null,
     o.conditionsNow?.length ? [el("h2", {}, "Conditions now"), conditionsNow(o.conditionsNow)] : null,
     nodeBox ? [el("h2", {}, "Node"), nodeBox, el("h2", {}, "Drain"), drainCheck(o.name)] : null,
     podsBox,
@@ -891,7 +891,7 @@ async function viewObject(args, params) {
                     { class: "small" },
                     changesBefore(f),
                     f.resolved ? null : [" · ", ruleLink(f)],
-                    logsLink(f, o.logs) ? [" · ", logsLink(f, o.logs)] : null,
+                    logsLink(f, o.logs),
                   ),
                 ),
             },
@@ -2370,7 +2370,17 @@ function logBox(o, open) {
   // Opened by a link (logs=): load at once and show it.
   if (open) {
     load({});
-    requestAnimationFrame(() => box.scrollIntoView());
+    // A reload or Back does not read them again.
+    const p = new URLSearchParams(location.hash.split("?")[1] || "");
+    p.delete("logs");
+    p.delete("previous");
+    history.replaceState(null, "", location.hash.split("?")[0] + (p.size ? "?" + p : ""));
+    requestAnimationFrame(() => {
+      // Below the sticky header, like the links to the sections.
+      const header = document.querySelector("header");
+      const offset = getComputedStyle(header).position === "sticky" ? header.offsetHeight + 8 : 8;
+      window.scrollTo({ top: window.scrollY + box.getBoundingClientRect().top - offset - 40 });
+    });
   }
   return box;
 }
