@@ -766,7 +766,13 @@ async function viewObject(args, params) {
     o.workload ? workloadLine(o.workload) : null,
     o.job ? jobLine(o.job) : null,
     o.autoscaler ? autoscalerLine(o.autoscaler, o.namespace) : null,
-    o.service ? [el("h2", {}, `Ports (${o.service.pods} Pods)`), servicePortTable(o.service)] : null,
+    o.service
+      ? [
+          el("h2", {}, "Ports"),
+          el("p", { class: "muted" }, `In the ${o.service.pods} Pods the selector matches (not finished ones).`),
+          servicePortTable(o.service),
+        ]
+      : null,
     o.containers?.length ? [el("h2", {}, `Containers (${o.containers.length})`), containerTable(o.containers)] : null,
     o.conditionsNow?.length ? [el("h2", {}, "Conditions now"), conditionsNow(o.conditionsNow)] : null,
     nodeBox ? [el("h2", {}, "Node"), nodeBox] : null,
@@ -1246,8 +1252,8 @@ function servicePortTable(svc) {
             p.missing
               ? `no Pod has a port named ${p.targetPort}`
               : svc.pods
-                ? (p.lands || []).map((l, i) => el("div", {}, l))
-                : el("span", { class: "muted" }, "no running Pod selected"),
+                ? (p.lands || []).map((l) => el("div", {}, l))
+                : el("span", { class: "muted" }, "no Pod selected"),
           ),
       },
     ],
