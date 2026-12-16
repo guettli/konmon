@@ -322,8 +322,8 @@ function usageCharts(c) {
   return box;
 }
 
-// workloadPods shows the Pods of a workload (by owner) or of a Service or
-// PodDisruptionBudget (by its selector), the open findings of the workload and its Pods, and
+// workloadPods shows the Pods of a workload (by owner) or of a Service,
+// PodDisruptionBudget or NetworkPolicy (by its selector), the open findings of the workload and its Pods, and
 // the usage of its containers; null for other objects.
 function workloadPods(o) {
   const kind = kindOfResource[o.resource];
@@ -348,11 +348,15 @@ function workloadPods(o) {
           "h2",
           {},
           `Pods (${pods.length})`,
-          o.selector
-            ? el("span", { class: "muted" }, ` selected by ${o.selector}`)
-            : o.selectsAll
-              ? el("span", { class: "muted" }, " selected by the empty selector: all of the namespace")
-              : null,
+          // A NetworkPolicy applies to them: they are not its peers.
+          o.selector || o.selectsAll
+            ? el(
+                "span",
+                { class: "muted" },
+                o.resource === "networkpolicies.networking.k8s.io" ? " it applies to," : "",
+                o.selector ? ` selected by ${o.selector}` : " selected by the empty selector: all of the namespace",
+              )
+            : null,
         ),
         pods.length
           ? localTable(

@@ -342,3 +342,15 @@ func TestDisruptionBudget(t *testing.T) {
 		t.Error("ExternalName")
 	}
 }
+
+func TestPodSelectorNetworkPolicy(t *testing.T) {
+	if sel, all, ok := podSelector(netpolResource, []byte(`{"spec":{"podSelector":{"matchLabels":{"role":"db"}}}}`)); !ok || all || sel != "role=db" {
+		t.Errorf("netpol: %q %v %v", sel, all, ok)
+	}
+	if sel, all, ok := podSelector(netpolResource, []byte(`{"spec":{"podSelector":{}}}`)); !ok || !all || sel != "" {
+		t.Errorf("netpol all: %q %v %v", sel, all, ok)
+	}
+	if _, _, ok := podSelector("networkpolicies", []byte(`{"spec":{"podSelector":{}}}`)); ok {
+		t.Error("another group")
+	}
+}
