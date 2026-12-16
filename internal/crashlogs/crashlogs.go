@@ -86,6 +86,9 @@ type job struct {
 	// tries: failed reads so far; notBefore: retry not before.
 	tries     int
 	notBefore time.Time
+	// read: the logs (or why there are none) are read, only storing
+	// them failed.
+	read bool
 }
 
 func (c *Collector) init() {
@@ -290,7 +293,10 @@ func (c *Collector) Run(ctx context.Context) error {
 		case stored:
 			continue
 		}
-		passing := c.read(ctx, &j)
+		var passing error
+		if !j.read {
+			passing = c.read(ctx, &j)
+		}
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -298,6 +304,7 @@ func (c *Collector) Run(ctx context.Context) error {
 			if passing != nil {
 				j.log.Error = passing.Error()
 			}
+			j.read = true
 			err := c.Store.Update(ctx, func(tx *store.Tx) error { return tx.AddCrashLog(&j.log) })
 			if err != nil && ctx.Err() == nil && !c.retry(j) {
 				c.log().Warn("cannot store crash logs", "namespace", j.log.Namespace, "pod", j.log.Pod, "container", j.log.Container, "err", err)
