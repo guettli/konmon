@@ -287,12 +287,13 @@ func walkJSON(v any, path string, leaves *[]leaf) {
 // the same), and a snippet of the leaf with the most words.
 func matchLeaves(leaves []leaf, words []string) (Snippet, bool) {
 	found := make([]bool, len(words))
-	best, bestN := -1, 0
-	for i, l := range leaves {
-		if l.text == "" {
+	var l leaf
+	bestN := 0
+	for _, x := range leaves {
+		if x.text == "" {
 			continue
 		}
-		lower := strings.ToLower(l.text)
+		lower := strings.ToLower(x.text)
 		n := 0
 		for j, w := range words {
 			if strings.Contains(lower, w) {
@@ -301,7 +302,7 @@ func matchLeaves(leaves []leaf, words []string) (Snippet, bool) {
 			}
 		}
 		if n > bestN {
-			best, bestN = i, n
+			l, bestN = x, n
 		}
 	}
 	for _, f := range found {
@@ -310,10 +311,9 @@ func matchLeaves(leaves []leaf, words []string) (Snippet, bool) {
 		}
 	}
 	// No words (the handler needs some): nothing to show.
-	if best < 0 || best >= len(leaves) {
+	if bestN == 0 {
 		return Snippet{}, len(words) == 0
 	}
-	l := leaves[best]
 	for _, w := range words {
 		if s, ok := snippet(l.text, w); ok {
 			s.Path = l.path
