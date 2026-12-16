@@ -199,30 +199,25 @@ func (p *Fetcher) pod(ctx context.Context, namespace, name string) (*corev1.Pod,
 
 // fetch returns the logs; cut: only the end was kept.
 func (p *Fetcher) fetch(ctx context.Context, namespace, pod, container string, previous bool) (logs string, cut bool, err error) {
-	return Tail(ctx, p.Client, namespace, pod, container, previous, p.lines(), p.maxBytes())
+	lines := int64(p.lines())
+	return Tail(ctx, p.Client, namespace, pod, &corev1.PodLogOptions{Container: container, Previous: previous, TailLines: &lines}, p.maxBytes())
 }
 
-// Tail returns the last lines of the logs of a container (of its previous
-// instance), at least the last maxBytes of them; cut: only the end was
+// Tail returns the logs of a container which opts select (TailLines: the
+// last lines), at least the last maxBytes of them; cut: only the end was
 // kept (pass logs and cut to Truncate).
-func Tail(ctx context.Context, client corev1client.PodsGetter, namespace, pod, container string, previous bool,
-	lines, maxBytes int,
+func Tail(ctx context.Context, client corev1client.PodsGetter, namespace, pod string, opts *corev1.PodLogOptions, maxBytes int,
 ) (logs string, cut bool, err error) {
-	n := int64(lines)
-	stream, err := client.Pods(namespace).GetLogs(pod, &corev1.PodLogOptions{
-		Container: container,
-		Previous:  previous,
-		TailLines: &n,
-	}).Stream(ctx)
+	stream, err := client.Pods(namespace).GetLogs(pod, opts).Stream(ctx)
 	if err != nil {
-		return "", false, fmt.Errorf("logs of %s/%s container %s (previous=%t): %w", namespace, pod, container, previous, err)
+		return "", false, fmt.Errorf("logs of %s/%s container %s (previous=%t): %w", namespace, pod, opts.Container, opts.Previous, err)
 	}
 	defer func() { _ = stream.Close() }()
 	// tailLines bounds the size, but one line can be huge: keep only the
 	// end while reading.
 	t := &tail{max: maxBytes}
 	if _, err := io.Copy(t, stream); err != nil {
-		return "", false, fmt.Errorf("read logs of %s/%s container %s: %w", namespace, pod, container, err)
+		return "", false, fmt.Errorf("read logs of %s/%s container %s: %w", namespace, pod, opts.Container, err)
 	}
 	return string(t.buf), t.truncated, nil
 }

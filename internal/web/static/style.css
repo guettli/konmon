@@ -678,6 +678,7 @@ pre.logs {
 }
 .logbar {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
   gap: 6px;
   margin: 6px 0;

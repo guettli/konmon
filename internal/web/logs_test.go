@@ -120,8 +120,8 @@ func TestPodLogs(t *testing.T) {
 	}
 
 	var prev Logs
-	get(t, h, "/api/objects/uid-web/logs?container=app&previous=1", &prev)
-	if !prev.Previous || prev.Lines != defaultLogLines || len(asked) != 2 || !asked[1].Previous {
+	get(t, h, "/api/objects/uid-web/logs?container=app&previous=1&timestamps=1", &prev)
+	if !prev.Previous || !prev.Timestamps || prev.Lines != defaultLogLines || len(asked) != 2 || !asked[1].Previous || !asked[1].Timestamps || asked[0].Timestamps {
 		t.Errorf("previous: %+v %+v", prev, asked)
 	}
 
