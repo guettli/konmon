@@ -322,8 +322,8 @@ function usageCharts(c) {
   return box;
 }
 
-// workloadPods shows the Pods of a workload (by owner) or of a Service
-// (by its selector), the open findings of the workload and its Pods, and
+// workloadPods shows the Pods of a workload (by owner) or of a Service or
+// PodDisruptionBudget (by its selector), the open findings of the workload and its Pods, and
 // the usage of its containers; null for other objects.
 function workloadPods(o) {
   const kind = kindOfResource[o.resource];
@@ -1413,10 +1413,11 @@ function serviceLine(s) {
 }
 
 // budgetLine: a PodDisruptionBudget in one line: healthy of expected,
-// how many may go; none allowed marked (evictions are refused, a node
-// drain waits).
+// how many may go; none allowed marked (evictions of healthy Pods are
+// refused, a node drain waits). Not marked while the controller has not
+// seen the newest spec: the numbers are of the old one.
 function budgetLine(b) {
-  const blocked = b.disruptionsAllowed === 0 && b.expected > 0;
+  const blocked = !b.stale && b.disruptionsAllowed === 0 && b.expected > 0;
   return el(
     "div",
     { class: "workload-line" },
@@ -1425,13 +1426,13 @@ function budgetLine(b) {
       {},
       el(
         "span",
-        { class: b.currentHealthy < b.desiredHealthy ? "level-WARN" : "" },
+        { class: !b.stale && b.currentHealthy < b.desiredHealthy ? "level-WARN" : "" },
         `${b.currentHealthy} of ${b.expected} Pods healthy (${b.desiredHealthy} needed)`,
       ),
       " · ",
       el(
         "span",
-        blocked ? { class: "level-WARN", title: "Evictions are refused: a node drain waits." } : {},
+        blocked ? { class: "level-WARN", title: "Evictions of healthy Pods are refused: a node drain waits." } : {},
         `${b.disruptionsAllowed} disruption${b.disruptionsAllowed === 1 ? "" : "s"} allowed`,
       ),
       b.minAvailable ? ` · min available ${b.minAvailable}` : "",
@@ -1439,5 +1440,6 @@ function budgetLine(b) {
       b.unhealthyPodEvictionPolicy ? ` · unhealthy Pods: ${b.unhealthyPodEvictionPolicy}` : "",
       b.stale ? el("span", { class: "muted" }, " (the controller has not seen the newest spec yet)") : null,
     ),
+    b.problem ? el("p", { class: "level-WARN" }, b.problem) : null,
   );
 }

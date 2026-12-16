@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"k8s.io/apimachinery/pkg/labels"
+
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -306,6 +308,14 @@ func TestDisruptionBudget(t *testing.T) {
 		db.MinAvailable != "2" || db.MaxUnavailable != "" || db.UnhealthyPodEvictionPolicy != "AlwaysAllow" || !db.Stale {
 		t.Errorf("pdb: %+v", db)
 	}
+	failed := `{"status":{"conditions":[{"type":"DisruptionAllowed","status":"False","reason":"SyncFailed","message":"found no controllers"}]}}`
+	if db := disruptionBudget(pdbResource, []byte(failed)); db == nil || db.Problem != "SyncFailed: found no controllers" {
+		t.Errorf("failed: %+v", db)
+	}
+	short := `{"status":{"conditions":[{"type":"DisruptionAllowed","status":"False","reason":"InsufficientPods"}]}}`
+	if db := disruptionBudget(pdbResource, []byte(short)); db == nil || db.Problem != "" {
+		t.Errorf("insufficient: %+v", db)
+	}
 	if disruptionBudget("services", []byte(`{}`)) != nil {
 		t.Error("a Service is no PDB")
 	}
@@ -314,6 +324,13 @@ func TestDisruptionBudget(t *testing.T) {
 	}
 	if sel, all, ok := podSelector(pdbResource, []byte(`{"spec":{"selector":{}}}`)); !ok || !all || sel != "" {
 		t.Errorf("empty: %q %v %v", sel, all, ok)
+	}
+	// What /api/pods?selector= parses back.
+	exprs := `{"spec":{"selector":{"matchExpressions":[{"key":"a","operator":"NotIn","values":["x","y"]},{"key":"b","operator":"Exists"},{"key":"c","operator":"DoesNotExist"}]}}}`
+	sel, _, _ := podSelector(pdbResource, []byte(exprs))
+	if parsed, err := labels.Parse(sel); err != nil || parsed.String() != sel ||
+		!parsed.Matches(labels.Set{"a": "z", "b": ""}) || parsed.Matches(labels.Set{"a": "x", "b": ""}) || parsed.Matches(labels.Set{"b": "", "c": ""}) {
+		t.Errorf("expressions: %q %v", sel, err)
 	}
 	if _, _, ok := podSelector(pdbResource, []byte(`{"spec":{}}`)); ok {
 		t.Error("no selector selects no Pod")

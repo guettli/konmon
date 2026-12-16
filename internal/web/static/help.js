@@ -65,7 +65,7 @@ const helpObjects = [
   ["Service", "Type, cluster IP, external addresses; the Pods it selects and where its ports land in them."],
   [
     "PodDisruptionBudget",
-    "Healthy of its Pods, how many are needed and how many disruptions are allowed (none marked: a node drain waits); the Pods it selects.",
+    "Healthy of its Pods, how many are needed and how many disruptions are allowed (none marked: evictions of healthy Pods are refused, a node drain waits), why the budget cannot be computed; the Pods it selects.",
   ],
   ["Ingress", "Its rules with the Service and port of each, a missing one marked."],
   ["PersistentVolumeClaim, PersistentVolume", "Phase, the bound volume or claim, size; the usage chart."],

@@ -845,6 +845,10 @@ type DisruptionBudget struct {
 	UnhealthyPodEvictionPolicy string `json:"unhealthyPodEvictionPolicy,omitempty"`
 	// Stale: the controller has not seen the newest spec yet.
 	Stale bool `json:"stale,omitempty"`
+	// Problem: the controller cannot compute the budget (the condition
+	// DisruptionAllowed False for another reason than InsufficientPods,
+	// e.g. SyncFailed for Pods without a scalable controller).
+	Problem string `json:"problem,omitempty"`
 }
 
 // disruptionBudget summarizes a stored PodDisruptionBudget; nil for
@@ -861,6 +865,11 @@ func disruptionBudget(resource string, data []byte) *DisruptionBudget {
 		DesiredHealthy:     pdb.Status.DesiredHealthy,
 		DisruptionsAllowed: pdb.Status.DisruptionsAllowed,
 		Stale:              pdb.Status.ObservedGeneration < pdb.Generation,
+	}
+	for _, c := range pdb.Status.Conditions {
+		if c.Type == policyv1.DisruptionAllowedCondition && c.Status == metav1.ConditionFalse && c.Reason != policyv1.InsufficientPodsReason {
+			db.Problem = strings.TrimSpace(c.Reason + ": " + c.Message)
+		}
 	}
 	if pdb.Spec.MinAvailable != nil {
 		db.MinAvailable = pdb.Spec.MinAvailable.String()
