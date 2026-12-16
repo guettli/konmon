@@ -119,12 +119,14 @@ async function viewFindings(params) {
             "td",
             {
               class: (f.opened7d || 0) >= 3 ? "level-WARN" : "",
+              "data-csv": String(f.opened7d || 0),
               title:
                 (f.opened7d || 0) >= 3
                   ? "It comes and goes (flaps): a candidate for an ignore rule or a longer forSeconds"
                   : "How often it was opened in the 7 days before",
             },
             String(f.opened7d || 0),
+            f.openedAt ? openingStrip(f.openedAt, Date.parse(data.at)) : null,
           ),
       },
     ];
@@ -310,4 +312,37 @@ async function viewFindings(params) {
   } catch {
     // No evidence: the findings are shown without.
   }
+}
+
+// openingStrip: the 7 days before end as a strip with a tick per opening
+// of a finding: does it flap all the time, or did it in one burst?
+function openingStrip(times, end) {
+  const width = 70,
+    height = 10,
+    span = 7 * 24 * 3600000;
+  const svg = svgEl("svg", {
+    class: "strip",
+    viewBox: `0 0 ${width} ${height}`,
+    width: String(width),
+    height: String(height),
+    role: "img",
+    "aria-label": `opened at ${times.map((t) => new Date(t).toLocaleString()).join(", ")}`,
+  });
+  svg.append(
+    svgEl("line", {
+      x1: "0",
+      y1: String(height - 0.5),
+      x2: String(width),
+      y2: String(height - 0.5),
+      class: "strip-base",
+    }),
+  );
+  for (const t of times) {
+    const x = Math.max(0.5, Math.min(width - 0.5, ((Date.parse(t) - (end - span)) / span) * width));
+    svg.append(svgEl("line", { x1: String(x), y1: "0", x2: String(x), y2: String(height), class: "strip-tick" }));
+  }
+  const title = svgEl("title", {});
+  title.textContent = `opened ${times.length}× in 7 days: ${times.map((t) => new Date(t).toLocaleString()).join(", ")}`;
+  svg.prepend(title);
+  return el("div", {}, svg);
 }

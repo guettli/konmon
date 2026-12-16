@@ -236,6 +236,9 @@ type Finding struct {
 	// Opened7d: how often it was opened in the 7 days before (flapping);
 	// only in the findings list.
 	Opened7d int `json:"opened7d,omitempty"`
+	// OpenedAt: when, if it was opened more than once in the 7 days: the
+	// Findings page draws them as a strip.
+	OpenedAt []time.Time `json:"openedAt,omitempty"`
 }
 
 func (s *Server) toFinding(r *store.FindingRow, now time.Time) Finding {
@@ -352,9 +355,9 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 	// most so many. Without the 7-day counts then.
 	words := strings.Fields(strings.ToLower(r.URL.Query().Get("q")))
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	var opened map[string]int
+	var opened map[string][]time.Time
 	if len(words) == 0 {
-		if opened, err = s.Store.OpenedBetween(r.Context(), at.Add(-7*24*time.Hour), at); err != nil {
+		if opened, err = s.Store.OpeningsBetween(r.Context(), at.Add(-7*24*time.Hour), at); err != nil {
 			s.fail(w, err)
 			return
 		}
@@ -387,7 +390,10 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 		if len(words) > 0 && f.Ignored != "" {
 			continue
 		}
-		f.Opened7d = opened[rows[i].Key]
+		f.Opened7d = len(opened[rows[i].Key])
+		if f.Opened7d > 1 {
+			f.OpenedAt = opened[rows[i].Key]
+		}
 		result = append(result, f)
 	}
 	sortFindings(result)

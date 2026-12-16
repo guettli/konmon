@@ -1991,6 +1991,26 @@ func (s *Store) OpenedBetween(ctx context.Context, since, until time.Time) (map[
 	return result, rows.Err()
 }
 
+// OpeningsBetween returns per finding key the times it was opened (first
+// seen) between since and until, oldest first.
+func (s *Store) OpeningsBetween(ctx context.Context, since, until time.Time) (map[string][]time.Time, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT key, first_seen FROM findings WHERE first_seen >= ? AND first_seen <= ? ORDER BY first_seen`, ms(since), ms(until))
+	if err != nil {
+		return nil, fmt.Errorf("read openings: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	result := map[string][]time.Time{}
+	for rows.Next() {
+		var key string
+		var at int64
+		if err := rows.Scan(&key, &at); err != nil {
+			return nil, err
+		}
+		result[key] = append(result[key], fromMS(at))
+	}
+	return result, rows.Err()
+}
+
 // RevisionBefore returns the rowid of the newest revision of an object
 // observed at or before t; sql.ErrNoRows if there is none.
 func (s *Store) RevisionBefore(ctx context.Context, uid string, t time.Time) (int64, error) {

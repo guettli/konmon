@@ -646,3 +646,31 @@ func TestListObjectsMatch(t *testing.T) {
 		t.Errorf("got %q", names)
 	}
 }
+
+func TestOpeningsBetween(t *testing.T) {
+	s := openTestStore(t)
+	f := checks.Finding{Check: "c", Severity: checks.SeverityWarning, GVR: podRef.GVR, Kind: "Pod", Namespace: "ns", Name: "p1", UID: "uid-1", Message: "m"}
+	// Opened, resolved, opened again.
+	for i, open := range []bool{true, false, true} {
+		var fs []checks.Finding
+		if open {
+			fs = []checks.Finding{f}
+		}
+		update(t, s, func(tx *Tx) error {
+			_, _, err := tx.SyncFindings(fs, nil, t0.Add(time.Duration(i)*time.Minute))
+			return err
+		})
+	}
+	got, err := s.OpeningsBetween(context.Background(), t0, t0.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("got %v", got)
+	}
+	for _, times := range got {
+		if len(times) != 2 || !times[0].Equal(t0) || !times[1].Equal(t0.Add(2*time.Minute)) {
+			t.Errorf("times %v", times)
+		}
+	}
+}

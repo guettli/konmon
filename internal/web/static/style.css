@@ -637,6 +637,13 @@ th button.sort:focus-visible {
   outline: 2px solid var(--link);
   outline-offset: 1px;
 }
+svg.strip .strip-base {
+  stroke: var(--line);
+}
+svg.strip .strip-tick {
+  stroke: var(--warn);
+  stroke-width: 1.5;
+}
 .title-row {
   display: flex;
   gap: 12px;
