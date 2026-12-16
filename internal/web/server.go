@@ -5,6 +5,7 @@ package web
 
 import (
 	"cmp"
+	"context"
 	"database/sql"
 	"embed"
 	"encoding/json"
@@ -201,7 +202,8 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
-	if s.Log != nil {
+	// A request the client left (another page opened) is no failure.
+	if s.Log != nil && !errors.Is(err, context.Canceled) {
 		s.Log.Warn("web request failed", "err", err)
 	}
 	http.Error(w, err.Error(), http.StatusInternalServerError)

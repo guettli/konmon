@@ -1012,7 +1012,7 @@ func TestOverviewHot(t *testing.T) {
 
 func TestTimedLogsSlowRequests(t *testing.T) {
 	old := slowRequest
-	slowRequest = 20 * time.Millisecond
+	slowRequest = 200 * time.Millisecond
 	t.Cleanup(func() { slowRequest = old })
 	var buf bytes.Buffer
 	s := &Server{Log: slog.New(slog.NewTextHandler(&buf, nil))}
