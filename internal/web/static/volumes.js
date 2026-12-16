@@ -130,7 +130,15 @@ async function viewVolumes(params) {
                         return;
                       }
                       row.after(
-                        el("tr", { class: "diff-row" }, el("td", { colspan: "11" }, volumeChart(v.namespace, v.pvc))),
+                        el(
+                          "tr",
+                          { class: "diff-row" },
+                          el(
+                            "td",
+                            { colspan: "11" },
+                            volumeChart(v.namespace, v.pvc, v.nodeFilesystem ? "Used (of the node's disk)" : "Used"),
+                          ),
+                        ),
                       );
                     },
                   },

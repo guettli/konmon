@@ -368,7 +368,7 @@ function shortTime(t) {
 // volumeChart draws the used bytes of a volume over the samples of the
 // last 3 days, with its capacity; a PVC recreated under the same name
 // starts a new line.
-function volumeChart(namespace, pvc, title) {
+function volumeChart(namespace, pvc, title = "Used") {
   const box = el("div", {}, el("p", { class: "muted" }, "Loading…"));
   api(`/api/volumes/series?namespace=${encodeURIComponent(namespace)}&pvc=${encodeURIComponent(pvc)}`)
     .then((points) => {
@@ -380,11 +380,12 @@ function volumeChart(namespace, pvc, title) {
         }
         series[series.length - 1].points.push([Date.parse(p.at), p.usedBytes]);
       }
-      const capacity = points.length ? points[points.length - 1].capacityBytes : undefined;
+      // The capacity of the newest sample which has one.
+      const capacity = points.findLast((p) => p.capacityBytes !== undefined)?.capacityBytes;
       fill(
         box,
         lineChart({
-          title: title || "Used",
+          title: series.length ? title : `${title}: no samples in the last 3 days`,
           format: bytes,
           series,
           marks: capacity ? [{ value: capacity, label: "capacity", cls: "mark-limit" }] : [],

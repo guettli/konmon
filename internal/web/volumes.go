@@ -177,16 +177,13 @@ func (s *Server) volumeSeries(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "namespace and pvc are needed", http.StatusBadRequest)
 		return
 	}
-	samples, err := s.Store.VolumeUsage(r.Context(), s.now().Add(-volumestats.TrendWindow))
+	samples, err := s.Store.VolumeUsageOf(r.Context(), ns, pvc, s.now().Add(-volumestats.TrendWindow))
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
 	points := []VolumePoint{}
 	for _, v := range samples {
-		if v.Namespace != ns || v.PVC != pvc {
-			continue
-		}
 		points = append(points, VolumePoint{
 			At: v.At, UID: v.UID, UsedBytes: v.Stats.UsedBytes, CapacityBytes: v.Stats.CapacityBytes, AvailableBytes: v.Stats.AvailableBytes,
 		})

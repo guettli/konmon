@@ -59,7 +59,9 @@ func TestVolumeStatsFromDB(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := strings.Join(strings.Fields(out.String()), " ")
-	want := "GROWTH/DAY FULL db data n1 60.0Gi 52.0Gi 8.0Gi 13% - +1.0Gi " + now.Add(8*24*time.Hour).Format(time.DateOnly)
+	// The day of FullAt (checked above): near midnight it may be the day
+	// before now+8d.
+	want := "GROWTH/DAY FULL db data n1 60.0Gi 52.0Gi 8.0Gi 13% - +1.0Gi " + v.Trend.FullAt.UTC().Format(time.DateOnly)
 	if !strings.Contains(text, want) {
 		t.Errorf("output lacks %q:\n%s", want, out.String())
 	}

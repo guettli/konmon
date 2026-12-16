@@ -1073,8 +1073,18 @@ func nullUint(v *uint64) any {
 // VolumeUsage returns the samples of the volumes since then, oldest first.
 // A database without the table (written by an older konmon) has none.
 func (s *Store) VolumeUsage(ctx context.Context, since time.Time) ([]VolumeSample, error) {
+	return s.volumeUsage(ctx, "bucket >= ?", ms(since))
+}
+
+// VolumeUsageOf is VolumeUsage of one PVC (by its primary key).
+func (s *Store) VolumeUsageOf(ctx context.Context, namespace, pvc string, since time.Time) ([]VolumeSample, error) {
+	return s.volumeUsage(ctx, "namespace = ? AND pvc = ? AND bucket >= ?", namespace, pvc, ms(since))
+}
+
+func (s *Store) volumeUsage(ctx context.Context, cond string, args ...any) ([]VolumeSample, error) {
+	//nolint:gosec // cond is a constant of the callers, the values are bound
 	rows, err := s.db.QueryContext(ctx, `SELECT bucket, namespace, pvc, uid, at, node, used_bytes, available_bytes, capacity_bytes,
-		inodes, inodes_used, inodes_free FROM volume_usage WHERE bucket >= ? ORDER BY bucket`, ms(since))
+		inodes, inodes_used, inodes_free FROM volume_usage WHERE `+cond+` ORDER BY bucket`, args...)
 	if err != nil {
 		if strings.Contains(err.Error(), "no such table") {
 			return nil, nil
