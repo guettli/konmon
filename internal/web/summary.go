@@ -465,16 +465,19 @@ type ServicePorts struct {
 // of the running Pods its selector matches; nil for ExternalName Services
 // and those without a selector.
 func (s *Server) servicePorts(ctx context.Context, namespace string, data []byte) (*ServicePorts, error) {
+	// Not decodable: no selector, nothing to show.
 	var svc corev1.Service
-	if json.Unmarshal(data, &svc) != nil || svc.Spec.Type == corev1.ServiceTypeExternalName || len(svc.Spec.Selector) == 0 {
+	_ = json.Unmarshal(data, &svc)
+	if svc.Spec.Type == corev1.ServiceTypeExternalName || len(svc.Spec.Selector) == 0 {
 		return nil, nil
 	}
 	selector := labels.SelectorFromSet(svc.Spec.Selector)
 	var pods []corev1.Pod
 	err := s.Store.LiveObjectsIn(ctx, podResource, namespace, func(_ store.ObjectRow, data []byte) error {
+		// Not decodable: no labels, no match.
 		var p corev1.Pod
-		if json.Unmarshal(data, &p) != nil || !selector.Matches(labels.Set(p.Labels)) ||
-			p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed {
+		_ = json.Unmarshal(data, &p)
+		if !selector.Matches(labels.Set(p.Labels)) || p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed {
 			return nil
 		}
 		pods = append(pods, p)
