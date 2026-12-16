@@ -380,3 +380,23 @@ func TestReadKeepsLogsOfAPodDeletedMeanwhile(t *testing.T) {
 		t.Errorf("read: %v %+v", err, j.log)
 	}
 }
+
+func TestOwners(t *testing.T) {
+	yes := true
+	pod := crashingPod()
+	pod.Labels = map[string]string{"pod-template-hash": "5d8f"}
+	pod.OwnerReferences = []metav1.OwnerReference{{Kind: "ReplicaSet", Name: "web-5d8f", Controller: &yes}}
+	jobs := failed(pod)
+	if l := jobs[0].log; l.Owner != "Deployment/web" || l.Controller != "ReplicaSet/web-5d8f" {
+		t.Errorf("owner %q controller %q", l.Owner, l.Controller)
+	}
+	// A bare Pod and a static Pod: none.
+	pod.OwnerReferences = []metav1.OwnerReference{{Kind: "Node", Name: "n1", Controller: &yes}}
+	if o, c := owners(pod); o != "" || c != "" {
+		t.Errorf("static: %q %q", o, c)
+	}
+	pod.OwnerReferences = nil
+	if o, c := owners(pod); o != "" || c != "" {
+		t.Errorf("bare: %q %q", o, c)
+	}
+}

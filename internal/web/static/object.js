@@ -406,6 +406,7 @@ function workloadPods(o) {
               "name",
             )
           : el("p", { class: "muted" }, "No Pods stored."),
+        kind ? workloadCrashes(o, kind) : null,
         el("h2", {}, `Open findings of it and its Pods (${mine.length})`),
         mine.length
           ? localTable(
@@ -2464,6 +2465,43 @@ function crashLogBox(o, crash) {
       }
     })
     // Not shown (404) or an older database: nothing.
+    .catch(() => {});
+  return box;
+}
+
+// workloadCrashes: the stored crash logs of the Pods of a workload (also
+// of deleted ones), the newest 50; nothing if crash logs are not shown or
+// there are none.
+function workloadCrashes(o, kind) {
+  const box = el("div", {});
+  crashLogsOn()
+    .then((on) =>
+      on
+        ? api(
+            "/api/crashlogs?" +
+              new URLSearchParams({ namespace: o.namespace, owner: `${kind}/${o.name}`, limit: "51" }),
+          )
+        : [],
+    )
+    .then((rows) => {
+      if (!rows.length) return;
+      fill(
+        box,
+        el("h2", {}, `Crashes of its Pods (${rows.length > 50 ? "newest 50" : rows.length})`),
+        el(
+          "p",
+          { class: "muted" },
+          "Container instances which failed, with stored last log lines (also of deleted Pods): a click on the Pod shows them. ",
+          el(
+            "a",
+            { href: hashFor("crashes", [], new URLSearchParams({ namespace: o.namespace })) },
+            "All of the namespace",
+          ),
+        ),
+        localTable(crashColumns(false), rows.slice(0, 50), "finishedAt", "desc"),
+      );
+    })
+    // Not shown or not readable: nothing.
     .catch(() => {});
   return box;
 }

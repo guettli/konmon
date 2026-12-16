@@ -240,7 +240,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("%s: create node_boots table: %w", path, err)
 	}
-	if _, err := db.ExecContext(ctx, crashLogsSQL); err != nil {
+	if err := createCrashLogs(ctx, db); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("%s: create crash_logs table: %w", path, err)
 	}

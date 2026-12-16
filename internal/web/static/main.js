@@ -31,6 +31,7 @@ async function refreshSummary() {
   try {
     const s = await api("/api/summary");
     logsOnce = Promise.resolve(!!s.logs);
+    crashLogsOnce = Promise.resolve(!!s.crashLogs);
     document.getElementById("nav-crashes").hidden = !s.crashLogs;
     const banner = document.getElementById("stale");
     // A sign of life: a stored change, or an evaluation (it updates the
