@@ -2260,6 +2260,7 @@ function logBox(o, open) {
   const state = {
     container: open?.get("logs") || "",
     previous: open?.get("previous") === "1",
+    timestamps: false,
     lines: 200,
     text: "",
     filter: "",
@@ -2280,6 +2281,12 @@ function logBox(o, open) {
     "select",
     { "aria-label": "lines", onchange: (e) => load({ lines: Number(e.target.value) }) },
     [200, 1000, 5000].map((n) => el("option", { value: n }, `last ${n} lines`)),
+  );
+  const timestamps = el(
+    "label",
+    { title: "The time the container runtime received each line (UTC)" },
+    el("input", { type: "checkbox", onchange: (e) => load({ timestamps: e.target.checked }) }),
+    " timestamps",
   );
   const filter = el("input", {
     type: "search",
@@ -2317,6 +2324,7 @@ function logBox(o, open) {
     const q = new URLSearchParams({ lines: state.lines });
     if (state.container) q.set("container", state.container);
     if (state.previous) q.set("previous", "1");
+    if (state.timestamps) q.set("timestamps", "1");
     fill(note, "Loading…");
     try {
       const r = await api(`/api/objects/${encodeURIComponent(o.uid)}/logs?${q}`, controller.signal);
@@ -2363,7 +2371,7 @@ function logBox(o, open) {
       },
     },
     el("summary", {}, "Last lines of the logs, read from the cluster"),
-    el("div", { class: "logbar" }, containerSel, instanceSel, linesSel, filter, reload, download),
+    el("div", { class: "logbar" }, containerSel, instanceSel, linesSel, timestamps, filter, reload, download),
     note,
     pre,
   );

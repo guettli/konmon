@@ -32,6 +32,9 @@ type Logs struct {
 	Container  string         `json:"container"`
 	Previous   bool           `json:"previous,omitempty"`
 	Lines      int            `json:"lines"`
+	// Timestamps: each line starts with the RFC3339 time the container
+	// runtime received it.
+	Timestamps bool `json:"timestamps,omitempty"`
 	// Logs is empty with Message set: there are none (not started).
 	Logs    string `json:"logs"`
 	Message string `json:"message,omitempty"`
@@ -59,7 +62,7 @@ func isLogsPath(path string) bool {
 
 // podLogs serves the last ?lines= lines of the logs of ?container= (default:
 // the one which failed, else the first) of a live Pod, ?previous=1: of its
-// previous instance. They are read from the cluster: konmon does not store
+// previous instance, ?timestamps=1: with the time of each line. They are read from the cluster: konmon does not store
 // logs. Only with Server.Pods.
 func (s *Server) podLogs(w http.ResponseWriter, r *http.Request) {
 	if s.Pods == nil {
@@ -118,7 +121,7 @@ func (s *Server) podLogs(w http.ResponseWriter, r *http.Request) {
 			"): it was recreated, or the database is of another cluster", http.StatusConflict)
 		return
 	}
-	result := Logs{Containers: logContainers(pod), Lines: lines, Previous: q.Get("previous") == "1"}
+	result := Logs{Containers: logContainers(pod), Lines: lines, Previous: q.Get("previous") == "1", Timestamps: q.Get("timestamps") == "1"}
 	result.Container = q.Get("container")
 	if result.Container == "" {
 		result.Container = defaultContainer(pod, result.Containers)
@@ -138,7 +141,9 @@ func (s *Server) podLogs(w http.ResponseWriter, r *http.Request) {
 	case !result.Previous && !c.Started:
 		result.Message = "The container has not started: it has no logs."
 	default:
-		text, cut, err := podlogs.Tail(ctx, s.Pods, row.Namespace, row.Name, result.Container, result.Previous, lines, maxLogBytes)
+		n := int64(lines)
+		opts := &corev1.PodLogOptions{Container: result.Container, Previous: result.Previous, TailLines: &n, Timestamps: result.Timestamps}
+		text, cut, err := podlogs.Tail(ctx, s.Pods, row.Namespace, row.Name, opts, maxLogBytes)
 		if err != nil {
 			s.logFail(w, err)
 			return
