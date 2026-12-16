@@ -199,7 +199,7 @@ func (s *Server) usersOf(ctx context.Context, resource, namespace, name string) 
 			}
 			u := User{Object: toObject(&row), How: how}
 			// A finished or terminating Pod does not start again.
-			if keys != nil && !(tr.gr == podResource && podDone(data)) {
+			if keys != nil && (tr.gr != podResource || !podDone(data)) {
 				u.Missing = missingKeys(spec, name, keys, dataKeys)
 			}
 			users = append(users, u)
