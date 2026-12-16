@@ -57,6 +57,7 @@ var runOpts struct {
 	retention            time.Duration
 	listen               string
 	webListen            string
+	webLogs              bool
 	alertmanagerURLs     []string
 	alertmanagerWatchdog bool
 	resendResolved       time.Duration
@@ -102,6 +103,8 @@ func init() {
 	f.DurationVar(&runOpts.discoveryInterval, "discovery-interval", 5*time.Minute, "Time between two discoveries of resource types (new CRDs).")
 	f.DurationVar(&runOpts.retention, "retention", 30*24*time.Hour, "How long to keep history (revisions, condition changes, resolved findings, deleted objects, Node reboots). 0 keeps everything.")
 	f.StringVar(&runOpts.listen, "listen", ":8080", "Address for /healthz (liveness), /readyz (readiness, startup) and /metrics. Empty disables it.")
+	f.BoolVar(&runOpts.webLogs, "web-logs", false, "The web UI of --web-listen also shows the logs of Pods, read with the permissions of konmon (get on pods/log): "+
+		"whoever can port-forward to konmon can read the logs of all Pods.")
 	f.StringVar(&runOpts.webListen, "web-listen", "", "Serve the web UI (like konmon web) on this loopback address, e.g. 127.0.0.1:8090: in a Pod reachable with kubectl port-forward only. Empty disables it.")
 	f.StringSliceVar(&runOpts.alertmanagerURLs, "alertmanager-url", nil, "Alertmanager base URL, e.g. http://alertmanager:9093. Can be given multiple times.")
 	f.BoolVar(&runOpts.alertmanagerWatchdog, "alertmanager-watchdog", false, "Send an always-firing KonmonWatchdog alert, for a dead man's switch.")
@@ -328,6 +331,9 @@ func run(ctx context.Context) error {
 	defer func() { _ = st.Close() }()
 	var webLn net.Listener
 	var webStore *store.Store
+	if runOpts.webLogs && runOpts.webListen == "" {
+		return errors.New("--web-logs needs --web-listen")
+	}
 	if runOpts.webListen != "" {
 		// Before the watches start: a wrong address fails at once.
 		if webLn, webStore, err = listenWeb(ctx, runOpts.webListen); err != nil {
@@ -524,6 +530,11 @@ func run(ctx context.Context) error {
 	if webLn != nil {
 		srv := &web.Server{
 			Store: webStore, Config: ignore.config, DB: dbPath, Version: buildVersion(), Log: log, MaxConcurrent: 2, Live: true,
+		}
+		if runOpts.webLogs {
+			if srv.Pods, err = corev1client.NewForConfig(config); err != nil {
+				return err
+			}
 		}
 		hs := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 		log.Info("web UI", "url", "http://"+webLn.Addr().String())

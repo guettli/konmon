@@ -831,6 +831,7 @@ async function viewObject(args, params) {
     o.ingress?.length ? [el("h2", {}, `Rules (${o.ingress.length})`), ingressTable(o.ingress)] : null,
     o.binding ? bindingSummary(o.binding, o.namespace) : null,
     o.containers?.length ? [el("h2", {}, `Containers (${o.containers.length})`), containerTable(o.containers)] : null,
+    o.resource === "pods" ? [el("h2", {}, "Logs"), logBox(o)] : null,
     o.conditionsNow?.length ? [el("h2", {}, "Conditions now"), conditionsNow(o.conditionsNow)] : null,
     nodeBox ? [el("h2", {}, "Node"), nodeBox, el("h2", {}, "Drain"), drainCheck(o.name)] : null,
     podsBox,
@@ -2214,4 +2215,118 @@ function gatewaySummary(g) {
       "",
     ),
   ];
+}
+
+// logBox: the last lines of the logs of a container of a live Pod, read
+// from the cluster when opened (konmon does not store logs).
+function logBox(o) {
+  if (o.deletedAt) return el("p", { class: "muted" }, "The Pod is gone; konmon does not store logs.");
+  if (!o.logs)
+    return el(
+      "p",
+      { class: "muted" },
+      "Logs are read from the cluster only with konmon web --logs (konmon run --web-logs). ",
+      "Or see the kubectl logs commands below.",
+    );
+  const state = { container: "", previous: false, lines: 200, text: "", filter: "", note: "" };
+  const containerSel = el("select", {
+    "aria-label": "container",
+    onchange: (e) => load({ container: e.target.value }),
+  });
+  const instanceSel = el(
+    "select",
+    { "aria-label": "instance", onchange: (e) => load({ previous: e.target.value === "previous" }) },
+    el("option", { value: "current" }, "current instance"),
+    el("option", { value: "previous" }, "previous instance"),
+  );
+  const linesSel = el(
+    "select",
+    { "aria-label": "lines", onchange: (e) => load({ lines: Number(e.target.value) }) },
+    [200, 1000, 5000].map((n) => el("option", { value: n }, `last ${n} lines`)),
+  );
+  const filter = el("input", {
+    type: "search",
+    placeholder: "filter lines",
+    "aria-label": "filter lines",
+    oninput: (e) => {
+      state.filter = e.target.value;
+      show();
+    },
+  });
+  const note = el("p", { class: "muted" });
+  const pre = el("pre", { class: "logs" });
+  const download = el(
+    "button",
+    {
+      onclick: () =>
+        saveFile(state.text, `${o.name}_${state.container}${state.previous ? "_previous" : ""}.log`, "text/plain"),
+    },
+    "download",
+  );
+  const reload = el("button", { onclick: () => load({}) }, "reload");
+  let controller = null;
+  function show() {
+    const all = state.text ? state.text.replace(/\n$/, "").split("\n") : [];
+    const needle = state.filter.toLowerCase();
+    const lines = needle ? all.filter((l) => l.toLowerCase().includes(needle)) : all;
+    pre.textContent = lines.join("\n");
+    pre.hidden = !lines.length;
+    download.disabled = !state.text;
+    fill(note, needle ? `${lines.length} of ${all.length} lines match. ` : "", state.note);
+  }
+  async function load(change) {
+    Object.assign(state, change);
+    controller?.abort();
+    controller = new AbortController();
+    const q = new URLSearchParams({ lines: state.lines });
+    if (state.container) q.set("container", state.container);
+    if (state.previous) q.set("previous", "1");
+    fill(note, "Loading…");
+    try {
+      const r = await api(`/api/objects/${encodeURIComponent(o.uid)}/logs?${q}`, controller.signal);
+      state.container = r.container;
+      state.text = r.logs;
+      fill(
+        containerSel,
+        r.containers.map((c) =>
+          el(
+            "option",
+            { value: c.name },
+            c.name,
+            c.type !== "container" ? ` (${c.type})` : "",
+            c.restarts ? `, ${c.restarts} restart${c.restarts === 1 ? "" : "s"}` : "",
+          ),
+        ),
+      );
+      containerSel.value = r.container;
+      const cur = r.containers.find((c) => c.name === r.container);
+      instanceSel.value = state.previous ? "previous" : "current";
+      instanceSel.options[1].disabled = !cur?.previous && !state.previous;
+      state.note =
+        r.message ||
+        [
+          r.logs ? `Read ${new Date().toLocaleTimeString()}.` : "No log lines.",
+          r.truncated ? " Cut to the last 1 MiB." : "",
+        ].join("");
+      show();
+    } catch (e) {
+      if (e.name === "AbortError") return;
+      state.text = "";
+      state.note = el("span", { class: "level-WARN" }, String(e.message || e));
+      show();
+    }
+  }
+  const box = el(
+    "details",
+    {
+      ontoggle: (e) => {
+        if (e.target.open && !controller) load({});
+      },
+    },
+    el("summary", {}, "Last lines of the logs, read from the cluster"),
+    el("div", { class: "logbar" }, containerSel, instanceSel, linesSel, filter, reload, download),
+    note,
+    pre,
+  );
+  return box;
 }

@@ -181,6 +181,9 @@ Before you enable it:
   of the whole cluster (all watched objects, their history, events; the data of Secrets is never stored).
   That can be more than their own RBAC allows. Containers in the same Pod (sidecars) share loopback and
   reach it too.
+- **Logs:** `--web-logs` lets the UI show the last lines of the logs of Pods, read with the permissions of
+  konmon (`get` on `pods/log`): then whoever can port-forward to konmon reads the logs of every Pod, and logs
+  often contain tokens or personal data. It is off by default.
 - **Memory:** the UI runs in the process of the monitor, within its memory limit. It serves two API requests
   at a time (more wait) and uses its own read-only database handle with two connections; pages like Pods,
   Nodes and Images decode all stored Pods. On big clusters raise the memory limit.

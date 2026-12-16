@@ -54,7 +54,7 @@ const helpPages = [
 const helpObjects = [
   [
     "Pod",
-    "A line like kubectl get pod -o wide (phase, Node, IP, QoS, priority); its containers: state, restarts, last termination, image, requests and limits; the Services, PDBs and NetworkPolicies which select it.",
+    "A line like kubectl get pod -o wide (phase, Node, IP, QoS, priority); its containers: state, restarts, last termination, image, requests and limits; the Services, PDBs and NetworkPolicies which select it; with konmon web --logs (konmon run --web-logs) the last lines of the logs of a container, read from the cluster.",
   ],
   [
     "Deployment, StatefulSet, DaemonSet, Argo Rollout",
