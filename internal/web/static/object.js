@@ -2013,6 +2013,7 @@ function drainCheck(node) {
       const blockers = (f.findings || []).filter(
         (x) =>
           !x.resolved &&
+          !x.ignored &&
           ((x.check === "pdb-blocks-drain" && (x.details?.nodes || "").split(",").includes(node)) ||
             (x.check === "node-loss-capacity" && x.kind === "Node" && x.name === node)),
       );
@@ -2021,15 +2022,15 @@ function drainCheck(node) {
       );
       const cmd = ["kubectl drain", node, ...flags].join(" ");
       const count = (a) => pods.filter((p) => p.action === a).length;
-      const notable = pods.filter((p) => p.action === "lose" || p.emptyDir?.length);
+      const notable = pods.filter((p) => p.action === "unmanaged" || p.emptyDir?.length);
       fill(
         box,
         el(
           "p",
           {},
-          `${count("evict") + count("lose")} Pods evicted or deleted`,
+          `${count("evict") + count("unmanaged")} Pods evicted`,
           count("skip") ? `, ${count("skip")} skipped (DaemonSet, static)` : "",
-          count("ignore") ? `, ${count("ignore")} finished` : "",
+          count("delete") ? `, ${count("delete")} finished ones deleted` : "",
           ".",
         ),
         el("p", {}, el("code", {}, cmd), " ", copyButton(cmd, "copy")),
@@ -2047,7 +2048,7 @@ function drainCheck(node) {
           : el(
               "p",
               { class: "muted" },
-              "No open finding of pdb-blocks-drain or node-loss-capacity names this Node (as of the last check run).",
+              "No open finding of pdb-blocks-drain or node-loss-capacity names this Node. They are as of the last check run (node-loss-capacity every 10 minutes, not for a Node which is not ready or the only one); konmon drain-check NODE checks now.",
             ),
         notable.length
           ? [
@@ -2065,7 +2066,9 @@ function drainCheck(node) {
                     label: "Lost",
                     value: (p) =>
                       [
-                        p.action === "lose" ? "the Pod: no controller recreates it (--force)" : "",
+                        p.action === "unmanaged"
+                          ? "the Pod: no controller recreates it (evicted only with --force)"
+                          : "",
                         p.emptyDir?.length ? `emptyDir data: ${p.emptyDir.join(", ")}` : "",
                       ]
                         .filter(Boolean)
