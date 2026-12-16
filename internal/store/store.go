@@ -1745,6 +1745,18 @@ func (s *Store) LiveObject(ctx context.Context, gr schema.GroupResource, namespa
 	return &r, data, nil
 }
 
+// AnyLive reports whether an object of a type is stored which is not
+// deleted.
+func (s *Store) AnyLive(ctx context.Context, gr schema.GroupResource) (bool, error) {
+	var exists bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM objects WHERE resource = ? AND api_group = ? AND deleted_at IS NULL)`,
+		gr.Resource, gr.Group).Scan(&exists)
+	if err != nil {
+		return false, fmt.Errorf("read %s: %w", gr, err)
+	}
+	return exists, nil
+}
+
 // LiveObjectsOf calls fn for every object of a type which is not deleted,
 // with its JSON.
 func (s *Store) LiveObjectsOf(ctx context.Context, gr schema.GroupResource, fn func(row ObjectRow, object []byte) error) error {

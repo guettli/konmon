@@ -80,6 +80,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/volumes/series", s.volumeSeries)
 	mux.HandleFunc("GET /api/objects/{uid}/related", s.related)
 	mux.HandleFunc("GET /api/objects/{uid}/usedby", s.usedBy)
+	mux.HandleFunc("GET /api/objects/{uid}/bindings", s.bindings)
 	mux.HandleFunc("GET /api/objects/{uid}/revisionpaths", s.revisionPaths)
 	mux.HandleFunc("GET /api/findings/{id}/rules", s.rules)
 	mux.HandleFunc("GET /api/evidence", s.evidence)
@@ -566,6 +567,7 @@ type objectDetail struct {
 	Job         *JobStatus        `json:"job,omitempty"`
 	Autoscaler  *AutoscalerStatus `json:"autoscaler,omitempty"`
 	Budget      *DisruptionBudget `json:"budget,omitempty"`
+	Binding     *BindingInfo      `json:"binding,omitempty"`
 	Ingress     []IngressRule     `json:"ingress,omitempty"`
 	Volume      *VolumeClaim      `json:"volume,omitempty"`
 	Service     *ServicePorts     `json:"service,omitempty"`
@@ -612,6 +614,10 @@ func (s *Server) object(w http.ResponseWriter, r *http.Request) {
 				s.fail(w, err)
 				return
 			}
+		}
+		if d.Binding, err = s.bindingInfo(ctx, d.Resource, d.Namespace, data); err != nil {
+			s.fail(w, err)
+			return
 		}
 		if d.Resource == "pods" {
 			d.Containers = podContainers(data)

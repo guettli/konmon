@@ -499,6 +499,7 @@ async function viewObject(args, params) {
       ? usedBy(uid)
       : null;
   const podsBox = workloadPods(o);
+  const grantsBox = o.resource === "serviceaccounts" && !o.deletedAt ? grants(uid) : null;
   const rolloutBox = o.resource === "deployments.apps" ? rollouts(o) : null;
   const commands = kubectlCommands(o);
   const nodeBox =
@@ -814,6 +815,7 @@ async function viewObject(args, params) {
         ]
       : null,
     o.ingress?.length ? [el("h2", {}, `Rules (${o.ingress.length})`), ingressTable(o.ingress)] : null,
+    o.binding ? bindingSummary(o.binding, o.namespace) : null,
     o.containers?.length ? [el("h2", {}, `Containers (${o.containers.length})`), containerTable(o.containers)] : null,
     o.conditionsNow?.length ? [el("h2", {}, "Conditions now"), conditionsNow(o.conditionsNow)] : null,
     nodeBox ? [el("h2", {}, "Node"), nodeBox] : null,
@@ -855,6 +857,7 @@ async function viewObject(args, params) {
         )
       : el("p", { class: "muted" }, "No findings recorded."),
     usedByBox ? [el("h2", {}, "Used by"), usedByBox] : null,
+    grantsBox ? [el("h2", {}, "Roles bound to it"), grantsBox] : null,
     el("h2", {}, "Related objects"),
     relatedBox,
     el("h2", {}, "Timeline"),
@@ -1446,4 +1449,98 @@ function budgetLine(b) {
     ),
     b.problem ? el("p", { class: "level-WARN" }, b.problem) : null,
   );
+}
+
+// roleCell: the role of a binding, linked; one konmon stores the kind of
+// but not this one marked (the binding grants nothing).
+function roleCell(r) {
+  const text = `${r.kind}/${r.name}`;
+  return r.missing
+    ? el("span", { class: "level-WARN", title: "Not stored: the binding grants nothing." }, text, " (missing)")
+    : objectLink(r.uid, text);
+}
+
+// bindingSummary: a RoleBinding or ClusterRoleBinding: its role and the
+// subjects it grants it to (ServiceAccounts linked).
+function bindingSummary(b, namespace) {
+  return [
+    el(
+      "div",
+      { class: "workload-line" },
+      el(
+        "p",
+        {},
+        "Grants ",
+        roleCell(b.role),
+        namespace
+          ? ` in the namespace ${namespace}${b.role.kind === "ClusterRole" ? " (a ClusterRole bound by a RoleBinding applies only there)" : ""}`
+          : " in all namespaces",
+      ),
+    ),
+    el("h2", {}, `Subjects (${b.subjects.length})`),
+    b.subjects.length
+      ? localTable(
+          [
+            { key: "kind", label: "Kind", value: (x) => x.kind, cls: "nowrap" },
+            {
+              key: "namespace",
+              label: "Namespace",
+              value: (x) => x.namespace || "",
+              cell: (x) => namespaceCell(x.namespace),
+            },
+            {
+              key: "name",
+              label: "Name",
+              value: (x) => x.name,
+              cell: (x) => el("td", { class: "wrap" }, objectLink(x.uid, x.name)),
+            },
+          ],
+          b.subjects,
+          "kind",
+        )
+      : el("p", { class: "muted" }, "None: it grants nothing."),
+  ];
+}
+
+// grants lists the RoleBindings and ClusterRoleBindings which grant a
+// role to a ServiceAccount: directly, or through a group it is in.
+function grants(uid) {
+  const box = el("div", {}, el("p", { class: "muted" }, "Loading…"));
+  api(`/api/objects/${encodeURIComponent(uid)}/bindings`)
+    .then((g) =>
+      fill(
+        box,
+        g.length
+          ? localTable(
+              [
+                {
+                  key: "binding",
+                  label: "Binding",
+                  value: (x) => `${x.binding.kind}/${x.binding.name}`,
+                  cell: (x) =>
+                    el("td", { class: "wrap" }, objectLink(x.binding.uid, `${x.binding.kind}/${x.binding.name}`)),
+                },
+                {
+                  key: "scope",
+                  label: "Where",
+                  value: (x) => x.binding.namespace || "",
+                  cell: (x) =>
+                    x.binding.namespace ? namespaceCell(x.binding.namespace) : el("td", {}, "all namespaces"),
+                },
+                {
+                  key: "role",
+                  label: "Role",
+                  value: (x) => `${x.role.kind}/${x.role.name}`,
+                  cell: (x) => el("td", { class: "wrap" }, roleCell(x.role)),
+                },
+                { key: "via", label: "Names it as", value: (x) => x.via, cls: "msg" },
+              ],
+              g,
+              "",
+            )
+          : el("p", { class: "muted" }, "No stored binding grants it a role."),
+      ),
+    )
+    .catch((err) => fill(box, el("p", { class: "error" }, err.message)));
+  return box;
 }
