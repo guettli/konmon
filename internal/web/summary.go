@@ -236,9 +236,12 @@ func jobStatus(resource string, data []byte) *JobStatus {
 		if obj.Spec.Completions != nil {
 			js.Completions = *obj.Spec.Completions
 		}
+		// Since 1.30 SuccessCriteriaMet and FailureTarget come first,
+		// Complete and Failed once the Pods have terminated.
+		final := map[string]string{"Complete": "Complete", "Failed": "Failed", "SuccessCriteriaMet": "Complete", "FailureTarget": "Failed"}
 		for _, c := range obj.Status.Conditions {
-			if (c.Type == "Complete" || c.Type == "Failed") && c.Status == "True" {
-				js.Done = c.Type
+			if word, ok := final[c.Type]; ok && c.Status == "True" && (js.Done == "" || c.Type == "Complete" || c.Type == "Failed") {
+				js.Done = word
 				if c.Reason != "" {
 					js.Done += " (" + c.Reason + ")"
 				}

@@ -1146,7 +1146,12 @@ function conditionsNow(conditions) {
 // jobLine: a Job (running, succeeded, failed of completions, done) or a
 // CronJob (schedule, suspended, last run and last success) in one line.
 function jobLine(j) {
-  if (j.schedule !== undefined && j.schedule !== "")
+  if (j.schedule) {
+    // The last run started after the last success and none runs now: it
+    // failed (or was never created). Without lastSuccessfulTime (older
+    // clusters) nothing is judged.
+    const failing =
+      j.active === 0 && j.lastSchedule && j.lastSuccessful && Date.parse(j.lastSchedule) > Date.parse(j.lastSuccessful);
     return el(
       "div",
       { class: "workload-line" },
@@ -1160,21 +1165,11 @@ function jobLine(j) {
         j.lastSchedule ? el("span", { title: j.lastSchedule }, ago(j.lastSchedule)) : "never",
         " · last succeeded ",
         j.lastSuccessful
-          ? el(
-              "span",
-              {
-                title: j.lastSuccessful,
-                // Started since, but none succeeded since: the newer runs failed or run.
-                class:
-                  j.lastSchedule && Date.parse(j.lastSchedule) > Date.parse(j.lastSuccessful) + 3600000
-                    ? "level-WARN"
-                    : "",
-              },
-              ago(j.lastSuccessful),
-            )
-          : el("span", { class: j.lastSchedule ? "level-WARN" : "" }, "never"),
+          ? el("span", { title: j.lastSuccessful, class: failing ? "level-WARN" : "" }, ago(j.lastSuccessful))
+          : el("span", { class: "muted" }, "not known"),
       ),
     );
+  }
   return el(
     "div",
     { class: "workload-line" },
@@ -1185,7 +1180,7 @@ function jobLine(j) {
       j.completions ? ` of ${j.completions}` : "",
       `, ${j.failed} failed`,
       j.done ? ` · ${j.done}` : "",
-      j.suspended ? " · suspended" : "",
+      j.suspended ? el("span", { class: "level-WARN" }, " · suspended") : "",
     ),
   );
 }
