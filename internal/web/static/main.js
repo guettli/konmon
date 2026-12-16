@@ -204,7 +204,7 @@ window.addEventListener("keydown", (e) => {
   }
 });
 // The header search finds objects by name (namespace, kind) on every
-// page: the first 10 as a list, Enter opens the first.
+// page: the best 8 objects and 6 open findings, Enter opens the first.
 const gsearch = document.getElementById("gsearch");
 const gresults = document.getElementById("gsearch-results");
 let gtimer = 0,
@@ -227,8 +227,13 @@ gsearch.addEventListener("input", () => {
     const mine = ++gseq;
     try {
       // The server ranks: the name itself first, then names starting with it.
-      const r = await api("/api/objects?limit=10&sort=match&q=" + encodeURIComponent(q));
+      // Objects and open findings (not of ignore rules), the worst first.
+      const [r, fr] = await Promise.all([
+        api("/api/objects?limit=8&sort=match&q=" + encodeURIComponent(q)),
+        api("/api/findings?limit=6&q=" + encodeURIComponent(q)).catch(() => ({ findings: [] })),
+      ]);
       if (mine !== gseq) return;
+      const findings = fr.findings;
 
       fill(
         gresults,
@@ -256,6 +261,33 @@ gsearch.addEventListener("input", () => {
                 { href: hashFor("objects", [], new URLSearchParams({ q })) },
                 `All ${r.totalCapped ? "many" : r.total} on Objects`,
               ),
+            )
+          : null,
+        findings.length ? el("li", { class: "muted gsearch-head" }, "Open findings") : null,
+        findings.map((f) =>
+          el(
+            "li",
+            {},
+            el(
+              "a",
+              {
+                href: f.uid
+                  ? hashFor("object", [f.uid], new URLSearchParams())
+                  : hashFor("findings", [], new URLSearchParams({ q, level: "all" })),
+                title: f.message,
+              },
+              levelSpan(f.level),
+              ` ${f.check} `,
+              el("span", { class: "muted" }, `${f.namespace ? f.namespace + "/" : ""}${f.name}: `),
+              f.message,
+            ),
+          ),
+        ),
+        findings.length
+          ? el(
+              "li",
+              {},
+              el("a", { href: hashFor("findings", [], new URLSearchParams({ q, level: "all" })) }, "All on Findings"),
             )
           : null,
       );

@@ -1043,3 +1043,23 @@ func TestRevisionPaths(t *testing.T) {
 		t.Errorf("limit 1: %+v", rp)
 	}
 }
+
+// TestFindingsSearch: q matches all words in message, check, kind,
+// namespace or name, case-insensitive; limit cuts; ignored ones are left
+// out of a search.
+func TestFindingsSearch(t *testing.T) {
+	h := testServer(t).Handler()
+	var resp struct{ Findings []Finding }
+	get(t, h, "/api/findings?q=AVAILABLE+shop", &resp)
+	if len(resp.Findings) != 1 || resp.Findings[0].Check != "conditions" {
+		t.Errorf("q: %+v", resp.Findings)
+	}
+	get(t, h, "/api/findings?q=limit", &resp)
+	if len(resp.Findings) != 0 {
+		t.Errorf("ignored in a search: %+v", resp.Findings)
+	}
+	get(t, h, "/api/findings?q=web&limit=1", &resp)
+	if len(resp.Findings) != 1 {
+		t.Errorf("limit: %+v", resp.Findings)
+	}
+}

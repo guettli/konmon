@@ -347,10 +347,17 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	opened, err := s.Store.OpenedBetween(r.Context(), at.Add(-7*24*time.Hour), at)
-	if err != nil {
-		s.fail(w, err)
-		return
+	// ?q= (the header search, on each keystroke): only the findings with
+	// every word in one of the fields the Findings page searches; ?limit= at
+	// most so many. Without the 7-day counts then.
+	words := strings.Fields(strings.ToLower(r.URL.Query().Get("q")))
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	var opened map[string]int
+	if len(words) == 0 {
+		if opened, err = s.Store.OpenedBetween(r.Context(), at.Add(-7*24*time.Hour), at); err != nil {
+			s.fail(w, err)
+			return
+		}
 	}
 	// ?uids=: only the findings of these objects (comma-separated).
 	var uids map[string]bool
@@ -365,11 +372,28 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 		if uids != nil && !uids[rows[i].Finding.UID] {
 			continue
 		}
+		if len(words) > 0 {
+			fd := &rows[i].Finding
+			// The fields the Findings page searches.
+			text := strings.ToLower(strings.Join([]string{
+				fd.Level(), fd.Check, fd.Namespace, fd.GVR.Resource + "." + fd.GVR.Group, fd.Kind, fd.Name, fd.Message, fd.Container, fd.Condition, fd.Key,
+			}, "\x00"))
+			if !allWords(text, words) {
+				continue
+			}
+		}
 		f := s.toFinding(&rows[i], at)
+		// The search shows what needs attention, not what rules hide.
+		if len(words) > 0 && f.Ignored != "" {
+			continue
+		}
 		f.Opened7d = opened[rows[i].Key]
 		result = append(result, f)
 	}
 	sortFindings(result)
+	if limit > 0 && len(result) > limit {
+		result = result[:limit]
+	}
 	oldest, err := s.Store.Oldest(r.Context())
 	if err != nil {
 		s.fail(w, err)
@@ -801,4 +825,14 @@ func (s *Server) findingsHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	// oldest: no data before it (the counts there are not known).
 	s.writeJSON(w, map[string]any{"points": points, "oldest": oldest})
+}
+
+// allWords: every word is in text.
+func allWords(text string, words []string) bool {
+	for _, w := range words {
+		if !strings.Contains(text, w) {
+			return false
+		}
+	}
+	return true
 }
