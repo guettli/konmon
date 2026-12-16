@@ -120,6 +120,28 @@ async function route() {
 
 window.addEventListener("hashchange", route);
 
+// On a phone the navigation is behind a menu button; a page link closes it.
+const menu = document.getElementById("menu");
+function setMenu(open) {
+  document.body.classList.toggle("menu-open", open);
+  menu.setAttribute("aria-expanded", String(open));
+}
+menu.addEventListener("click", () => setMenu(!document.body.classList.contains("menu-open")));
+// Any page link closes it, also one to the page shown; so does Escape.
+document.getElementById("nav").addEventListener("click", (e) => {
+  if (e.target.closest("a")) setMenu(false);
+});
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && document.body.classList.contains("menu-open")) {
+    setMenu(false);
+    menu.focus();
+  }
+});
+// Grown to desktop width: no open menu left behind.
+matchMedia("(min-width: 601px)").addEventListener("change", (e) => {
+  if (e.matches) setMenu(false);
+});
+
 // Auto-refresh: every 30 s the page is loaded again, keeping the URL (its
 // filters) and the scroll position; not while the tab is hidden or a time
 // in the past is shown, and not on object pages (open diffs would close).
