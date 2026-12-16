@@ -292,10 +292,14 @@ func init() {
 	rootCmd.AddCommand(checksCmd)
 }
 
-// storeType decides which types are written to the database: the checked
-// ones. Types which checks only read stay in memory.
-func storeType(e *checks.Engine) func(schema.GroupResource) bool {
-	return e.Store
+// storeTypeWith decides which types are stored: those of the checks
+// (Engine.Store), and Secrets (their metadata) with
+// --secrets-age-recipient: their stored data belongs to them (pruning keeps
+// the data of the Secrets which exist).
+func storeTypeWith(e *checks.Engine, secrets bool) func(schema.GroupResource) bool {
+	return func(gr schema.GroupResource) bool {
+		return e.Store(gr) || (secrets && gr == schema.GroupResource{Resource: "secrets"})
+	}
 }
 
 // warnUnserved logs core-group resources (names without a dot) which checks
