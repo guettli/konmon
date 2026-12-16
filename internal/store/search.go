@@ -14,14 +14,15 @@ import (
 // lowercase ASCII without characters JSON escapes (", \, <, >, &).
 
 // SearchObjects calls fn with each object (deleted ones too) of namespace
-// and kind (all if "") whose JSON contains pre, the live ones first, until
+// and kind (all if "") whose JSON contains pre, the live ones first and
+// CustomResourceDefinitions (their schemas describe everything) last, until
 // fn returns false.
 func (s *Store) SearchObjects(ctx context.Context, pre, namespace, kind string, fn func(ObjectRow, []byte) bool) error {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT uid, api_group, api_version, resource, kind, namespace, name, first_seen, updated_at, deleted_at, object
 		FROM objects
 		WHERE (? = '' OR instr(lower(object), ?) > 0) AND (? = '' OR namespace = ?) AND (? = '' OR kind = ?)
-		ORDER BY deleted_at IS NOT NULL, api_group, resource, namespace, name`,
+		ORDER BY deleted_at IS NOT NULL, resource = 'customresourcedefinitions', api_group, resource, namespace, name`,
 		pre, pre, namespace, namespace, kind, kind)
 	if err != nil {
 		return fmt.Errorf("search objects: %w", err)

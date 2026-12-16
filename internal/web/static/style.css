@@ -270,6 +270,10 @@ pre .del {
   background: var(--del);
   display: block;
 }
+.snippet .mono {
+  overflow-wrap: anywhere;
+}
+
 .snippet mark {
   background: var(--mark);
   color: inherit;
