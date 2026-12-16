@@ -815,6 +815,8 @@ async function viewObject(args, params) {
     o.budget ? budgetLine(o.budget) : null,
     o.crd ? crdSummary(o.crd) : null,
     o.apiService ? apiServiceLine(o.apiService) : null,
+    o.route ? routeSummary(o.route) : null,
+    o.gateway ? gatewaySummary(o.gateway) : null,
     o.quota ? quotaSummary(o.quota) : null,
     o.webhooks ? [el("h2", {}, `Webhooks (${o.webhooks.length})`), webhookTable(o.webhooks)] : null,
     o.limits ? [el("h2", {}, `Limits (${o.limits.length})`), limitTable(o.limits)] : null,
@@ -1076,7 +1078,7 @@ function referencedBy(uid) {
         box,
         users.length
           ? userTable(users)
-          : el("p", { class: "muted" }, "No stored Ingress, webhook configuration or APIService calls it."),
+          : el("p", { class: "muted" }, "No stored Ingress, route, webhook configuration or APIService calls it."),
       ),
     )
     .catch((err) => fill(box, el("p", { class: "error" }, err.message)));
@@ -2085,4 +2087,114 @@ function drainCheck(node) {
     })
     .catch((err) => fill(box, el("p", { class: "error" }, err.message)));
   return box;
+}
+
+// routeSummary: an HTTPRoute or GRPCRoute: the Gateways it attaches to
+// with what their controller says (not accepted, refs not resolved
+// marked), its backends per rule (Services linked).
+function routeSummary(r) {
+  return [
+    r.hostnames?.length ? el("p", {}, `Hostnames: ${r.hostnames.join(", ")}`) : null,
+    el("h2", {}, `Parents (${r.parents.length})`),
+    r.parents.length
+      ? localTable(
+          [
+            {
+              key: "ref",
+              label: "Parent",
+              value: (p) => p.ref,
+              cell: (p) => el("td", { class: "wrap" }, objectLink(p.uid, p.ref)),
+            },
+            {
+              key: "status",
+              label: "Status",
+              value: (p) => (p.conditions || []).join("; "),
+              sortValue: (p) => (p.problem ? 0 : 1),
+              cell: (p) =>
+                el(
+                  "td",
+                  { class: "msg" + (p.problem ? " level-WARN" : "") },
+                  p.conditions?.length ? p.conditions.join("; ") : el("span", { class: "muted" }, "no status yet"),
+                ),
+            },
+          ],
+          r.parents,
+          "status",
+        )
+      : el("p", { class: "muted" }, "No parents: it attaches to no Gateway."),
+    el("h2", {}, `Backends (${r.backends.length})`),
+    r.backends.length
+      ? localTable(
+          [
+            { key: "rule", label: "Rule", value: (b) => b.rule, cls: "msg" },
+            {
+              key: "backend",
+              label: "Backend",
+              value: (b) => b.backend,
+              cell: (b) => el("td", { class: "wrap" }, objectLink(b.uid, b.backend)),
+            },
+            { key: "weight", label: "Weight", value: (b) => b.weight },
+          ],
+          r.backends,
+          "",
+        )
+      : el("p", { class: "muted" }, "No backends."),
+  ];
+}
+
+// gatewaySummary: a Gateway: its class (linked), addresses, listeners
+// with TLS certificates (Secrets linked), attached routes and conditions
+// not as they should be.
+function gatewaySummary(g) {
+  return [
+    el(
+      "div",
+      { class: "workload-line" },
+      el(
+        "p",
+        {},
+        "Class ",
+        objectLink(g.classUid, g.class),
+        g.addresses?.length
+          ? ` · addresses ${g.addresses.join(", ")}`
+          : el("span", { class: "muted" }, " · no address yet"),
+      ),
+    ),
+    el("h2", {}, `Listeners (${g.listeners.length})`),
+    localTable(
+      [
+        { key: "name", label: "Listener", value: (l) => l.name, cls: "nowrap" },
+        { key: "port", label: "Port", value: (l) => l.port, cell: (l) => el("td", {}, `${l.port} ${l.protocol}`) },
+        { key: "hostname", label: "Hostname", value: (l) => l.hostname || "*", cls: "wrap" },
+        {
+          key: "tls",
+          label: "Certificates",
+          value: (l) => (l.certificates || []).map((c) => c.name).join(", "),
+          cell: (l) =>
+            el(
+              "td",
+              { class: "wrap" },
+              (l.certificates || []).flatMap((c, i) => [
+                i ? ", " : "",
+                objectLink(c.uid, c.kind === "Secret" ? c.name : `${c.kind} ${c.name}`),
+              ]),
+            ),
+        },
+        {
+          key: "routes",
+          label: "Routes",
+          value: (l) => l.attachedRoutes ?? -1,
+          cell: (l) => el("td", {}, l.attachedRoutes === undefined ? "" : String(l.attachedRoutes)),
+        },
+        {
+          key: "problems",
+          label: "Problems",
+          value: (l) => (l.problems || []).join("; "),
+          cell: (l) => el("td", { class: "msg level-WARN" }, (l.problems || []).join("; ")),
+        },
+      ],
+      g.listeners,
+      "",
+    ),
+  ];
 }

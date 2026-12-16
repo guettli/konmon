@@ -111,6 +111,38 @@ func (s *Server) serviceUsers(ctx context.Context, namespace, name string) ([]Us
 			return nil, err
 		}
 	}
+	// Routes of the Gateway API, of all namespaces: a backendRef may name
+	// a Service of another namespace (allowed by a ReferenceGrant there).
+	for _, gr := range routeResources {
+		err := s.Store.LiveObjectsOf(ctx, gr, func(row store.ObjectRow, data []byte) error {
+			var rt gwRoute
+			_ = json.Unmarshal(data, &rt)
+			var how []string
+			for i, rule := range rt.Spec.Rules {
+				for _, b := range rule.BackendRefs {
+					group, kind, ns := b.target("", "Service", row.Namespace)
+					if group != "" || kind != "Service" || ns != namespace || b.Name != name {
+						continue
+					}
+					where := "backend of rule " + strconv.Itoa(i+1)
+					if b.Port != nil {
+						where += " → " + strconv.Itoa(int(*b.Port))
+					}
+					if row.Namespace != namespace {
+						where += " (from another namespace: needs a ReferenceGrant)"
+					}
+					if !slices.Contains(how, where) {
+						how = append(how, where)
+					}
+				}
+			}
+			add(row, how)
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
 	err = s.Store.LiveObjectsOf(ctx, apiServiceResource, func(row store.ObjectRow, data []byte) error {
 		var api apiService
 		_ = json.Unmarshal(data, &api)
