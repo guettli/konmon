@@ -132,7 +132,6 @@ function renderTable(columns, rows, params, onSort) {
   const table = el("div", { class: "table-wrap" }, el("table", {}, el("thead", {}, head), body));
   if (rows.length > max)
     table.append(el("p", { class: "muted" }, `Showing ${max} of ${rows.length} rows: filter to see the others.`));
-  if (!rows.length) table.append(el("p", { class: "muted" }, "No rows (with these filters)."));
   return table;
 }
 
