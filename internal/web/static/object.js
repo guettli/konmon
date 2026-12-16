@@ -429,8 +429,13 @@ async function viewObject(args, params) {
   const nodeBox =
     o.resource === "nodes" && !o.deletedAt ? el("div", {}, el("p", { class: "muted" }, "Loading…")) : null;
   if (nodeBox) {
-    Promise.all([api(`/api/nodes/${encodeURIComponent(o.name)}`), api(`/api/pods?node=${encodeURIComponent(o.name)}`)])
-      .then(([n, pods]) => {
+    // The Pods load on their own: an error there keeps the numbers.
+    const nodePodsBox = el("div", {}, el("p", { class: "muted" }, "Loading Pods…"));
+    api(`/api/pods?node=${encodeURIComponent(o.name)}`)
+      .then((pods) => fill(nodePodsBox, nodePods(pods)))
+      .catch((err) => fill(nodePodsBox, el("p", { class: "error" }, err.message)));
+    api(`/api/nodes/${encodeURIComponent(o.name)}`)
+      .then((n) => {
         const share = (used, total, f) => [
           el("meter", {
             min: "0",
@@ -466,7 +471,7 @@ async function viewObject(args, params) {
                 : "none seen by konmon",
             ),
           ),
-          nodePods(pods),
+          nodePodsBox,
         );
       })
       .catch((err) => fill(nodeBox, el("p", { class: "error" }, err.message)));
@@ -836,11 +841,11 @@ function tableOfContents(toc) {
 // memory they request: what runs there, and what takes the room.
 function nodePods(pods) {
   if (!pods.length) return el("p", { class: "muted" }, "No Pods on this Node.");
-  const healthy = (p) => (p.status === "Running" && p.ready === p.containers) || p.status === "Completed";
+  const healthy = podHealthy;
   const rows = pods.map((p) => ({ ...p, _problem: healthy(p) ? 0 : 1, _class: healthy(p) ? "" : "problem" }));
   return el(
     "div",
-    { class: "table-wrap" },
+    {},
     el("h3", {}, `Pods on this Node (${pods.length})`),
     localTable(
       [
@@ -858,9 +863,10 @@ function nodePods(pods) {
           cell: (p) => el("td", { class: "wrap" }, ownerLink(p.namespace, p.owner)),
         },
         {
-          key: "_problem",
+          key: "status",
           label: "Status",
-          value: (p) => p._problem,
+          value: (p) => p.status,
+          sortValue: (p) => p._problem,
           cell: (p) => el("td", { class: "nowrap" + (p._problem ? " level-WARN" : "") }, p.status),
         },
         {

@@ -10,6 +10,11 @@ const workloadResource = {
   Rollout: "rollouts.argoproj.io",
 };
 
+// podHealthy: running with all containers ready, or completed.
+function podHealthy(p) {
+  return (p.status === "Running" && p.ready === p.containers) || p.status === "Completed";
+}
+
 function ownerLink(namespace, owner) {
   if (!owner) return "";
   const [kind, name] = owner.split("/");
@@ -23,7 +28,7 @@ async function viewPods(params) {
   const token = routing;
   const data = await api("/api/pods");
   if (token !== routing) return;
-  const healthy = (p) => (p.status === "Running" && p.ready === p.containers) || p.status === "Completed";
+  const healthy = podHealthy;
   const render = (p) => {
     const q = p.get("q") || "",
       ns = p.get("namespace") || "",
