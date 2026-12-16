@@ -2,6 +2,27 @@
 
 // --- main ---
 
+// The colours: as the system says, or as chosen (remembered per browser).
+const themeSelect = document.getElementById("theme");
+function setTheme(t) {
+  if (t) document.documentElement.dataset.theme = t;
+  else delete document.documentElement.dataset.theme;
+}
+try {
+  themeSelect.value = localStorage.getItem("konmon-theme") || "";
+} catch {
+  // No storage: as the system says.
+}
+setTheme(themeSelect.value);
+themeSelect.addEventListener("change", () => {
+  setTheme(themeSelect.value);
+  try {
+    localStorage.setItem("konmon-theme", themeSelect.value);
+  } catch {
+    // Not remembered.
+  }
+});
+
 // staleAfter: without a stored change for this long, konmon run is
 // probably not running (or the cluster is very quiet).
 const staleAfter = 15 * 60000;

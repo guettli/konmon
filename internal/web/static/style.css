@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light;
   --bg: #ffffff;
   --fg: #1f2328;
   --muted: #656d76;
@@ -14,8 +15,9 @@
   --del: #ffebe9;
   --code: #f6f8fa;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
+/* Dark: by the system unless light is chosen, or chosen (data-theme). */
+@media screen and (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
     --bg: #0d1117;
     --fg: #e6edf3;
     --muted: #8d96a0;
@@ -30,6 +32,27 @@
     --add: #12261e;
     --del: #2d1517;
     --code: #161b22;
+    color-scheme: dark;
+  }
+}
+/* On screen only: printed on white paper, light colours. */
+@media screen {
+  :root[data-theme="dark"] {
+    --bg: #0d1117;
+    --fg: #e6edf3;
+    --muted: #8d96a0;
+    --line: #30363d;
+    --head: #161b22;
+    --hover: #1c2430;
+    --link: #4493f8;
+    --crit: #ff7b72;
+    --warn: #d29922;
+    --info: #4493f8;
+    --unknown: #bc8cff;
+    --add: #12261e;
+    --del: #2d1517;
+    --code: #161b22;
+    color-scheme: dark;
   }
 }
 * {
