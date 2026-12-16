@@ -592,30 +592,38 @@ function saveFile(text, filename, type) {
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
-// parseDuration: "1h", "168h", "15m" in milliseconds.
+// parseDuration: a Go duration of hours, minutes and seconds ("1h",
+// "1h30m", "90s") in milliseconds; null if it is none.
 function parseDuration(d) {
-  const m = /^(\d+)([hm])$/.exec(d);
-  if (!m) return 3600000;
-  return Number(m[1]) * (m[2] === "h" ? 3600000 : 60000);
+  if (!/^(\d+(h|m|s))+$/.test(d || "")) return null;
+  const units = { h: 3600000, m: 60000, s: 1000 };
+  let ms = 0;
+  for (const [, n, u] of d.matchAll(/(\d+)([hms])/g)) ms += Number(n) * units[u];
+  return ms;
 }
 
 // stableLink: a button which copies a link to this page with the window
 // as absolute times (from/until instead of since=1h): who opens it later
 // sees the same window.
 function stableLink(params, defaultSince) {
+  // The window shown: as of drawing the page, not of the click.
+  const shownAt = Date.now();
   return el(
     "button",
     {
       type: "button",
       class: "small",
-      title: "Copy a link to this window with absolute times, for others",
+      title:
+        "Copy a link to this window with absolute times, for others: they open it in their konmon web (on the same port) or konmon run --web-listen with the same database",
       onclick: async (e) => {
         const p = new URLSearchParams(params);
         if (!p.get("from")) {
-          const now = Date.now();
-          p.set("from", new Date(now - parseDuration(p.get("since") || defaultSince)).toISOString());
-          p.set("until", new Date(now).toISOString());
+          const span = parseDuration(p.get("since") || defaultSince);
+          if (span === null) return window.alert(`The window ${p.get("since")} is not a duration like 1h or 90m.`);
+          p.set("from", new Date(shownAt - span).toISOString());
         }
+        // Without until the window grows with the time.
+        if (!p.get("until")) p.set("until", new Date(shownAt).toISOString());
         p.delete("since");
         const { view, args } = parseHash();
         const url = location.origin + location.pathname + hashFor(view, args, p);

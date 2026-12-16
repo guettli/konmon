@@ -33,7 +33,7 @@ async function viewNamespace(args, params) {
   ]);
   if (token !== routing) return;
   const failed = (r) => (r.error ? el("p", { class: "error" }, r.error) : null);
-  const windowMs = parseDuration(since);
+  const windowMs = parseDuration(since) ?? 3600000;
   const from = Date.now() - windowMs;
   const link = (view, p, text) => el("a", { href: hashFor(view, [], new URLSearchParams(p)) }, text);
   const open = (findings.findings || []).filter((f) => f.namespace === ns && !f.ignored && f.level !== "INFO");

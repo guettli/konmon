@@ -159,10 +159,8 @@ function timeWindow(get, refetch, since, presets) {
     if (v !== "custom") refetch({ since: v, from: null, until: null });
     else {
       // The window of the preset shown, to adjust.
-      const units = { m: 60000, h: 3600000 };
-      const m = /^(\d+)([mh])$/.exec(since || "1h");
       const end = Date.now();
-      const span = m ? Number(m[1]) * units[m[2]] : 3600000;
+      const span = parseDuration(since || "1h") ?? 3600000;
       refetch({ since: null, from: new Date(end - span).toISOString(), until: new Date(end).toISOString() });
     }
   });
