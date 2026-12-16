@@ -175,6 +175,17 @@ function kubectlCommands(o) {
   ) {
     cmds.push(`kubectl logs${ns} ${o.kind.toLowerCase()}/${o.name} --all-containers --prefix`);
   }
+  // Read-only looks at a rollout: how it goes, what came before.
+  if (["deployments.apps", "statefulsets.apps", "daemonsets.apps"].includes(o.resource)) {
+    cmds.push(`kubectl rollout status${ns} ${ref} --timeout=10s`, `kubectl rollout history${ns} ${ref}`);
+  }
+  // The Pods of a CronJob run in its Jobs: list them.
+  if (o.resource === "cronjobs.batch") {
+    cmds.push(`kubectl get${ns} jobs --sort-by=.metadata.creationTimestamp`);
+  }
+  if (o.resource === "nodes") {
+    cmds.push(`kubectl get pods -A --field-selector spec.nodeName=${o.name}`, `kubectl top node ${o.name}`);
+  }
   return el(
     "ul",
     { class: "objects" },
