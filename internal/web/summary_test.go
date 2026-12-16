@@ -296,3 +296,32 @@ func TestServiceInfo(t *testing.T) {
 		t.Error("a Pod is no Service")
 	}
 }
+
+func TestDisruptionBudget(t *testing.T) {
+	pdb := `{"metadata":{"generation":2},"spec":{"minAvailable":2,"unhealthyPodEvictionPolicy":"AlwaysAllow","selector":{"matchLabels":{"app":"web"},
+		"matchExpressions":[{"key":"tier","operator":"In","values":["a","b"]}]}},
+		"status":{"observedGeneration":1,"expectedPods":3,"currentHealthy":2,"desiredHealthy":2,"disruptionsAllowed":0}}`
+	db := disruptionBudget(pdbResource, []byte(pdb))
+	if db == nil || db.Expected != 3 || db.CurrentHealthy != 2 || db.DesiredHealthy != 2 || db.DisruptionsAllowed != 0 ||
+		db.MinAvailable != "2" || db.MaxUnavailable != "" || db.UnhealthyPodEvictionPolicy != "AlwaysAllow" || !db.Stale {
+		t.Errorf("pdb: %+v", db)
+	}
+	if disruptionBudget("services", []byte(`{}`)) != nil {
+		t.Error("a Service is no PDB")
+	}
+	if sel, all, ok := podSelector(pdbResource, []byte(pdb)); !ok || all || sel != "app=web,tier in (a,b)" {
+		t.Errorf("selector: %q %v %v", sel, all, ok)
+	}
+	if sel, all, ok := podSelector(pdbResource, []byte(`{"spec":{"selector":{}}}`)); !ok || !all || sel != "" {
+		t.Errorf("empty: %q %v %v", sel, all, ok)
+	}
+	if _, _, ok := podSelector(pdbResource, []byte(`{"spec":{}}`)); ok {
+		t.Error("no selector selects no Pod")
+	}
+	if sel, _, ok := podSelector("services", []byte(`{"spec":{"selector":{"app":"web"}}}`)); !ok || sel != "app=web" {
+		t.Errorf("service: %q %v", sel, ok)
+	}
+	if _, _, ok := podSelector("services", []byte(`{"spec":{"type":"ExternalName","selector":{"app":"web"}}}`)); ok {
+		t.Error("ExternalName")
+	}
+}

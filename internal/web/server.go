@@ -545,10 +545,12 @@ type RevisionInfo struct {
 
 type objectDetail struct {
 	Object
-	// Labels of the object; Selector: spec.selector of a Service (a map
-	// of labels), "" for others.
+	// Labels of the object; Selector: the Pods a Service or
+	// PodDisruptionBudget selects, as a label selector; "" for others.
 	Labels   map[string]string `json:"labels,omitempty"`
 	Selector string            `json:"selector,omitempty"`
+	// SelectsAll: the (empty) selector selects every Pod of the namespace.
+	SelectsAll bool `json:"selectsAll,omitempty"`
 	// CreatedAt is metadata.creationTimestamp; zero if not known.
 	CreatedAt  time.Time         `json:"createdAt,omitzero"`
 	YAML       string            `json:"yaml"`
@@ -563,6 +565,7 @@ type objectDetail struct {
 	Workload    *WorkloadStatus   `json:"workload,omitempty"`
 	Job         *JobStatus        `json:"job,omitempty"`
 	Autoscaler  *AutoscalerStatus `json:"autoscaler,omitempty"`
+	Budget      *DisruptionBudget `json:"budget,omitempty"`
 	Ingress     []IngressRule     `json:"ingress,omitempty"`
 	Volume      *VolumeClaim      `json:"volume,omitempty"`
 	Service     *ServicePorts     `json:"service,omitempty"`
@@ -592,6 +595,7 @@ func (s *Server) object(w http.ResponseWriter, r *http.Request) {
 		d.Workload = workloadStatus(d.Resource, data)
 		d.Job = jobStatus(d.Resource, data)
 		d.Autoscaler = autoscalerStatus(d.Resource, data)
+		d.Budget = disruptionBudget(d.Resource, data)
 		d.ServiceInfo = serviceInfo(d.Resource, data)
 		if d.Volume, err = s.volumeClaim(ctx, d.Resource, data); err != nil {
 			s.fail(w, err)
@@ -632,21 +636,12 @@ func (s *Server) object(w http.ResponseWriter, r *http.Request) {
 			CreationTimestamp time.Time         `json:"creationTimestamp"`
 			Labels            map[string]string `json:"labels"`
 		} `json:"metadata"`
-		Spec struct {
-			Selector any `json:"selector"`
-		} `json:"spec"`
 	}
 	if json.Unmarshal(data, &meta) == nil {
 		d.CreatedAt, d.Labels = meta.Metadata.CreationTimestamp, meta.Metadata.Labels
-		if sel, ok := meta.Spec.Selector.(map[string]any); ok && row.GVR.Group == "" && row.GVR.Resource == "services" && len(sel) > 0 {
-			set := labels.Set{}
-			for k, v := range sel {
-				if s, ok := v.(string); ok {
-					set[k] = s
-				}
-			}
-			d.Selector = set.String()
-		}
+	}
+	if sel, all, ok := podSelector(d.Resource, data); ok {
+		d.Selector, d.SelectsAll = sel, all
 	}
 	findings, err := s.Store.FindingsOfObject(ctx, uid, time.Time{})
 	if err != nil {
