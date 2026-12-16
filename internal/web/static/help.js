@@ -55,7 +55,7 @@ const helpObjects = [
   ["Pod", "Its containers: state, restarts, last termination, image, requests and limits."],
   [
     "Deployment, StatefulSet, DaemonSet, Argo Rollout",
-    "Ready, updated and available of desired, conditions not as they should be; its Pods, usage charts, rollouts.",
+    "Ready, updated and available of desired, conditions not as they should be; its Pods, usage charts; for a Deployment its rollouts.",
   ],
   ["Job, CronJob", "Running, succeeded and failed; the schedule, last run and last success."],
   ["HorizontalPodAutoscaler", "Replicas within min and max, each metric against its target."],
@@ -132,7 +132,7 @@ async function viewHelp() {
       el(
         "p",
         {},
-        "Every object has a page with its findings, conditions now, related objects, a timeline and its revisions. Some kinds show more at the top:",
+        "Every object has a page with its findings, related objects, a timeline and its revisions, and its conditions now if it has any. Some kinds show more at the top:",
       ),
       el(
         "dl",
