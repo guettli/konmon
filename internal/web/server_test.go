@@ -997,3 +997,13 @@ func TestLimit(t *testing.T) {
 	}
 	close(release)
 }
+
+// TestOverviewHot: the findings opened in the last hour count, also one
+// resolved since; not INFO ones.
+func TestOverviewHot(t *testing.T) {
+	var o struct{ Hot []hotNamespace }
+	get(t, testServer(t).Handler(), "/api/overview", &o)
+	if len(o.Hot) != 1 || o.Hot[0] != (hotNamespace{Namespace: "shop", Opened: 2}) {
+		t.Errorf("hot: %+v", o.Hot)
+	}
+}
