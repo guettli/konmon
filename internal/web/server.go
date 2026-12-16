@@ -563,6 +563,7 @@ type objectDetail struct {
 	Workload   *WorkloadStatus   `json:"workload,omitempty"`
 	Job        *JobStatus        `json:"job,omitempty"`
 	Autoscaler *AutoscalerStatus `json:"autoscaler,omitempty"`
+	Service    *ServicePorts     `json:"service,omitempty"`
 	Containers []ContainerInfo   `json:"containers,omitempty"`
 	// ConditionsNow: the conditions it has now (not pruned like the
 	// history in Conditions).
@@ -587,6 +588,12 @@ func (s *Server) object(w http.ResponseWriter, r *http.Request) {
 		d.Workload = workloadStatus(d.Resource, data)
 		d.Job = jobStatus(d.Resource, data)
 		d.Autoscaler = autoscalerStatus(d.Resource, data)
+		if d.Resource == "services" {
+			if d.Service, err = s.servicePorts(ctx, d.Namespace, data); err != nil {
+				s.fail(w, err)
+				return
+			}
+		}
 		if d.Resource == "pods" {
 			d.Containers = podContainers(data)
 		}

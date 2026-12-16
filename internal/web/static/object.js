@@ -766,6 +766,13 @@ async function viewObject(args, params) {
     o.workload ? workloadLine(o.workload) : null,
     o.job ? jobLine(o.job) : null,
     o.autoscaler ? autoscalerLine(o.autoscaler, o.namespace) : null,
+    o.service
+      ? [
+          el("h2", {}, "Ports"),
+          el("p", { class: "muted" }, `In the ${o.service.pods} Pods the selector matches (not finished ones).`),
+          servicePortTable(o.service),
+        ]
+      : null,
     o.containers?.length ? [el("h2", {}, `Containers (${o.containers.length})`), containerTable(o.containers)] : null,
     o.conditionsNow?.length ? [el("h2", {}, "Conditions now"), conditionsNow(o.conditionsNow)] : null,
     nodeBox ? [el("h2", {}, "Node"), nodeBox] : null,
@@ -1212,5 +1219,45 @@ function jobLine(j) {
       j.done ? ` · ${j.done}` : "",
       j.suspended ? el("span", { class: "level-WARN" }, " · suspended") : "",
     ),
+  );
+}
+
+// servicePortTable: each port of a Service and the container ports it
+// reaches in the Pods it selects; a named targetPort no Pod has is marked
+// (connection refused).
+function servicePortTable(svc) {
+  return localTable(
+    [
+      {
+        key: "port",
+        label: "Port",
+        value: (p) => p.port,
+        cell: (p) =>
+          el(
+            "td",
+            { class: "nowrap" },
+            `${p.port}/${p.protocol}`,
+            p.name ? el("span", { class: "muted" }, ` ${p.name}`) : "",
+          ),
+      },
+      { key: "targetPort", label: "Target port", value: (p) => p.targetPort },
+      {
+        key: "lands",
+        label: "In the Pods",
+        value: (p) => (p.lands || []).join("; "),
+        cell: (p) =>
+          el(
+            "td",
+            { class: p.missing ? "level-WARN" : "" },
+            p.missing
+              ? `no Pod has a port named ${p.targetPort}`
+              : svc.pods
+                ? (p.lands || []).map((l) => el("div", {}, l))
+                : el("span", { class: "muted" }, "no Pod selected"),
+          ),
+      },
+    ],
+    svc.ports,
+    "",
   );
 }
