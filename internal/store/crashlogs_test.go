@@ -33,9 +33,10 @@ func TestCrashLogs(t *testing.T) {
 		logs[1].Logs != "one" || logs[1].ExitCode != 1 || !logs[1].FinishedAt.Equal(t0) {
 		t.Fatalf("logs: %+v", logs)
 	}
-	ids, err := s.CrashLogIDs(ctx)
-	if err != nil || len(ids) != 2 || !ids["c1"] {
-		t.Fatalf("ids: %v %v", ids, err)
+	for id, want := range map[string]bool{"c1": true, "c2": true, "c3": false} {
+		if has, err := s.HasCrashLog(ctx, "u1", "app", id); err != nil || has != want {
+			t.Errorf("has %s: %v %v", id, has, err)
+		}
 	}
 	if err := s.Update(ctx, func(tx *Tx) error { _, err := tx.Prune(t0.Add(time.Minute)); return err }); err != nil {
 		t.Fatal(err)
@@ -50,8 +51,8 @@ func TestCrashLogs(t *testing.T) {
 	if logs, err := s.CrashLogs(ctx, "u1"); err != nil || logs != nil {
 		t.Errorf("no table: %v %v", logs, err)
 	}
-	if ids, err := s.CrashLogIDs(ctx); err != nil || len(ids) != 0 {
-		t.Errorf("no table ids: %v %v", ids, err)
+	if has, err := s.HasCrashLog(ctx, "u1", "app", "c2"); err != nil || has {
+		t.Errorf("no table: %v %v", has, err)
 	}
 	_ = s.Close()
 }

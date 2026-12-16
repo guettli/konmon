@@ -66,26 +66,19 @@ func (tx *Tx) AddCrashLog(c *CrashLog) error {
 	return nil
 }
 
-// CrashLogIDs returns the container IDs of the stored crash logs: they are
-// not read again after a restart of konmon.
-func (s *Store) CrashLogIDs(ctx context.Context) (map[string]bool, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT container_id FROM crash_logs`)
+// HasCrashLog tells whether the instance with containerID of a container
+// of the Pod with uid is stored. A database without the table has none.
+func (s *Store) HasCrashLog(ctx context.Context, uid, container, containerID string) (bool, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM crash_logs WHERE uid = ? AND container = ? AND container_id = ?`,
+		uid, container, containerID).Scan(&n)
 	if err != nil {
 		if strings.Contains(err.Error(), "no such table") {
-			return map[string]bool{}, nil
+			return false, nil
 		}
-		return nil, fmt.Errorf("read crash logs: %w", err)
+		return false, fmt.Errorf("read crash logs: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
-	result := map[string]bool{}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		result[id] = true
-	}
-	return result, rows.Err()
+	return n > 0, nil
 }
 
 // CrashLogs returns the crash logs of the Pod with uid, newest first. A

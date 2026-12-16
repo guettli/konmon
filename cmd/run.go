@@ -364,11 +364,12 @@ func run(ctx context.Context) error {
 		defer func() { _ = webLn.Close() }()
 	}
 
-	// The usage collector attributes Pods to workloads from the watch cache, so
-	// Pods are watched while it runs even if no check needs them.
+	// The usage collector attributes Pods to workloads from the watch cache,
+	// and crash logs are taken from the watch of Pods, so Pods are watched
+	// while they run even if no check needs them.
 	pods := schema.GroupResource{Resource: "pods"}
 	include := func(gr schema.GroupResource) bool {
-		return engine.Watch(gr) || (runOpts.usageInterval > 0 && gr == pods)
+		return engine.Watch(gr) || ((runOpts.usageInterval > 0 || runOpts.storeCrashLogs) && gr == pods)
 	}
 	events := make(chan any, 10000)
 	meta, err := metadata.NewForConfig(config)
@@ -465,7 +466,8 @@ func run(ctx context.Context) error {
 			return err
 		}
 		crashes = &crashlogs.Collector{
-			Client: core, Store: st, Lines: runOpts.crashLogLines, MaxBytes: runOpts.crashLogBytes, Rate: runOpts.crashLogRate, Log: log,
+			Client: core, Store: st, Lines: runOpts.crashLogLines, MaxBytes: runOpts.crashLogBytes, Rate: runOpts.crashLogRate,
+			MaxAge: runOpts.retention, Log: log,
 		}
 		observePod = crashes.Observe
 	}

@@ -85,11 +85,13 @@ func runWeb(ctx context.Context, cmd *cobra.Command) error {
 	srv := &web.Server{
 		Store: st, Config: cfg, DB: dbPath, Version: buildVersion(),
 		AllowAnyHost: !web.IsLoopbackAddr(ln.Addr()),
-		// Whoever runs konmon web can read the database file anyway.
-		CrashLogs: true,
+
 		// Errors and slow requests.
 		Log: slog.New(slog.NewTextHandler(cmd.ErrOrStderr(), nil)),
 	}
+	// Whoever runs konmon web can read the database file anyway; not to
+	// the network: logs can contain secrets.
+	srv.CrashLogs = !srv.AllowAnyHost
 	if webOpts.logs {
 		if srv.AllowAnyHost {
 			_ = ln.Close()

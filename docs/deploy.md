@@ -112,14 +112,18 @@ The kubelet keeps the logs of only the previous instance of a container, and non
 the next crash, a rollout or the cleanup of a Job, "why did it crash at 03:00?" has no answer. With
 `--store-crash-logs` konmon reads the last lines (with timestamps) of every container instance which ended with a
 non-zero exit code or OOMKilled, once, when it sees it end in the watch of Pods, and stores them in the database
-(kept for `--retention`). The Pod page of the web UI shows them, also for deleted Pods. Reads are rate limited
-(`--crash-log-rate`, 5 per second; a burst beyond 256 waiting is dropped and logged), a crash-looping container is
-read at most every 10 minutes, and an instance is read only once, also across restarts of konmon. If the logs
-could not be read (the Pod was deleted first, or the container restarted again), the row says why. konmon needs
-`get` on `pods` and `pods/log` (the ClusterRole of deploy/ has them); Pods must be watched (a check reads them).
+(kept for `--retention`; older crashes are not read). The Pod page of the web UI shows them, also for deleted
+Pods. Reads are rate limited (`--crash-log-rate`, 5 per second); a crash-looping container is read at most every
+10 minutes (its newest crash then, also when it runs stably since), and in a burst of crashes beyond what waits in
+the queue the newest crash per container waits for its turn. An instance is read only once, also across restarts
+of konmon; a read which fails for a passing reason (the API server or kubelet) is tried again, up to 3 times a
+minute apart. If the logs could not be read (the Pod was deleted first, the container restarted again, no
+permission), the row says why. konmon needs `get` on `pods` and `pods/log` (the ClusterRole of deploy/ has them);
+with the flag Pods are watched even if no check reads them.
 
 Logs often contain tokens or personal data: with this flag they are in the database and its backups. It is off
-by default. The web UI of `konmon run --web-listen` shows them only with `--web-logs`.
+by default. The web UI of `konmon run --web-listen` shows them only with `--web-logs`; `konmon web` only on a
+loopback `--listen`.
 
 ## Monitoring konmon
 
