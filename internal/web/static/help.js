@@ -62,7 +62,11 @@ const helpObjects = [
   ],
   ["Job, CronJob", "Running, succeeded and failed; the schedule, last run and last success."],
   ["HorizontalPodAutoscaler", "Replicas within min and max, each metric against its target."],
-  ["Service", "Type, cluster IP, external addresses; the Pods it selects and where its ports land in them."],
+  [
+    "Service",
+    "Type, cluster IP, external addresses; the Pods it selects and where its ports land in them; the Ingresses, webhooks and APIServices which call it.",
+  ],
+  ["APIService", "The group/version it serves, locally or by a Service (linked)."],
   [
     "PodDisruptionBudget",
     "Healthy of its Pods, how many are needed and how many disruptions are allowed (none marked: evictions of healthy Pods are refused, a node drain waits), why the budget cannot be computed; the Pods it selects.",
