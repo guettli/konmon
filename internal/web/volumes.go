@@ -167,6 +167,10 @@ type VolumePoint struct {
 	UsedBytes      *uint64   `json:"usedBytes,omitempty"`
 	CapacityBytes  *uint64   `json:"capacityBytes,omitempty"`
 	AvailableBytes *uint64   `json:"availableBytes,omitempty"`
+	// Inodes, InodesUsed: when the kubelet reports them; a volume can run
+	// out of inodes with space left.
+	Inodes     *uint64 `json:"inodes,omitempty"`
+	InodesUsed *uint64 `json:"inodesUsed,omitempty"`
 }
 
 // volumeSeries serves the hourly samples of the volume of a PVC of the
@@ -186,6 +190,7 @@ func (s *Server) volumeSeries(w http.ResponseWriter, r *http.Request) {
 	for _, v := range samples {
 		points = append(points, VolumePoint{
 			At: v.At, UID: v.UID, UsedBytes: v.Stats.UsedBytes, CapacityBytes: v.Stats.CapacityBytes, AvailableBytes: v.Stats.AvailableBytes,
+			Inodes: v.Stats.Inodes, InodesUsed: v.Stats.InodesUsed,
 		})
 	}
 	slices.SortFunc(points, func(a, b VolumePoint) int { return a.At.Compare(b.At) })
