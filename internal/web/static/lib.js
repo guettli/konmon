@@ -365,6 +365,38 @@ function shortTime(t) {
   return new Date(t).toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
+// volumeChart draws the used bytes of a volume over the samples of the
+// last 3 days, with its capacity; a PVC recreated under the same name
+// starts a new line.
+function volumeChart(namespace, pvc, title = "Used") {
+  const box = el("div", {}, el("p", { class: "muted" }, "Loading…"));
+  api(`/api/volumes/series?namespace=${encodeURIComponent(namespace)}&pvc=${encodeURIComponent(pvc)}`)
+    .then((points) => {
+      const series = [];
+      for (const p of points) {
+        if (p.usedBytes === undefined) continue;
+        if (!series.length || series[series.length - 1].uid !== p.uid) {
+          series.push({ uid: p.uid, name: series.length ? "" : "used", cls: "series-a", points: [] });
+        }
+        series[series.length - 1].points.push([Date.parse(p.at), p.usedBytes]);
+      }
+      // The capacity of the newest sample which has one.
+      const capacity = points.findLast((p) => p.capacityBytes !== undefined)?.capacityBytes;
+      fill(
+        box,
+        lineChart({
+          title: series.length ? title : `${title}: no samples in the last 3 days`,
+          format: bytes,
+          series,
+          marks: capacity ? [{ value: capacity, label: "capacity", cls: "mark-limit" }] : [],
+          width: 420,
+        }),
+      );
+    })
+    .catch((err) => fill(box, el("p", { class: "error" }, err.message)));
+  return box;
+}
+
 // lineChart draws series of [time ms, value] points as lines from 0 up,
 // broken where more than gap ms lie between two points (no data is no
 // line), with marks: horizontal lines like a request or a limit.
@@ -436,7 +468,7 @@ function lineChart({ title, series, marks = [], format, width = 360, height = 12
   const legend = el(
     "div",
     { class: "legend" },
-    series.map((s) => el("span", { class: `key ${s.cls}` }, s.name)),
+    series.filter((s) => s.name).map((s) => el("span", { class: `key ${s.cls}` }, s.name)),
   );
   return el("div", { class: "chart-box" }, svg, legend);
 }

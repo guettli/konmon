@@ -549,6 +549,15 @@ func TestVolumes(t *testing.T) {
 	if idle.PVC != "idle" || idle.Mounted || idle.FreePercent != nil || idle.UID != "uid-idle" {
 		t.Errorf("idle: %+v", idle)
 	}
+	var points []VolumePoint
+	get(t, s.Handler(), "/api/volumes/series?namespace=shop&pvc=data", &points)
+	// The samples of the last 3 days (the test's now is t0+47.5h).
+	if len(points) != 48 || points[0].UID != "uid-data" || !points[0].At.Before(points[1].At) || *points[47].UsedBytes != uint64(1<<30)+47*(100<<20) {
+		t.Errorf("series: %d", len(points))
+	}
+	if rec := get(t, s.Handler(), "/api/volumes/series?namespace=shop", nil); rec.Code != http.StatusBadRequest {
+		t.Errorf("without pvc: %d", rec.Code)
+	}
 	// Without any usage: a note, not an error.
 	empty := testServer(t)
 	get(t, empty.Handler(), "/api/volumes", &resp)
