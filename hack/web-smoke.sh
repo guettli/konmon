@@ -40,7 +40,8 @@ done
 # in one shows here.
 for res in deployments.apps statefulsets.apps daemonsets.apps replicasets.apps jobs.batch cronjobs.batch \
   pods nodes persistentvolumeclaims persistentvolumes services ingresses.networking.k8s.io \
-  horizontalpodautoscalers.autoscaling configmaps namespaces; do
+  horizontalpodautoscalers.autoscaling configmaps namespaces storageclasses.storage.k8s.io \
+  priorityclasses.scheduling.k8s.io; do
   uid=$(get "/api/objects?resource=$res&limit=1" | jq -r '.objects[0]?.uid // empty')
   [ -n "$uid" ] || continue
   obj=$(get "/api/objects/$uid")
