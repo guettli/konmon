@@ -260,7 +260,7 @@ func TestBoundBy(t *testing.T) {
 	}
 	h := (&Server{Store: st}).Handler()
 	names := func(b boundBy) []string {
-		var got []string
+		got := make([]string, 0, len(b.Bindings)+len(b.AggregatedInto))
 		for _, x := range b.Bindings {
 			var subjects []string
 			for _, s := range x.Subjects {
