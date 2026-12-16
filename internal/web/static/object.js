@@ -502,6 +502,7 @@ async function viewObject(args, params) {
   const grantsBox = o.resource === "serviceaccounts" && !o.deletedAt ? grants(uid) : null;
   const callersBox = o.resource === "services" && !o.deletedAt ? referencedBy(uid) : null;
   const claimsBox = o.claims ? statefulVolumes(o) : null;
+  const selectorsBox = (o.resource === "pods" || kindOfResource[o.resource]) && !o.deletedAt ? selectedBy(o) : null;
   const boundBox =
     ["roles.rbac.authorization.k8s.io", "clusterroles.rbac.authorization.k8s.io"].includes(o.resource) && !o.deletedAt
       ? boundBy(uid)
@@ -836,6 +837,7 @@ async function viewObject(args, params) {
       : null,
     rolloutBox,
     claimsBox ? [el("h2", {}, "Volumes"), claimsBox] : null,
+    selectorsBox ? [el("h2", {}, "Selected by"), selectorsBox] : null,
     el("details", { class: "commands" }, el("summary", {}, "kubectl commands"), commands),
     el("h2", {}, `Findings (${o.findings.length})`),
     o.findings.length
@@ -1948,6 +1950,52 @@ function statefulVolumes(o) {
               "",
             )
           : el("p", { class: "muted" }, "No PVC of its templates stored."),
+      ),
+    )
+    .catch((err) => fill(box, el("p", { class: "error" }, err.message)));
+  return box;
+}
+
+// selectedBy lists the Services, PodDisruptionBudgets and NetworkPolicies
+// whose selector matches the Pods of a workload (its pod template) or a
+// Pod, and the HorizontalPodAutoscalers which scale it.
+function selectedBy(o) {
+  const box = el("div", {}, el("p", { class: "muted" }, "Loading…"));
+  api(`/api/objects/${encodeURIComponent(o.uid)}/selectedby`)
+    .then((r) =>
+      fill(
+        box,
+        r.done
+          ? el("p", { class: "muted" }, "Finished or terminating: Services and budgets no longer act on it.")
+          : null,
+        r.users.length
+          ? userTable(r.users)
+          : el(
+              "p",
+              { class: "muted" },
+              "No stored Service, PodDisruptionBudget, NetworkPolicy or autoscaler selects it.",
+            ),
+        r.noPdb
+          ? el(
+              "p",
+              { class: "muted" },
+              `${r.noPdb} replicas, but no PodDisruptionBudget covers them: a node drain may evict them all at once.`,
+            )
+          : null,
+        r.pdbs > 1
+          ? el(
+              "p",
+              { class: "level-WARN" },
+              "Several PodDisruptionBudgets select its Pods: evictions of them fail (a node drain waits).",
+            )
+          : null,
+        r.templateLabels
+          ? el(
+              "p",
+              { class: "small muted" },
+              "Matched against the labels of its pod template; labels the controller adds to the Pods (like pod-template-hash) are not.",
+            )
+          : null,
       ),
     )
     .catch((err) => fill(box, el("p", { class: "error" }, err.message)));

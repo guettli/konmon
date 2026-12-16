@@ -54,11 +54,11 @@ const helpPages = [
 const helpObjects = [
   [
     "Pod",
-    "A line like kubectl get pod -o wide (phase, Node, IP, QoS, priority); its containers: state, restarts, last termination, image, requests and limits.",
+    "A line like kubectl get pod -o wide (phase, Node, IP, QoS, priority); its containers: state, restarts, last termination, image, requests and limits; the Services, PDBs and NetworkPolicies which select it.",
   ],
   [
     "Deployment, StatefulSet, DaemonSet, Argo Rollout",
-    "Ready, updated and available of desired, conditions not as they should be; its Pods, usage charts; for a Deployment its rollouts; for a StatefulSet its PVCs with their usage.",
+    "Ready, updated and available of desired, conditions not as they should be; its Pods, usage charts; for a Deployment its rollouts; for a StatefulSet its PVCs with their usage; the Services, PDBs, NetworkPolicies and autoscalers which select or scale it.",
   ],
   ["Job, CronJob", "Running, succeeded and failed; the schedule, last run and last success."],
   ["HorizontalPodAutoscaler", "Replicas within min and max, each metric against its target."],
