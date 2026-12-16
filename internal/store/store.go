@@ -1692,8 +1692,23 @@ func (s *Store) LiveObject(ctx context.Context, gr schema.GroupResource, namespa
 // LiveObjectsOf calls fn for every object of a type which is not deleted,
 // with its JSON.
 func (s *Store) LiveObjectsOf(ctx context.Context, gr schema.GroupResource, fn func(row ObjectRow, object []byte) error) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT uid, api_group, api_version, resource, kind, namespace, name, first_seen, updated_at, object
-		FROM objects WHERE api_group = ? AND resource = ? AND deleted_at IS NULL ORDER BY namespace, name`, gr.Group, gr.Resource)
+	return s.liveObjects(ctx, gr, "", fn)
+}
+
+// LiveObjectsIn is LiveObjectsOf for one namespace (index objects_by_name).
+func (s *Store) LiveObjectsIn(ctx context.Context, gr schema.GroupResource, namespace string, fn func(row ObjectRow, object []byte) error) error {
+	return s.liveObjects(ctx, gr, namespace, fn)
+}
+
+func (s *Store) liveObjects(ctx context.Context, gr schema.GroupResource, namespace string, fn func(row ObjectRow, object []byte) error) error {
+	query := `SELECT uid, api_group, api_version, resource, kind, namespace, name, first_seen, updated_at, object
+		FROM objects WHERE api_group = ? AND resource = ? AND deleted_at IS NULL`
+	args := []any{gr.Group, gr.Resource}
+	if namespace != "" {
+		query += " AND namespace = ?"
+		args = append(args, namespace)
+	}
+	rows, err := s.db.QueryContext(ctx, query+" ORDER BY namespace, name", args...)
 	if err != nil {
 		return fmt.Errorf("read %s: %w", gr, err)
 	}

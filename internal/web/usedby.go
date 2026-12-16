@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -113,28 +114,34 @@ func (s *Server) usersOf(ctx context.Context, resource, namespace, name string) 
 		// The PVCs of a StatefulSet are named <template>-<statefulset>-<n>:
 		// not in its object.
 		claims := resource == "persistentvolumeclaims" && tr.gr.Resource == "statefulsets"
-		err := s.Store.LiveObjectsOf(ctx, tr.gr, func(row store.ObjectRow, data []byte) error {
-			if row.Namespace != namespace || (!anyObject && !claims && !bytes.Contains(data, quick)) {
+		err := s.Store.LiveObjectsIn(ctx, tr.gr, namespace, func(row store.ObjectRow, data []byte) error {
+			if !anyObject && !claims && !bytes.Contains(data, quick) {
 				return nil
 			}
 			var obj struct {
 				Metadata struct {
-					OwnerReferences []json.RawMessage `json:"ownerReferences"`
+					OwnerReferences []struct {
+						Kind       string `json:"kind"`
+						Controller bool   `json:"controller"`
+					} `json:"ownerReferences"`
 				} `json:"metadata"`
 				Spec json.RawMessage `json:"spec"`
 			}
-			if json.Unmarshal(data, &obj) != nil || obj.Spec == nil {
+			// Not decodable: not listed.
+			_ = json.Unmarshal(data, &obj)
+			if obj.Spec == nil {
 				return nil
 			}
-			// Owned ones are listed through their owner (a ReplicaSet
-			// through its Deployment, a Pod through its workload).
-			if (tr.gr == podResource || tr.gr.Resource == "replicasets" || tr.gr.Resource == "jobs") && len(obj.Metadata.OwnerReferences) > 0 {
-				return nil
+			// Those a listed workload controls are listed through it (a
+			// ReplicaSet through its Deployment, a Pod through its
+			// workload); not those of other controllers (operators).
+			for _, ref := range obj.Metadata.OwnerReferences {
+				if ref.Controller && listedKinds[ref.Kind] {
+					return nil
+				}
 			}
-			spec, err := tr.template(obj.Spec)
-			if err != nil {
-				return nil //nolint:nilerr // not decodable: not listed
-			}
+			// Not decodable: an empty spec, no references.
+			spec, _ := tr.template(obj.Spec)
 			how := references(spec, resource, name)
 			if claims {
 				how = append(how, claimTemplates(obj.Spec, row.Name, name)...)
@@ -144,16 +151,94 @@ func (s *Server) usersOf(ctx context.Context, resource, namespace, name string) 
 			}
 			if len(users) == maxUsers {
 				more = true
-				return nil
+				return errEnough
 			}
 			users = append(users, User{Object: toObject(&row), How: how})
 			return nil
 		})
+		if errors.Is(err, errEnough) {
+			return users, true, nil
+		}
 		if err != nil {
 			return nil, false, err
 		}
 	}
+	if resource == "secrets" {
+		var err error
+		if users, more, err = s.secretUsers(ctx, users, namespace, name); err != nil {
+			return nil, false, err
+		}
+	}
 	return users, more, nil
+}
+
+// errEnough ends a scan with maxUsers found.
+var errEnough = errors.New("enough")
+
+// listedKinds: the kinds of podTemplateResources.
+var listedKinds = map[string]bool{
+	"Deployment": true, "StatefulSet": true, "DaemonSet": true, "ReplicaSet": true,
+	"Job": true, "CronJob": true, "Rollout": true,
+}
+
+// secretUsers adds the ServiceAccounts (secrets, imagePullSecrets) and
+// Ingresses (tls) of the namespace which name the Secret.
+func (s *Server) secretUsers(ctx context.Context, users []User, namespace, name string) ([]User, bool, error) {
+	quick := []byte(`"` + name + `"`)
+	scan := func(gr schema.GroupResource, how func(data []byte) []string) error {
+		return s.Store.LiveObjectsIn(ctx, gr, namespace, func(row store.ObjectRow, data []byte) error {
+			if !bytes.Contains(data, quick) {
+				return nil
+			}
+			h := how(data)
+			if len(h) == 0 {
+				return nil
+			}
+			if len(users) == maxUsers {
+				return errEnough
+			}
+			users = append(users, User{Object: toObject(&row), How: h})
+			return nil
+		})
+	}
+	err := scan(schema.GroupResource{Resource: "serviceaccounts"}, func(data []byte) []string {
+		var sa corev1.ServiceAccount
+		_ = json.Unmarshal(data, &sa)
+		var how []string
+		for _, ref := range sa.Secrets {
+			if ref.Name == name {
+				how = append(how, "secrets")
+			}
+		}
+		for _, ref := range sa.ImagePullSecrets {
+			if ref.Name == name {
+				how = append(how, "imagePullSecrets")
+			}
+		}
+		return how
+	})
+	if err == nil {
+		err = scan(schema.GroupResource{Group: "networking.k8s.io", Resource: "ingresses"}, func(data []byte) []string {
+			var ing struct {
+				Spec struct {
+					TLS []struct {
+						SecretName string `json:"secretName"`
+					} `json:"tls"`
+				} `json:"spec"`
+			}
+			_ = json.Unmarshal(data, &ing)
+			for _, t := range ing.Spec.TLS {
+				if t.SecretName == name {
+					return []string{"tls"}
+				}
+			}
+			return nil
+		})
+	}
+	if errors.Is(err, errEnough) {
+		return users, true, nil
+	}
+	return users, false, err
 }
 
 // references says how a Pod spec references the object of resource and
@@ -189,6 +274,8 @@ func references(spec *corev1.PodSpec, resource, name string) []string {
 		case configMap && v.ConfigMap != nil && v.ConfigMap.Name == name,
 			!configMap && v.Secret != nil && v.Secret.SecretName == name:
 			add("volume " + v.Name)
+		case !configMap && v.CSI != nil && v.CSI.NodePublishSecretRef != nil && v.CSI.NodePublishSecretRef.Name == name:
+			add("volume " + v.Name + " (csi)")
 		case v.Projected != nil:
 			for _, src := range v.Projected.Sources {
 				if configMap && src.ConfigMap != nil && src.ConfigMap.Name == name ||
@@ -206,6 +293,9 @@ func references(spec *corev1.PodSpec, resource, name string) []string {
 		}
 	}
 	containers := slices.Concat(spec.InitContainers, spec.Containers)
+	for i := range spec.EphemeralContainers {
+		containers = append(containers, corev1.Container(spec.EphemeralContainers[i].EphemeralContainerCommon))
+	}
 	for i := range containers {
 		c := &containers[i]
 		for _, from := range c.EnvFrom {

@@ -13,7 +13,8 @@ func TestReferences(t *testing.T) {
 			{"name": "cfg", "configMap": {"name": "app"}},
 			{"name": "tls", "secret": {"secretName": "cert"}},
 			{"name": "all", "projected": {"sources": [{"configMap": {"name": "extra"}}, {"secret": {"name": "token"}}]}},
-			{"name": "data", "persistentVolumeClaim": {"claimName": "data"}}
+			{"name": "data", "persistentVolumeClaim": {"claimName": "data"}},
+			{"name": "vault", "csi": {"driver": "secrets-store", "nodePublishSecretRef": {"name": "creds"}}}
 		],
 		"initContainers": [{"name": "init", "envFrom": [{"configMapRef": {"name": "app"}}]}],
 		"containers": [{"name": "main", "env": [
@@ -36,6 +37,7 @@ func TestReferences(t *testing.T) {
 		{"secrets", "cert", []string{"volume tls"}},
 		{"secrets", "token", []string{"volume all"}},
 		{"secrets", "pull", []string{"imagePullSecrets"}},
+		{"secrets", "creds", []string{"volume vault (csi)"}},
 		{"persistentvolumeclaims", "data", []string{"volume data"}},
 		{"serviceaccounts", "default", []string{"serviceAccountName"}},
 		{"serviceaccounts", "app", nil},
