@@ -65,7 +65,7 @@ Times are stored as Unix milliseconds.
 
 ## Web UI
 
-`konmon web` serves a web UI for the database on http://127.0.0.1:8090 (`--listen`): In a cluster, `konmon run --web-listen` serves the same UI from the monitor, see [deploy](deploy.md#web-ui).
+`konmon web` serves a web UI for the database on http://127.0.0.1:8090 (`--listen`): In a cluster, `konmon run --web-listen` serves the same UI from the monitor, see [deploy](deploy.md#web-ui). API requests slower than a second are logged (path and duration), also inside `konmon run --web-listen`.
 
 - On a phone (narrower than 600 px) the navigation is behind a menu button and wide tables scroll sideways inside their box.
 - **Find object** (the box in the header; `/` on pages without their own search): objects by name, namespace or kind as you type, the name itself first; Enter or the arrow keys open one, the last entry lists all on Objects.

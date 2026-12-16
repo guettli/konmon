@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"os/signal"
@@ -72,6 +73,8 @@ func runWeb(ctx context.Context, cmd *cobra.Command) error {
 	srv := &web.Server{
 		Store: st, Config: cfg, DB: dbPath, Version: buildVersion(),
 		AllowAnyHost: !web.IsLoopbackAddr(ln.Addr()),
+		// Errors and slow requests.
+		Log: slog.New(slog.NewTextHandler(cmd.ErrOrStderr(), nil)),
 	}
 	hs := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "konmon web: http://%s (database %s)\n", ln.Addr(), dbPath)

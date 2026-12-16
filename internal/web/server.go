@@ -88,7 +88,26 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/objects/{uid}/rollouts", s.rollouts)
 	mux.HandleFunc("GET /api/nodes", s.nodes)
 	mux.HandleFunc("GET /api/nodes/{name}", s.node)
-	return s.guard(s.limit(mux))
+	return s.guard(s.limit(s.timed(mux)))
+}
+
+// slowRequest: API requests which take longer are logged.
+var slowRequest = time.Second
+
+// timed logs API requests slower than slowRequest: slow pages on big
+// clusters show in the log. Inside limit: waiting for a slot is not
+// counted.
+func (s *Server) timed(next http.Handler) http.Handler {
+	if s.Log == nil {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		next.ServeHTTP(w, r)
+		if d := time.Since(start); d > slowRequest && strings.HasPrefix(r.URL.Path, "/api/") {
+			s.Log.Info("slow web request", "path", r.URL.Path, "query", r.URL.RawQuery, "duration", d.Round(time.Millisecond))
+		}
+	})
 }
 
 // limitWait is how long an API request waits for a free slot before it
