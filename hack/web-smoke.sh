@@ -38,7 +38,7 @@ done
 # One of each kind of object: its page and the views of it.
 objects=$(get '/api/objects?limit=1000')
 for res in deployments.apps pods nodes persistentvolumeclaims services namespaces; do
-  uid=$(jq -r --arg r "$res" '[.objects[] | select(.resource == $r)][0].uid // empty' <<<"$objects")
+  uid=$(jq -r --arg r "$res" '[.objects[]? | select(.resource == $r)][0].uid // empty' <<<"$objects")
   [ -n "$uid" ] || continue
   obj=$(get "/api/objects/$uid")
   get "/api/objects/$uid/related" >/dev/null
@@ -49,14 +49,20 @@ for res in deployments.apps pods nodes persistentvolumeclaims services namespace
   [ "$res" != deployments.apps ] || get "/api/objects/$uid/rollouts" >/dev/null
 done
 
-id=$(get /api/findings | jq -r '.findings[0].id // empty')
+id=$(get /api/findings | jq -r '.findings[0]?.id // empty')
 [ -z "$id" ] || get "/api/findings/$id/rules" >/dev/null
 
-node=$(get /api/nodes | jq -r '.[0].name // .nodes[0].name // empty')
+node=$(get /api/nodes | jq -r 'if type == "array" then .[0]?.name else .nodes[0]?.name end // empty')
 [ -z "$node" ] || get "/api/nodes/$(enc "$node")" >/dev/null
 
-ns=$(get /api/namespaces | jq -r '[.[] | select(.namespace != "")][0].namespace // empty')
+ns=$(get /api/namespaces | jq -r '[.[]? | select(.namespace? != "")][0].namespace // empty')
 [ -z "$ns" ] || get "/api/pods?namespace=$(enc "$ns")" >/dev/null
+
+# The series of one container and one volume, by the values of the lists.
+q=$(get /api/usage | jq -r '.containers[0]? // empty | "namespace=\(.namespace|@uri)&kind=\(.kind|@uri)&workload=\(.workload|@uri)&container=\(.container|@uri)"')
+[ -z "$q" ] || get "/api/usage/series?$q" >/dev/null
+q=$(get /api/volumes | jq -r '.volumes[0]? // empty | "namespace=\(.namespace|@uri)&pvc=\(.pvc|@uri)"')
+[ -z "$q" ] || get "/api/volumes/series?$q" >/dev/null
 
 failed=$(grep -c '^fail' "$log" || true)
 echo "web smoke: $(wc -l <"$log") requests, $failed failed"
