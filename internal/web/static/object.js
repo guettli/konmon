@@ -766,6 +766,7 @@ async function viewObject(args, params) {
     o.workload ? workloadLine(o.workload) : null,
     o.job ? jobLine(o.job) : null,
     o.autoscaler ? autoscalerLine(o.autoscaler, o.namespace) : null,
+    o.volume ? volumeLine(o.volume, o.resource) : null,
     o.service
       ? [
           el("h2", {}, "Ports"),
@@ -1291,5 +1292,37 @@ function servicePortTable(svc) {
     ],
     svc.ports,
     "",
+  );
+}
+
+// volumeLine: a PVC (phase, bound PV linked, class, modes, requested and
+// actual size) or a PV (phase, its claim linked, reclaim policy) in one
+// line; not Bound marked.
+function volumeLine(v, resource) {
+  const pvc = resource === "persistentvolumeclaims";
+  const other = v.other ? (v.otherUid ? objectLink(v.otherUid, v.other) : v.other) : null;
+  return el(
+    "div",
+    { class: "workload-line" },
+    el(
+      "p",
+      {},
+      // Pending (WaitForFirstConsumer) and Available are normal.
+      el(
+        "span",
+        {
+          class: v.phase === "Lost" ? "level-CRIT" : v.phase === "Released" || v.phase === "Failed" ? "level-WARN" : "",
+        },
+        v.phase || "no phase",
+      ),
+      other ? [pvc ? " to PV " : " by claim ", other] : pvc ? " · no PV yet" : "",
+      v.staleClaim ? el("span", { class: "muted" }, " (a PVC of that name was created anew)") : "",
+      v.storageClass ? ` · class ${v.storageClass}` : v.noClass ? " · no class" : pvc ? " · default class" : "",
+      v.accessModes?.length ? ` · ${v.accessModes.join(", ")}` : "",
+      v.requested ? ` · requested ${v.requested}` : "",
+      v.capacity ? ` · ${pvc ? "has" : "capacity"} ${v.capacity}` : "",
+      v.resizing ? el("span", { class: "muted" }, " (resizing)") : "",
+      v.reclaimPolicy ? ` · reclaim ${v.reclaimPolicy}` : "",
+    ),
   );
 }

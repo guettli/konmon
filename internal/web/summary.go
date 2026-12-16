@@ -649,3 +649,91 @@ func landing(p *corev1.Pod, target intstr.IntOrString, protocol string) string {
 	}
 	return ""
 }
+
+// VolumeClaim is the state of a PersistentVolumeClaim or PersistentVolume.
+type VolumeClaim struct {
+	Phase        string   `json:"phase"`
+	StorageClass string   `json:"storageClass,omitempty"`
+	AccessModes  []string `json:"accessModes,omitempty"`
+	// Requested (PVC) and Capacity (as bound, or of the PV).
+	Requested string `json:"requested,omitempty"`
+	Capacity  string `json:"capacity,omitempty"`
+	// Other: the bound PV of a PVC, or the claim of a PV
+	// ("namespace/name"), with its UID if stored.
+	Other    string `json:"other,omitempty"`
+	OtherUID string `json:"otherUid,omitempty"`
+	// ReclaimPolicy of a PV.
+	ReclaimPolicy string `json:"reclaimPolicy,omitempty"`
+	// NoClass: storageClassName "" (no class, static binding), unlike an
+	// unset one (the default class).
+	NoClass bool `json:"noClass,omitempty"`
+	// Resizing: a resize of the PVC is in progress.
+	Resizing bool `json:"resizing,omitempty"`
+	// StaleClaim: the PV's claim is of another UID (the PVC was re-created).
+	StaleClaim bool `json:"staleClaim,omitempty"`
+}
+
+// volumeClaim summarizes a stored PVC or PV; nil for others.
+func (s *Server) volumeClaim(ctx context.Context, resource string, data []byte) (*VolumeClaim, error) {
+	switch resource {
+	case "persistentvolumeclaims":
+		var pvc corev1.PersistentVolumeClaim
+		_ = json.Unmarshal(data, &pvc)
+		vc := &VolumeClaim{Phase: string(pvc.Status.Phase), Other: pvc.Spec.VolumeName}
+		if c := pvc.Spec.StorageClassName; c != nil {
+			vc.StorageClass, vc.NoClass = *c, *c == ""
+		}
+		for _, c := range pvc.Status.Conditions {
+			if (c.Type == corev1.PersistentVolumeClaimResizing || c.Type == corev1.PersistentVolumeClaimFileSystemResizePending) && c.Status == corev1.ConditionTrue {
+				vc.Resizing = true
+			}
+		}
+		for _, m := range pvc.Spec.AccessModes {
+			vc.AccessModes = append(vc.AccessModes, string(m))
+		}
+		if q, ok := pvc.Spec.Resources.Requests[corev1.ResourceStorage]; ok {
+			vc.Requested = q.String()
+		}
+		if q, ok := pvc.Status.Capacity[corev1.ResourceStorage]; ok {
+			vc.Capacity = q.String()
+		}
+		if vc.Other != "" {
+			row, _, err := s.Store.LiveObject(ctx, pvResource, "", vc.Other)
+			if err != nil {
+				return nil, err
+			}
+			if row != nil {
+				vc.OtherUID = row.UID
+			}
+		}
+		return vc, nil
+	case "persistentvolumes":
+		var pv corev1.PersistentVolume
+		_ = json.Unmarshal(data, &pv)
+		vc := &VolumeClaim{
+			Phase: string(pv.Status.Phase), StorageClass: pv.Spec.StorageClassName,
+			ReclaimPolicy: string(pv.Spec.PersistentVolumeReclaimPolicy),
+		}
+		for _, m := range pv.Spec.AccessModes {
+			vc.AccessModes = append(vc.AccessModes, string(m))
+		}
+		if q, ok := pv.Spec.Capacity[corev1.ResourceStorage]; ok {
+			vc.Capacity = q.String()
+		}
+		if ref := pv.Spec.ClaimRef; ref != nil {
+			vc.Other = ref.Namespace + "/" + ref.Name
+			row, _, err := s.Store.LiveObject(ctx, pvcResource, ref.Namespace, ref.Name)
+			if err != nil {
+				return nil, err
+			}
+			// The claim of the same UID: a new PVC with the name is not it.
+			if row != nil && (ref.UID == "" || string(ref.UID) == row.UID) {
+				vc.OtherUID = row.UID
+			} else if row != nil {
+				vc.StaleClaim = true
+			}
+		}
+		return vc, nil
+	}
+	return nil, nil
+}
