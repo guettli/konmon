@@ -195,12 +195,14 @@ func defaultContainer(pod *corev1.Pod, containers []LogContainer) string {
 }
 
 // logFail answers an error of the API server with its status (403: no get
-// on pods/log) and message; 502 for its server errors.
+// on pods/log) and message; 502 for its server errors and 401.
 func (s *Server) logFail(w http.ResponseWriter, err error) {
 	var status apierrors.APIStatus
 	if errors.As(err, &status) && status.Status().Code >= 400 {
 		code := int(status.Status().Code)
-		if code >= 500 {
+		// 401: the kubelet refused the API server (not this client); 5xx:
+		// the cluster failed. Neither is the fault of the request.
+		if code >= 500 || code == http.StatusUnauthorized {
 			code = http.StatusBadGateway
 		}
 		http.Error(w, err.Error(), code)
