@@ -632,7 +632,8 @@ function toCSV(columns, rows) {
   const text = (c, r) => {
     if (!c.cell) return c.value(r);
     const td = c.cell(r);
-    return td.dataset.csv ?? cellText(td).trim();
+    // Lines after the first are separated by " · ", not the first.
+    return td.dataset.csv ?? cellText(td).trim().replace(/^· /, "");
   };
   return (
     [columns.map((c) => quote(c.label)), ...rows.map((r) => columns.map((c) => quote(text(c, r))))]

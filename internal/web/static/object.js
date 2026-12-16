@@ -812,6 +812,7 @@ async function viewObject(args, params) {
     o.budget ? budgetLine(o.budget) : null,
     o.crd ? crdSummary(o.crd) : null,
     o.quota ? quotaSummary(o.quota) : null,
+    o.webhooks ? [el("h2", {}, `Webhooks (${o.webhooks.length})`), webhookTable(o.webhooks)] : null,
     o.limits ? [el("h2", {}, `Limits (${o.limits.length})`), limitTable(o.limits)] : null,
     o.volume ? volumeLine(o.volume, o.resource) : null,
     o.service
@@ -1733,4 +1734,88 @@ function limitTable(limits) {
         "type",
       )
     : el("p", { class: "muted" }, "No limits.");
+}
+
+// webhookTable: the webhooks of a webhook configuration: the Service
+// called (linked), what it intercepts, and what a failure does
+// (FailurePolicy Fail: requests are refused while it is down).
+function webhookTable(hooks) {
+  return hooks.length
+    ? localTable(
+        [
+          { key: "name", label: "Webhook", value: (h) => h.name, cls: "wrap" },
+          {
+            key: "service",
+            label: "Calls",
+            value: (h) => h.service || h.url || "",
+            cell: (h) =>
+              el(
+                "td",
+                { class: "wrap", "data-csv": h.service || h.url || "" },
+                h.service ? objectLink(h.serviceUid, h.service) : h.url || "",
+                h.service && !h.serviceUid ? el("span", { class: "muted" }, " (not stored)") : null,
+              ),
+          },
+          {
+            key: "rules",
+            label: "Intercepts",
+            value: (h) => h.rules.join("; "),
+            cell: (h) =>
+              el(
+                "td",
+                { class: "msg", "data-csv": h.rules.join("; ") },
+                h.rules.length ? h.rules.map((r) => el("div", {}, r)) : el("span", { class: "muted" }, "nothing"),
+                h.namespaceSelector ? el("div", { class: "muted" }, `namespaces: ${h.namespaceSelector}`) : null,
+                h.objectSelector ? el("div", { class: "muted" }, `objects: ${h.objectSelector}`) : null,
+                h.matchConditions
+                  ? el(
+                      "div",
+                      { class: "muted" },
+                      `${h.matchConditions} match condition${h.matchConditions === 1 ? "" : "s"}`,
+                    )
+                  : null,
+              ),
+          },
+          {
+            key: "failurePolicy",
+            label: "On failure",
+            value: (h) => h.failurePolicy,
+            cell: (h) =>
+              el(
+                "td",
+                {
+                  class: "nowrap",
+                  "data-csv": h.failurePolicy,
+                  title:
+                    h.failurePolicy === "Fail"
+                      ? "Requests it intercepts are refused while it cannot be reached."
+                      : "Requests pass while it cannot be reached.",
+                },
+                h.failurePolicy === "Fail" ? "refuse" : "ignore",
+                ` (${h.failurePolicy})`,
+              ),
+          },
+          {
+            key: "timeout",
+            label: "Timeout",
+            value: (h) => h.timeout,
+            cell: (h) => el("td", { "data-csv": String(h.timeout) }, `${h.timeout}s`),
+          },
+          {
+            key: "other",
+            label: "Other",
+            value: (h) =>
+              [
+                h.sideEffects ? `side effects ${h.sideEffects}` : "",
+                h.reinvocation ? `reinvocation ${h.reinvocation}` : "",
+              ]
+                .filter(Boolean)
+                .join(", "),
+            cls: "msg",
+          },
+        ],
+        hooks,
+        "",
+      )
+    : el("p", { class: "muted" }, "No webhooks.");
 }
