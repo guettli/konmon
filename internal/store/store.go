@@ -908,6 +908,26 @@ type HistoryRow struct {
 }
 
 // ConditionHistory returns the condition changes of one object after since.
+// CurrentConditions returns the conditions an object has now (the
+// conditions table: not pruned like the history).
+func (s *Store) CurrentConditions(ctx context.Context, uid string) ([]Condition, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT type, status, reason, message, last_transition_time
+		FROM conditions WHERE uid = ? ORDER BY type`, uid)
+	if err != nil {
+		return nil, fmt.Errorf("read conditions of %s: %w", uid, err)
+	}
+	defer func() { _ = rows.Close() }()
+	var result []Condition
+	for rows.Next() {
+		var c Condition
+		if err := rows.Scan(&c.Type, &c.Status, &c.Reason, &c.Message, &c.LastTransitionTime); err != nil {
+			return nil, err
+		}
+		result = append(result, c)
+	}
+	return result, rows.Err()
+}
+
 func (s *Store) ConditionHistory(ctx context.Context, uid string, since time.Time) ([]HistoryRow, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT observed_at, change, type, status, reason, message, last_transition_time

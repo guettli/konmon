@@ -765,6 +765,7 @@ async function viewObject(args, params) {
     ),
     o.workload ? workloadLine(o.workload) : null,
     o.containers?.length ? [el("h2", {}, `Containers (${o.containers.length})`), containerTable(o.containers)] : null,
+    o.conditionsNow?.length ? [el("h2", {}, "Conditions now"), conditionsNow(o.conditionsNow)] : null,
     nodeBox ? [el("h2", {}, "Node"), nodeBox] : null,
     podsBox,
     o.resource === "persistentvolumeclaims" && !o.deletedAt
@@ -1088,6 +1089,55 @@ function containerTable(containers) {
       { key: "memory", label: "Memory", value: (c) => res(c.memoryRequest, c.memoryLimit) },
     ],
     containers,
+    "",
+  );
+}
+
+// conditionPolarity: the status a condition type has when all is well;
+// types not listed are shown without judgement.
+const conditionPolarity = {
+  Ready: "True",
+  Available: "True",
+  Progressing: "True",
+  Initialized: "True",
+  ContainersReady: "True",
+  PodScheduled: "True",
+  PodReadyToStartContainers: "True",
+  MemoryPressure: "False",
+  DiskPressure: "False",
+  PIDPressure: "False",
+  NetworkUnavailable: "False",
+  ReplicaFailure: "False",
+  Failed: "False",
+};
+
+// conditionsNow: the conditions an object has now, those which are not
+// as they should be first.
+function conditionsNow(conditions) {
+  // A finished Pod is not Ready on purpose.
+  const bad = (c) =>
+    conditionPolarity[c.type] !== undefined && c.status !== conditionPolarity[c.type] && c.reason !== "PodCompleted";
+  const rows = conditions.map((c) => ({ ...c, _bad: bad(c) ? 1 : 0, _class: bad(c) ? "problem" : "" }));
+  rows.sort((a, b) => b._bad - a._bad || a.type.localeCompare(b.type));
+  return localTable(
+    [
+      { key: "type", label: "Condition", value: (c) => c.type, cls: "nowrap" },
+      {
+        key: "status",
+        label: "Status",
+        value: (c) => c.status,
+        cell: (c) => el("td", { class: c._bad ? "level-WARN" : "" }, c.status),
+      },
+      { key: "reason", label: "Reason", value: (c) => c.reason || "", cls: "nowrap" },
+      { key: "message", label: "Message", value: (c) => c.message || "", cls: "msg" },
+      {
+        key: "since",
+        label: "Since",
+        value: (c) => c.lastTransitionTime || "",
+        cell: (c) => timeCell(c.lastTransitionTime),
+      },
+    ],
+    rows,
     "",
   );
 }

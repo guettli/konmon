@@ -518,6 +518,15 @@ func (s *Server) objects(w http.ResponseWriter, r *http.Request) {
 }
 
 // ConditionChange is a recorded change of a condition.
+// CurrentCondition is a condition an object has now.
+type CurrentCondition struct {
+	Type               string `json:"type"`
+	Status             string `json:"status"`
+	Reason             string `json:"reason,omitempty"`
+	Message            string `json:"message,omitempty"`
+	LastTransitionTime string `json:"lastTransitionTime,omitempty"`
+}
+
 type ConditionChange struct {
 	ObservedAt         time.Time `json:"observedAt"`
 	Change             string    `json:"change"`
@@ -553,6 +562,9 @@ type objectDetail struct {
 	// DaemonSet; Containers: those of a Pod.
 	Workload   *WorkloadStatus `json:"workload,omitempty"`
 	Containers []ContainerInfo `json:"containers,omitempty"`
+	// ConditionsNow: the conditions it has now (not pruned like the
+	// history in Conditions).
+	ConditionsNow []CurrentCondition `json:"conditionsNow,omitempty"`
 }
 
 // maxRevisions is the number of revisions the object page lists.
@@ -573,6 +585,16 @@ func (s *Server) object(w http.ResponseWriter, r *http.Request) {
 		d.Workload = workloadStatus(d.Resource, data)
 		if d.Resource == "pods" {
 			d.Containers = podContainers(data)
+		}
+		now, err := s.Store.CurrentConditions(ctx, uid)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		for _, c := range now {
+			d.ConditionsNow = append(d.ConditionsNow, CurrentCondition{
+				Type: c.Type, Status: c.Status, Reason: c.Reason, Message: c.Message, LastTransitionTime: c.LastTransitionTime,
+			})
 		}
 	}
 	var meta struct {
