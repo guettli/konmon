@@ -34,7 +34,7 @@ func TestPodContainers(t *testing.T) {
 		"containerStatuses":[{"name":"app","restartCount":3,"state":{"waiting":{"reason":"CrashLoopBackOff"}},
 			"lastState":{"terminated":{"reason":"OOMKilled","exitCode":137,"finishedAt":"2026-01-01T01:00:00Z"}}}]}}`
 	cs := podContainers([]byte(pod))
-	var got []string
+	got := make([]string, 0, len(cs))
 	for _, c := range cs {
 		got = append(got, strings.Join([]string{c.Name, c.Type, c.State, c.Last, c.CPURequest, c.MemoryLimit}, "|"))
 	}
