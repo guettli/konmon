@@ -345,3 +345,98 @@ function localInput(t) {
   const pad = (n) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
+
+// --- charts ---
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+// svgEl creates an SVG element with attributes (no style attributes: the
+// CSP allows only the stylesheet).
+function svgEl(tag, attrs, ...children) {
+  const e = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) if (v !== undefined && v !== null) e.setAttribute(k, String(v));
+  for (const c of children.flat())
+    if (c !== null && c !== undefined) e.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  return e;
+}
+
+// shortTime is a time for an axis: day and minute.
+function shortTime(t) {
+  return new Date(t).toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+// lineChart draws series of [time ms, value] points as lines from 0 up,
+// broken where more than gap ms lie between two points (no data is no
+// line), with marks: horizontal lines like a request or a limit.
+function lineChart({ title, series, marks = [], format, width = 360, height = 120, gap = 90 * 60000 }) {
+  const points = series.flatMap((s) => s.points);
+  if (points.length === 0) return el("p", { class: "muted" }, `${title}: no data`);
+  const left = 56,
+    right = 8,
+    top = 16,
+    bottom = 18;
+  const xs = points.map((p) => p[0]);
+  let xmin = Math.min(...xs),
+    xmax = Math.max(...xs);
+  if (xmax === xmin) xmax = xmin + 3600000;
+  const top0 = Math.max(...points.map((p) => p[1]), ...marks.map((m) => m.value));
+  const ymax = top0 * 1.1 || 1;
+  const x = (t) => left + ((t - xmin) / (xmax - xmin)) * (width - left - right);
+  const y = (v) => height - bottom - (v / ymax) * (height - top - bottom);
+  const svg = svgEl("svg", {
+    class: "chart",
+    width,
+    height,
+    viewBox: `0 0 ${width} ${height}`,
+    role: "img",
+    "aria-label": `${title}: up to ${format(top0)}, ${shortTime(xmin)} to ${shortTime(xmax)}`,
+  });
+  svg.append(
+    svgEl("text", { x: left, y: 11, class: "chart-title" }, title),
+    svgEl("line", { x1: left, y1: height - bottom, x2: width - right, y2: height - bottom, class: "axis" }),
+    svgEl("text", { x: left - 4, y: y(0), class: "label end" }, format(0)),
+    top0 > 0 ? svgEl("text", { x: left - 4, y: y(top0) + 4, class: "label end" }, format(top0)) : null,
+    svgEl("text", { x: left, y: height - 4, class: "label" }, shortTime(xmin)),
+    svgEl("text", { x: width - right, y: height - 4, class: "label end" }, shortTime(xmax)),
+  );
+  // One label for marks of the same value (a request equal to the limit).
+  const merged = [];
+  for (const m of marks) {
+    const same = merged.find((x) => x.value === m.value);
+    if (same) same.label += " = " + m.label;
+    else merged.push({ ...m });
+  }
+  for (const m of merged) {
+    svg.append(
+      svgEl("line", { x1: left, y1: y(m.value), x2: width - right, y2: y(m.value), class: `mark ${m.cls}` }),
+      svgEl(
+        "text",
+        { x: width - right, y: y(m.value) - 2, class: `label end ${m.cls}` },
+        `${m.label} ${format(m.value)}`,
+      ),
+    );
+  }
+  for (const s of series) {
+    let segment = [];
+    const flush = () => {
+      if (segment.length === 1)
+        svg.append(svgEl("circle", { cx: segment[0][0], cy: segment[0][1], r: 1.5, class: s.cls }));
+      else if (segment.length > 1)
+        svg.append(svgEl("polyline", { points: segment.map((p) => p.join(",")).join(" "), class: s.cls }));
+      segment = [];
+    };
+    let last = null;
+    for (const [t, v] of s.points) {
+      if (last !== null && t - last > gap) flush();
+      segment.push([x(t).toFixed(1), y(v).toFixed(1)]);
+      last = t;
+    }
+    flush();
+  }
+  const legend = el(
+    "div",
+    { class: "legend" },
+    series.map((s) => el("span", { class: `key ${s.cls}` }, s.name)),
+  );
+  return el("div", { class: "chart-box" }, svg, legend);
+}

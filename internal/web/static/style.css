@@ -366,3 +366,69 @@ nav .group + .group {
   color: var(--muted);
   font-size: 13px;
 }
+
+.chart-box {
+  display: inline-block;
+  margin: 4px 14px 8px 0;
+}
+.chart polyline {
+  fill: none;
+  stroke-width: 1.5;
+}
+.chart text {
+  fill: var(--muted);
+  font-size: 10px;
+}
+.chart .chart-title {
+  fill: var(--fg);
+  font-size: 11px;
+}
+.chart .end {
+  text-anchor: end;
+}
+.chart .axis {
+  stroke: var(--line);
+}
+.chart .mark {
+  stroke-dasharray: 4 3;
+}
+.chart circle {
+  fill: currentColor;
+}
+.chart .series-a {
+  stroke: var(--link);
+  color: var(--link);
+}
+.chart .series-b {
+  stroke: var(--unknown);
+  color: var(--unknown);
+}
+.key.series-a::before {
+  background: var(--link);
+}
+.key.series-b::before {
+  background: var(--unknown);
+}
+.chart line.mark-request {
+  stroke: var(--muted);
+}
+.chart line.mark-limit {
+  stroke: var(--crit);
+}
+.chart text.mark-limit {
+  fill: var(--crit);
+}
+.legend {
+  font-size: 11px;
+  color: var(--muted);
+  display: flex;
+  gap: 10px;
+}
+.key::before {
+  content: "";
+  display: inline-block;
+  width: 10px;
+  height: 3px;
+  margin-right: 4px;
+  vertical-align: middle;
+}

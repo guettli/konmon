@@ -396,6 +396,14 @@ func TestUsage(t *testing.T) {
 	if len(shopOnly.Containers) != 0 {
 		t.Errorf("namespace filter: %+v", shopOnly.Containers)
 	}
+	var series []UsagePoint
+	get(t, s.Handler(), "/api/usage/series?namespace=shop&kind=Deployment&workload=web&container=app", &series)
+	if len(series) != 30 || series[0].CPUAvg != 0.1 || series[0].MemMax != 100<<20 || !series[0].Start.Before(series[1].Start) {
+		t.Errorf("series: %d %+v", len(series), series[:min(len(series), 2)])
+	}
+	if rec := get(t, s.Handler(), "/api/usage/series?namespace=shop", nil); rec.Code != http.StatusBadRequest {
+		t.Errorf("series without container: %d", rec.Code)
+	}
 	if rec := get(t, s.Handler(), "/api/usage?since=0s", nil); rec.Code != http.StatusBadRequest {
 		t.Errorf("since=0: %d", rec.Code)
 	}
