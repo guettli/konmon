@@ -814,9 +814,15 @@ function revisionPaths(uid) {
         if (!x || x.first) continue;
         const fields =
           x.paths.length > 4 ? x.paths.slice(0, 4).join(", ") + `, +${x.paths.length - 4}` : x.paths.join(", ");
-        opt.textContent += x.statusOnly ? ` · status only (${fields})` : ` · ${fields || "no field changed"}`;
+        opt.textContent += !x.paths.length
+          ? x.statusOnly
+            ? " · metadata only"
+            : " · not comparable"
+          : x.statusOnly
+            ? ` · status only (${fields})`
+            : ` · ${fields}`;
         if (x.statusOnly) opt.classList.add("muted");
-        opt.title = x.paths.join("\n");
+        if (x.paths.length) opt.title += "\n" + x.paths.join("\n");
       }
     })
     .catch(() => {

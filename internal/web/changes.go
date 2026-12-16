@@ -287,7 +287,8 @@ type RevisionPaths struct {
 	ResourceVersion string   `json:"resourceVersion"`
 	Paths           []string `json:"paths"`
 	// StatusOnly: only status (or noisy metadata) changed; First: the
-	// oldest stored revision, nothing to compare.
+	// oldest revision the database holds (older ones may have been
+	// pruned), nothing to compare with.
 	StatusOnly bool `json:"statusOnly,omitempty"`
 	First      bool `json:"first,omitempty"`
 }
@@ -295,6 +296,10 @@ type RevisionPaths struct {
 // maxRevisionPaths is the number of revisions revisionPaths compares:
 // each is decompressed and parsed.
 const maxRevisionPaths = 50
+
+// maxRevisionPathBytes caps the decompressed revisions revisionPaths
+// holds at once.
+const maxRevisionPathBytes = 16 << 20
 
 // revisionPaths serves the changed fields of the newest revisions of an
 // object (?limit=, at most maxRevisionPaths), newest first: the revision
@@ -309,6 +314,16 @@ func (s *Server) revisionPaths(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.fail(w, err)
 		return
+	}
+	// Big objects (a ConfigMap of a MB): as many as fit in the budget.
+	size := 0
+	for i := range revs {
+		size += len(revs[i].Object)
+		if size > maxRevisionPathBytes && i > 1 {
+			revs = revs[:i]
+			limit = min(limit, i-1)
+			break
+		}
 	}
 	result := []RevisionPaths{}
 	parsed := make([]map[string]any, len(revs))
