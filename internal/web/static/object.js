@@ -427,6 +427,10 @@ async function viewObject(args, params) {
   if (token !== routing) return;
   const findingRows = o.findings.map((f) => ({ ...f, _class: f.resolved ? "resolved" : "" }));
   const relatedBox = el("div", {}, el("p", { class: "muted" }, "Loading…"));
+  const usedByBox =
+    ["configmaps", "secrets", "persistentvolumeclaims", "serviceaccounts"].includes(o.resource) && !o.deletedAt
+      ? usedBy(uid)
+      : null;
   const podsBox = workloadPods(o);
   const rolloutBox = o.resource === "deployments.apps" ? rollouts(o) : null;
   const commands = kubectlCommands(o);
@@ -754,6 +758,7 @@ async function viewObject(args, params) {
           "level",
         )
       : el("p", { class: "muted" }, "No findings recorded."),
+    usedByBox ? [el("h2", {}, "Used by"), usedByBox] : null,
     el("h2", {}, "Related objects"),
     relatedBox,
     el("h2", {}, "Timeline"),
@@ -898,4 +903,35 @@ function nodePods(pods) {
       "",
     ),
   );
+}
+
+// usedBy lists the workloads and Pods (without an owner) which reference
+// the object, and how: what a change of it affects.
+function usedBy(uid) {
+  const box = el("div", {}, el("p", { class: "muted" }, "Loading…"));
+  api(`/api/objects/${encodeURIComponent(uid)}/usedby`)
+    .then((u) =>
+      fill(
+        box,
+        u.users.length
+          ? localTable(
+              [
+                { key: "kind", label: "Kind", value: (x) => x.kind, cls: "nowrap" },
+                {
+                  key: "name",
+                  label: "Name",
+                  value: (x) => x.name,
+                  cell: (x) => el("td", { class: "wrap" }, objectLink(x.uid, x.name)),
+                },
+                { key: "how", label: "How", value: (x) => x.how.join(", "), cls: "msg" },
+              ],
+              u.users,
+              "kind",
+            )
+          : el("p", { class: "muted" }, "No stored workload or Pod of the namespace references it."),
+        u.more ? el("p", { class: "muted" }, "The first 200.") : null,
+      ),
+    )
+    .catch((err) => fill(box, el("p", { class: "error" }, err.message)));
+  return box;
 }
