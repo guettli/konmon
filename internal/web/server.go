@@ -348,7 +348,7 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// ?q= (the header search, on each keystroke): only the findings with
-	// every word in message, check, kind, namespace or name; ?limit= at
+	// every word in one of the fields the Findings page searches; ?limit= at
 	// most so many. Without the 7-day counts then.
 	words := strings.Fields(strings.ToLower(r.URL.Query().Get("q")))
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
@@ -374,7 +374,10 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(words) > 0 {
 			fd := &rows[i].Finding
-			text := strings.ToLower(strings.Join([]string{fd.Message, fd.Check, fd.Kind, fd.Namespace, fd.Name}, "\x00"))
+			// The fields the Findings page searches.
+			text := strings.ToLower(strings.Join([]string{
+				fd.Level(), fd.Check, fd.Namespace, fd.GVR.Resource + "." + fd.GVR.Group, fd.Kind, fd.Name, fd.Message, fd.Container, fd.Condition, fd.Key,
+			}, "\x00"))
 			if !allWords(text, words) {
 				continue
 			}

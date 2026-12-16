@@ -204,7 +204,7 @@ window.addEventListener("keydown", (e) => {
   }
 });
 // The header search finds objects by name (namespace, kind) on every
-// page: the first 10 as a list, Enter opens the first.
+// page: the best 8 objects and 6 open findings, Enter opens the first.
 const gsearch = document.getElementById("gsearch");
 const gresults = document.getElementById("gsearch-results");
 let gtimer = 0,
