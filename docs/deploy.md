@@ -185,7 +185,8 @@ Before you enable it:
   at a time (more wait) and uses its own read-only database handle with two connections; pages like Pods,
   Nodes and Images decode all stored Pods. On big clusters raise the memory limit.
 
-Without `--web-listen`, copy the database and run `konmon web` locally (see [usage](usage.md)).
+Without `--web-listen`, the image (distroless: no shell, no tar) offers no way to copy the database out with
+kubectl; use `kubectl exec ... /konmon findings|history` as above, or enable `--web-listen`.
 
 ## Memory and disk
 
