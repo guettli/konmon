@@ -67,6 +67,9 @@ type Server struct {
 	// not take the slots of MaxConcurrent (a slow cluster would block the
 	// UI).
 	logSlots chan struct{}
+	// searchSlot: one search at a time (it scans the database, holding a
+	// connection), not limited by limit, so pages stay responsive.
+	searchSlot chan struct{}
 
 	evidenceCache evidenceCache
 }
@@ -117,6 +120,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/crashlogs", s.allCrashLogs)
 	mux.HandleFunc("GET /api/search", s.search)
 	s.logSlots = make(chan struct{}, maxLogRequests)
+	s.searchSlot = make(chan struct{}, 1)
 	return s.guard(s.limit(s.timed(mux)))
 }
 
@@ -151,7 +155,7 @@ func (s *Server) limit(next http.Handler) http.Handler {
 	}
 	slots := make(chan struct{}, s.MaxConcurrent)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasPrefix(r.URL.Path, "/api/") || isLogsPath(r.URL.Path) {
+		if !strings.HasPrefix(r.URL.Path, "/api/") || isLogsPath(r.URL.Path) || r.URL.Path == "/api/search" {
 			next.ServeHTTP(w, r)
 			return
 		}

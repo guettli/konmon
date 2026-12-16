@@ -73,6 +73,10 @@ const (
 	snippetContext = 60
 )
 
+// searchSlotWait: how long a search waits for the one running (a var for
+// the tests).
+var searchSlotWait = 3 * time.Second
+
 // search serves the full-text search over what konmon stored: the current
 // objects (deleted ones too, after the live ones), the findings (open and
 // resolved) and the condition changes. ?q= words, all of which must match
@@ -82,8 +86,8 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	v := r.URL.Query()
 	words := searchWords(v.Get("q"))
-	if utf8.RuneCountInString(strings.Join(words, " ")) < 3 {
-		http.Error(w, "q: at least 3 characters", http.StatusBadRequest)
+	if !slices.ContainsFunc(words, func(w string) bool { return utf8.RuneCountInString(w) >= 3 }) {
+		http.Error(w, "q: a word of at least 3 characters", http.StatusBadRequest)
 		return
 	}
 	limit := searchDefault
@@ -96,6 +100,18 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 		limit = min(n, searchMax)
 	}
 	namespace, kind := v.Get("namespace"), v.Get("kind")
+	// One at a time; wait a little for one the browser gave up on.
+	wait := time.NewTimer(searchSlotWait)
+	defer wait.Stop()
+	select {
+	case s.searchSlot <- struct{}{}:
+		defer func() { <-s.searchSlot }()
+	case <-wait.C:
+		http.Error(w, "busy: another search is running, try again", http.StatusTooManyRequests)
+		return
+	case <-r.Context().Done():
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), searchTimeout)
 	defer cancel()
 	pre := prefilter(words)
@@ -201,9 +217,9 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, result)
 }
 
-// matchScope: namespace and kind ("" any) match.
+// matchScope: namespace and kind (case-insensitive; "" any) match.
 func matchScope(namespace, kind, ns, k string) bool {
-	return (namespace == "" || ns == namespace) && (kind == "" || k == kind)
+	return (namespace == "" || ns == namespace) && (kind == "" || strings.EqualFold(k, kind))
 }
 
 // searchWords splits q into lowercase words; "a phrase" is one.

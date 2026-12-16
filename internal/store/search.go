@@ -14,14 +14,14 @@ import (
 // lowercase ASCII without characters JSON escapes (", \, <, >, &).
 
 // SearchObjects calls fn with each object (deleted ones too) of namespace
-// and kind (all if "") whose JSON contains pre, the live ones first and
+// and kind (case-insensitive; all if "") whose JSON contains pre, the live ones first and
 // CustomResourceDefinitions (their schemas describe everything) last, until
 // fn returns false.
 func (s *Store) SearchObjects(ctx context.Context, pre, namespace, kind string, fn func(ObjectRow, []byte) bool) error {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT uid, api_group, api_version, resource, kind, namespace, name, first_seen, updated_at, deleted_at, object
 		FROM objects
-		WHERE (? = '' OR instr(lower(object), ?) > 0) AND (? = '' OR namespace = ?) AND (? = '' OR kind = ?)
+		WHERE (? = '' OR instr(lower(object), ?) > 0) AND (? = '' OR namespace = ?) AND (? = '' OR lower(kind) = lower(?))
 		ORDER BY deleted_at IS NOT NULL, resource = 'customresourcedefinitions', api_group, resource, namespace, name`,
 		pre, pre, namespace, namespace, kind, kind)
 	if err != nil {
@@ -52,7 +52,8 @@ type ConditionHit struct {
 }
 
 // SearchConditions calls fn with each stored condition change (the Events
-// page) whose type, reason or message contains pre, newest first, until
+// page) whose type, status, reason, message or object (kind, namespace,
+// name) contains pre, newest first, until
 // fn returns false. The object is empty if it is not stored any more.
 func (s *Store) SearchConditions(ctx context.Context, pre string, fn func(ConditionHit) bool) error {
 	rows, err := s.db.QueryContext(ctx, `
@@ -60,7 +61,8 @@ func (s *Store) SearchConditions(ctx context.Context, pre string, fn func(Condit
 			coalesce(o.api_group, ''), coalesce(o.api_version, ''), coalesce(o.resource, ''), coalesce(o.kind, ''),
 			coalesce(o.namespace, ''), coalesce(o.name, '')
 		FROM condition_history h LEFT JOIN objects o ON o.uid = h.uid
-		WHERE ? = '' OR instr(lower(h.type || ' ' || h.reason || ' ' || h.message), ?) > 0
+		WHERE ? = '' OR instr(lower(h.type || ' ' || h.status || ' ' || h.reason || ' ' || h.message || ' ' ||
+			coalesce(o.kind, '') || ' ' || coalesce(o.namespace, '') || ' ' || coalesce(o.name, '')), ?) > 0
 		ORDER BY h.observed_at DESC, h.id DESC`, pre, pre)
 	if err != nil {
 		return fmt.Errorf("search condition history: %w", err)

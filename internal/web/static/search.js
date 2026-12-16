@@ -22,7 +22,10 @@ async function viewSearch(params) {
   const go = (u) => {
     const p = new URLSearchParams(params);
     for (const [k, v] of Object.entries(u)) v ? p.set(k, v) : p.delete(k);
-    location.hash = hashFor("search", [], p);
+    const hash = hashFor("search", [], p);
+    // The same search again (data changed meanwhile): no hashchange.
+    if (location.hash === hash) route();
+    else location.hash = hash;
   };
   const input = el("input", {
     type: "search",
@@ -60,13 +63,23 @@ async function viewSearch(params) {
       el("label", {}, "Kind", kindInput),
     ),
   ];
-  if ([...q.trim()].length < 3) {
-    show(...head, el("p", { class: "muted" }, "Type at least 3 characters and press Enter."));
+  // Like the server: a word of 3 characters at least.
+  if (!q.split(/[\s"]+/).some((w) => [...w].length >= 3)) {
+    show(...head, el("p", { class: "muted" }, "Type a word of at least 3 characters and press Enter."));
     requestAnimationFrame(() => input.focus());
     return;
   }
   show(...head, el("p", { class: "muted" }, "Searching…"));
-  const r = await api("/api/search?" + new URLSearchParams({ q, namespace: ns, kind, limit: "100" }));
+  // Leaving the page stops the search on the server.
+  const abort = new AbortController();
+  window.addEventListener("hashchange", () => abort.abort(), { once: true });
+  let r;
+  try {
+    r = await api("/api/search?" + new URLSearchParams({ q, namespace: ns, kind, limit: "100" }), abort.signal);
+  } catch (e) {
+    if (e.name === "AbortError") return;
+    throw e;
+  }
   if (token !== routing) return;
   const more = (g) => (r.truncated?.includes(g) ? " (the first 100: narrow the search)" : "");
   const objectName = (x) =>
@@ -117,7 +130,18 @@ async function viewSearch(params) {
               sortValue: (f) => LEVEL_RANK[f.level],
               cell: (f) => el("td", {}, levelSpan(f.level)),
             },
-            { key: "check", label: "Check", value: (f) => f.check, cls: "nowrap" },
+            {
+              key: "check",
+              label: "Check",
+              value: (f) => f.check,
+              cell: (f) =>
+                el(
+                  "td",
+                  { class: "nowrap" },
+                  f.check,
+                  f.ignored ? el("div", { class: "muted", title: f.ignored }, "ignored") : null,
+                ),
+            },
             { key: "name", label: "Object", value: (f) => f.name, cell: objectName },
             {
               key: "message",

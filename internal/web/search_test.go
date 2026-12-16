@@ -56,7 +56,7 @@ func searchServer(t *testing.T) http.Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return (&Server{Store: st, Now: func() time.Time { return t0 }}).Handler()
+	return (&Server{Store: st, Now: func() time.Time { return t0 }, MaxConcurrent: 2}).Handler()
 }
 
 func search(t *testing.T, h http.Handler, query string) SearchResult {
@@ -115,12 +115,22 @@ func TestSearch(t *testing.T) {
 	if len(r.Conditions) != 1 || r.Conditions[0].Name != "pg-0" || r.Conditions[0].Type != "Ready" {
 		t.Errorf("conditions: %+v", r.Conditions)
 	}
+	// By the object's name or namespace (not in the condition's text).
+	for _, q := range []string{"q=pg-0", "q=ready+pg-0", "q=unready&namespace=db"} {
+		if r := search(t, h, q); len(r.Conditions) != 1 {
+			t.Errorf("conditions %s: %+v", q, r.Conditions)
+		}
+	}
+	// The kind, case-insensitive.
+	if r := search(t, h, "q=cloudnative&kind=pod"); names(r) != "pg-0" {
+		t.Errorf("kind pod: %q", names(r))
+	}
 	// limit: the rest is truncated.
 	r = search(t, h, "q=kind&limit=1")
 	if len(r.Objects) != 1 || len(r.Truncated) == 0 || r.Truncated[0] != "objects" {
 		t.Errorf("limit: %+v %v", r.Objects, r.Truncated)
 	}
-	for _, q := range []string{"q=ab", "q=", "q=abc&limit=0"} {
+	for _, q := range []string{"q=ab", "q=", "q=a+b+c+d", `q=""""`, "q=abc&limit=0"} {
 		if rec := get(t, h, "/api/search?"+q, nil); rec.Code != http.StatusBadRequest {
 			t.Errorf("%s: %d", q, rec.Code)
 		}
@@ -153,5 +163,21 @@ func TestSnippet(t *testing.T) {
 	}
 	if got := prefilter([]string{"<backend>", "grüße", "listen"}); got != "listen" {
 		t.Errorf("prefilter: %q", got)
+	}
+}
+
+func TestSearchOneAtATime(t *testing.T) {
+	old := searchSlotWait
+	searchSlotWait = 10 * time.Millisecond
+	t.Cleanup(func() { searchSlotWait = old })
+	s := &Server{Store: testServer(t).Store}
+	h := s.Handler()
+	s.searchSlot <- struct{}{}
+	if rec := get(t, h, "/api/search?q=web", nil); rec.Code != http.StatusTooManyRequests {
+		t.Errorf("busy: %d", rec.Code)
+	}
+	<-s.searchSlot
+	if rec := get(t, h, "/api/search?q=web", nil); rec.Code != http.StatusOK {
+		t.Errorf("free: %d", rec.Code)
 	}
 }
