@@ -319,7 +319,8 @@ func (s *Server) node(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, n := range rows {
 		if n.Name == r.PathValue("name") {
-			s.writeJSON(w, n.NodeSummary)
+			// The whole row: the numbers and roles, taints, kubelet.
+			s.writeJSON(w, n)
 			return
 		}
 	}

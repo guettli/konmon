@@ -524,6 +524,16 @@ async function viewObject(args, params) {
               el("a", { href: hashFor("pods", [], new URLSearchParams({ node: o.name })) }, `${n.pods} scheduled`),
               ` of at most ${n.allocatablePods} (not counting finished Pods)`,
             ),
+            el("dt", {}, "Roles"),
+            el("dd", {}, n.roles?.length ? n.roles.join(", ") : "none"),
+            el("dt", {}, "Scheduling"),
+            el(
+              "dd",
+              {},
+              n.unschedulable ? el("span", { class: "level-WARN" }, "cordoned (unschedulable)") : "schedulable",
+              n.taints?.length ? [" · taints: ", n.taints.join(", ")] : " · no taints",
+            ),
+            n.kubelet ? [el("dt", {}, "Kubelet"), el("dd", {}, n.kubelet)] : null,
             el("dt", {}, "Reboots"),
             el(
               "dd",
