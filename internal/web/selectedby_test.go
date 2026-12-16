@@ -123,7 +123,7 @@ func TestSelectedBy(t *testing.T) {
 		t.Errorf("replicaset: %+v", r)
 	}
 	// The Rollout runs the Deployment's template; its autoscaler.
-	r, got = lines("uid-ro")
+	_, got = lines("uid-ro")
 	want = []string{
 		"HorizontalPodAutoscaler/canary: scales it (2 to 4 replicas)",
 		"NetworkPolicy/deny-all: all Pods of the namespace",
