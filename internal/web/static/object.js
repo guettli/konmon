@@ -500,6 +500,7 @@ async function viewObject(args, params) {
       : null;
   const podsBox = workloadPods(o);
   const grantsBox = o.resource === "serviceaccounts" && !o.deletedAt ? grants(uid) : null;
+  const callersBox = o.resource === "services" && !o.deletedAt ? referencedBy(uid) : null;
   const boundBox =
     ["roles.rbac.authorization.k8s.io", "clusterroles.rbac.authorization.k8s.io"].includes(o.resource) && !o.deletedAt
       ? boundBy(uid)
@@ -811,6 +812,7 @@ async function viewObject(args, params) {
     o.autoscaler ? autoscalerLine(o.autoscaler, o.namespace) : null,
     o.budget ? budgetLine(o.budget) : null,
     o.crd ? crdSummary(o.crd) : null,
+    o.apiService ? apiServiceLine(o.apiService) : null,
     o.quota ? quotaSummary(o.quota) : null,
     o.webhooks ? [el("h2", {}, `Webhooks (${o.webhooks.length})`), webhookTable(o.webhooks)] : null,
     o.limits ? [el("h2", {}, `Limits (${o.limits.length})`), limitTable(o.limits)] : null,
@@ -866,6 +868,7 @@ async function viewObject(args, params) {
       : el("p", { class: "muted" }, "No findings recorded."),
     usedByBox ? [el("h2", {}, "Used by"), usedByBox] : null,
     grantsBox ? [el("h2", {}, "Roles bound to it"), grantsBox] : null,
+    callersBox ? [el("h2", {}, "Referenced by"), callersBox] : null,
     boundBox ? [el("h2", {}, "Bound by"), boundBox] : null,
     el("h2", {}, "Related objects"),
     relatedBox,
@@ -1051,56 +1054,77 @@ function usedBy(uid) {
     .then((u) =>
       fill(
         box,
-        u.users.length
-          ? localTable(
-              [
-                { key: "kind", label: "Kind", value: (x) => x.kind, cls: "nowrap" },
-                // A StorageClass is used in all namespaces.
-                {
-                  key: "namespace",
-                  label: "Namespace",
-                  value: (x) => x.namespace || "",
-                  cell: (x) => namespaceCell(x.namespace),
-                },
-                {
-                  key: "name",
-                  label: "Name",
-                  value: (x) => x.name,
-                  cell: (x) => el("td", { class: "wrap" }, objectLink(x.uid, x.name)),
-                },
-                {
-                  key: "how",
-                  label: "How",
-                  value: (x) => [x.how.join(", "), ...(x.missing || []).map((m) => `missing ${m}`)].join("; "),
-                  sortValue: (x) => (x.missing ? "0" : "1") + x.how.join(", "),
-                  cell: (x) =>
-                    el(
-                      "td",
-                      { class: "msg" },
-                      x.how.join(", "),
-                      x.missing?.map((m) =>
-                        el(
-                          "div",
-                          {
-                            class: "level-WARN",
-                            title:
-                              "The ConfigMap has no such key: a new or restarted container does not start (CreateContainerConfigError), the volume cannot be mounted (FailedMount).",
-                          },
-                          `missing ${m}`,
-                        ),
-                      ),
-                    ),
-                },
-              ],
-              u.users,
-              "kind",
-            )
-          : el("p", { class: "muted" }, "Nothing stored references it."),
+        u.users.length ? userTable(u.users) : el("p", { class: "muted" }, "Nothing stored references it."),
         u.more ? el("p", { class: "muted" }, "The first 200.") : null,
       ),
     )
     .catch((err) => fill(box, el("p", { class: "error" }, err.message)));
   return box;
+}
+
+// referencedBy lists what calls a Service: Ingresses, webhook
+// configurations, APIServices: what breaks when it is down.
+function referencedBy(uid) {
+  const box = el("div", {}, el("p", { class: "muted" }, "Loading…"));
+  api(`/api/objects/${encodeURIComponent(uid)}/referencedby`)
+    .then((users) =>
+      fill(
+        box,
+        users.length
+          ? userTable(users)
+          : el("p", { class: "muted" }, "No stored Ingress, webhook configuration or APIService calls it."),
+      ),
+    )
+    .catch((err) => fill(box, el("p", { class: "error" }, err.message)));
+  return box;
+}
+
+// userTable: objects which reference another, and how; missing ConfigMap
+// keys marked.
+function userTable(users) {
+  return localTable(
+    [
+      { key: "kind", label: "Kind", value: (x) => x.kind, cls: "nowrap" },
+      // A StorageClass is used in all namespaces.
+      {
+        key: "namespace",
+        label: "Namespace",
+        value: (x) => x.namespace || "",
+        cell: (x) => namespaceCell(x.namespace),
+      },
+      {
+        key: "name",
+        label: "Name",
+        value: (x) => x.name,
+        cell: (x) => el("td", { class: "wrap" }, objectLink(x.uid, x.name)),
+      },
+      {
+        key: "how",
+        label: "How",
+        value: (x) => [x.how.join(", "), ...(x.missing || []).map((m) => `missing ${m}`)].join("; "),
+        sortValue: (x) => (x.missing ? "0" : "1") + x.how.join(", "),
+        cell: (x) =>
+          el(
+            "td",
+            { class: "msg" },
+            x.how.join(", "),
+            x.missing?.map((m) =>
+              el(
+                "div",
+                {
+                  class: "level-WARN",
+                  title:
+                    "The ConfigMap has no such key: a new or restarted container does not start (CreateContainerConfigError), the volume cannot be mounted (FailedMount).",
+                },
+                `missing ${m}`,
+              ),
+            ),
+          ),
+      },
+    ],
+    users,
+    "kind",
+  );
 }
 
 // workloadLine: a Deployment, StatefulSet or DaemonSet in one line, what
@@ -1818,4 +1842,25 @@ function webhookTable(hooks) {
         "",
       )
     : el("p", { class: "muted" }, "No webhooks.");
+}
+
+// apiServiceLine: an APIService in one line: the group/version it serves,
+// locally or by a Service (linked). Available is in "Conditions now".
+function apiServiceLine(a) {
+  return el(
+    "div",
+    { class: "workload-line" },
+    el(
+      "p",
+      {},
+      `Serves ${a.groupVersion} `,
+      a.service
+        ? [
+            "by the Service ",
+            objectLink(a.serviceUid, a.service),
+            a.serviceUid ? "" : el("span", { class: "muted" }, " (not stored)"),
+          ]
+        : "locally (the API server itself)",
+    ),
+  );
 }
