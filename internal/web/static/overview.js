@@ -23,6 +23,37 @@ async function viewOverview() {
     el(
       "div",
       { class: "cards" },
+      // In an incident: where things happen now, first.
+      o.hot?.length
+        ? card(
+            "Busy namespaces (last hour)",
+            "#/namespaces",
+            el(
+              "ul",
+              { class: "plain" },
+              o.hot.map((h) =>
+                el(
+                  "li",
+                  {},
+                  h.namespace
+                    ? el(
+                        "a",
+                        { href: hashFor("namespace", [h.namespace], new URLSearchParams({ since: "1h" })) },
+                        h.namespace,
+                      )
+                    : el("span", { class: "muted" }, "cluster-scoped"),
+                  h.opened
+                    ? el("span", { class: "level-WARN" }, ` ${h.opened} finding${h.opened === 1 ? "" : "s"} opened`)
+                    : "",
+                  h.opened && h.terminated ? "," : "",
+                  h.terminated
+                    ? ` ${h.terminated} Pod${h.terminated === 1 ? "" : "s"} with a container terminated`
+                    : "",
+                ),
+              ),
+            ),
+          )
+        : null,
       card(
         "Findings",
         "#/findings",

@@ -1220,6 +1220,16 @@ func (s *Store) NodeBoots(ctx context.Context) (map[string][]NodeBoot, error) {
 
 // FindingsSince returns the findings which are open, or were open at or
 // after since (resolved since then), ordered by first_seen.
+// FindingsOpenedSince returns the findings first seen at or after since,
+// open or resolved.
+func (s *Store) FindingsOpenedSince(ctx context.Context, since time.Time) ([]FindingRow, error) {
+	rows, err := s.db.QueryContext(ctx, findingSelect+" WHERE first_seen >= ? ORDER BY first_seen, id", ms(since))
+	if err != nil {
+		return nil, fmt.Errorf("read findings: %w", err)
+	}
+	return scanFindings(rows)
+}
+
 func (s *Store) FindingsSince(ctx context.Context, since time.Time) ([]FindingRow, error) {
 	rows, err := s.db.QueryContext(ctx, findingSelect+
 		" WHERE resolved_at IS NULL OR resolved_at >= ? ORDER BY first_seen, id", ms(since))

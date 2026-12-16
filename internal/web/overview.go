@@ -2,6 +2,7 @@ package web
 
 import (
 	"cmp"
+	"context"
 	"net/http"
 	"os"
 	"slices"
@@ -40,6 +41,10 @@ type overview struct {
 	FullVolumes []Volume `json:"fullVolumes"`
 	VolumeNote  string   `json:"volumeNote,omitempty"`
 
+	// Hot: the namespaces where findings (WARN and above, not ignored)
+	// opened or containers terminated in the last hour, the busiest first.
+	Hot []hotNamespace `json:"hot"`
+
 	Changes1h  int `json:"changes1h"`
 	Changes24h int `json:"changes24h"`
 
@@ -48,6 +53,12 @@ type overview struct {
 	Coverage []coverage `json:"coverage"`
 	// DBBytes: the size of the database file (0 if not known).
 	DBBytes int64 `json:"dbBytes,omitempty"`
+}
+
+type hotNamespace struct {
+	Namespace  string `json:"namespace"`
+	Opened     int    `json:"opened"`
+	Terminated int    `json:"terminated"`
 }
 
 type coverage struct {
@@ -130,6 +141,10 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	o.PodProblemCount = len(o.PodProblems)
+	if o.Hot, err = s.hotNamespaces(ctx, now, pods); err != nil {
+		s.fail(w, err)
+		return
+	}
 	oldJob := func(p Pod) int {
 		if p.Phase == "Failed" && (strings.HasPrefix(p.Owner, "Job/") || strings.HasPrefix(p.Owner, "CronJob/")) {
 			return 1
@@ -192,4 +207,52 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 // podHealthy: running with all containers ready, or completed.
 func podHealthy(p Pod) bool {
 	return p.Status == "Running" && p.Ready == p.Containers || p.Status == "Completed"
+}
+
+// hotNamespaces: per namespace the findings (WARN and above, not ignored)
+// opened and the Pods with a container terminated (not by a reboot) in
+// the hour before now; the busiest first, at most maxListed.
+func (s *Server) hotNamespaces(ctx context.Context, now time.Time, pods []Pod) ([]hotNamespace, error) {
+	from := now.Add(-time.Hour)
+	rows, err := s.Store.FindingsOpenedSince(ctx, from)
+	if err != nil {
+		return nil, err
+	}
+	byNS := map[string]*hotNamespace{}
+	get := func(ns string) *hotNamespace {
+		h := byNS[ns]
+		if h == nil {
+			h = &hotNamespace{Namespace: ns}
+			byNS[ns] = h
+		}
+		return h
+	}
+	for i := range rows {
+		f := &rows[i]
+		// As on the namespace page: by level (an info condition which is
+		// Unknown counts), ignore rules as of now.
+		if f.Finding.Level() == "INFO" {
+			continue
+		}
+		if s.Config != nil && s.Config.Ignored(&f.Finding, now) != nil {
+			continue
+		}
+		get(f.Finding.Namespace).Opened++
+	}
+	for _, p := range pods {
+		if !p.LastTerminatedAt.IsZero() && !p.LastTerminatedAt.Before(from) && !p.ByReboot {
+			get(p.Namespace).Terminated++
+		}
+	}
+	hot := make([]hotNamespace, 0, len(byNS))
+	for _, h := range byNS {
+		hot = append(hot, *h)
+	}
+	slices.SortFunc(hot, func(a, b hotNamespace) int {
+		return cmp.Or(cmp.Compare(b.Opened+b.Terminated, a.Opened+a.Terminated), cmp.Compare(a.Namespace, b.Namespace))
+	})
+	if len(hot) > maxListed {
+		hot = hot[:maxListed]
+	}
+	return hot, nil
 }
