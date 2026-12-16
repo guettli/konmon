@@ -565,6 +565,13 @@ kbd {
   .cards {
     grid-template-columns: 1fr;
   }
+  /* Long terms (a list of kinds) above their text, not beside it. */
+  dl.help {
+    grid-template-columns: 1fr;
+  }
+  dl.help dd {
+    margin-bottom: 6px;
+  }
 }
 .toc {
   display: flex;

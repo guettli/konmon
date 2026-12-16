@@ -63,6 +63,7 @@ const helpObjects = [
   ["Ingress", "Its rules with the Service and port of each, a missing one marked."],
   ["PersistentVolumeClaim, PersistentVolume", "Phase, the bound volume or claim, size; the usage chart."],
   ["ConfigMap, Secret, PVC, ServiceAccount", "Used by: the workloads which reference it."],
+  ["StorageClass", "Used by: its PVCs and PVs in all namespaces."],
   ["Node", "Requests against allocatable, reboots, its Pods."],
 ];
 
