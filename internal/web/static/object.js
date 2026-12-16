@@ -225,7 +225,7 @@ function rollouts(o) {
                 ),
               ),
             )
-          : el("p", { class: "muted" }, "No ReplicaSet of it is stored."),
+          : el("p", { class: "muted" }, "No ReplicaSets stored for this Deployment."),
       );
     })
     .catch((err) => fill(box, el("h2", {}, "Rollouts"), el("p", { class: "error" }, err.message)));
@@ -338,7 +338,7 @@ function workloadPods(o) {
               pods,
               "name",
             )
-          : el("p", { class: "muted" }, "No Pod stored."),
+          : el("p", { class: "muted" }, "No Pods stored."),
         el("h2", {}, `Open findings of it and its Pods (${mine.length})`),
         mine.length
           ? localTable(
@@ -362,7 +362,7 @@ function workloadPods(o) {
               mine,
               "level",
             )
-          : el("p", { class: "muted" }, "None."),
+          : el("p", { class: "muted" }, "No open findings."),
         kind
           ? [
               el("h2", {}, "Resources"),
@@ -406,7 +406,11 @@ function workloadPods(o) {
                     containers,
                     "container",
                   )
-                : el("p", { class: "muted" }, "No usage recorded (konmon run samples the metrics API)."),
+                : el(
+                    "p",
+                    { class: "muted" },
+                    "No usage recorded: konmon run samples the metrics API (metrics-server) every --usage-interval.",
+                  ),
               containers.map((c) => usageCharts(c)),
             ]
           : null,
@@ -468,7 +472,7 @@ async function viewObject(args, params) {
               {},
               n.reboots.length
                 ? n.reboots.map((t, i) => [i ? ", " : "", el("span", { title: t }, ago(t))])
-                : "none seen by konmon",
+                : "none seen by konmon run",
             ),
           ),
           nodePodsBox,
@@ -577,8 +581,8 @@ async function viewObject(args, params) {
               ),
             ),
           )
-        : el("p", { class: "muted" }, "Nothing recorded."),
-      rows.length > 500 ? el("p", { class: "muted" }, `The newest 500 of ${rows.length} events.`) : null,
+        : el("p", { class: "muted" }, "No timeline entries of the ticked kinds."),
+      rows.length > 500 ? el("p", { class: "muted" }, `The newest 500 of ${rows.length} entries.`) : null,
       o.revisionCount > o.revisions.length && o.revisions.length
         ? el(
             "p",
@@ -666,7 +670,7 @@ async function viewObject(args, params) {
                 ? `What changed until it was deleted (${new Date(r.deletedAt).toLocaleString()})`
                 : "What changed since then",
             ),
-            r.diff ? diffPre(r.diff) : el("p", { class: "muted" }, "Nothing besides metadata."),
+            r.diff ? diffPre(r.diff) : el("p", { class: "muted" }, "No change besides metadata."),
             el("details", {}, el("summary", {}, "Full YAML then"), el("pre", {}, r.yaml)),
           );
         } catch (err) {
@@ -749,7 +753,7 @@ async function viewObject(args, params) {
           findingRows,
           "level",
         )
-      : el("p", { class: "muted" }, "None recorded."),
+      : el("p", { class: "muted" }, "No findings recorded."),
     el("h2", {}, "Related objects"),
     relatedBox,
     el("h2", {}, "Timeline"),
@@ -774,7 +778,7 @@ async function viewObject(args, params) {
       : el(
           "p",
           { class: "muted" },
-          "None stored: the type is in --no-revisions-for, or they are older than --retention.",
+          "No revisions stored: the type is in --no-revisions-for, or they are older than --retention.",
         ),
     revBox,
     el(
@@ -840,7 +844,7 @@ function tableOfContents(toc) {
 // nodePods: the Pods on a Node, those with problems first, then by the
 // memory they request: what runs there, and what takes the room.
 function nodePods(pods) {
-  if (!pods.length) return el("p", { class: "muted" }, "No Pods on this Node.");
+  if (!pods.length) return el("p", { class: "muted" }, "No Pods stored on this Node.");
   const healthy = podHealthy;
   const rows = pods.map((p) => ({ ...p, _problem: healthy(p) ? 0 : 1, _class: healthy(p) ? "" : "problem" }));
   return el(

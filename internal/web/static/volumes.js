@@ -154,7 +154,7 @@ async function viewVolumes(params) {
       el(
         "p",
         { class: "muted" },
-        "The usage of the volumes of PersistentVolumeClaims from the kubelets, as konmon run stored it (hourly); the growth is a line through the samples of the last 3 days, full at is when no byte is free at that growth (only for steady growth).",
+        "The usage of the volumes of PersistentVolumeClaims from the kubelets, as konmon run read them (every --volume-stats-interval, kept per hour); the growth is a line through the samples of the last 3 days, full at is when no byte is free at that growth (only for steady growth).",
       ),
       data.note
         ? el(
