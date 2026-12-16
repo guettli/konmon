@@ -91,7 +91,7 @@ func (s *Server) bindingInfo(ctx context.Context, resource, namespace string, da
 	if err != nil {
 		return nil, err
 	}
-	subjects, err := s.subjectsOf(ctx, namespace, b.Subjects)
+	subjects, err := s.subjectsOf(ctx, namespace, b.Subjects, map[string]string{})
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +100,9 @@ func (s *Server) bindingInfo(ctx context.Context, resource, namespace string, da
 
 // subjectsOf: the subjects of a binding in namespace ("" for a
 // ClusterRoleBinding), the stored ServiceAccounts linked.
-func (s *Server) subjectsOf(ctx context.Context, namespace string, subjects []rbacv1.Subject) ([]Subject, error) {
+// accounts remembers the UIDs of the ServiceAccounts looked up ("" not
+// stored), by namespace/name.
+func (s *Server) subjectsOf(ctx context.Context, namespace string, subjects []rbacv1.Subject, accounts map[string]string) ([]Subject, error) {
 	result := []Subject{}
 	for _, sub := range subjects {
 		x := Subject{Kind: sub.Kind, Namespace: sub.Namespace, Name: sub.Name}
@@ -108,13 +110,19 @@ func (s *Server) subjectsOf(ctx context.Context, namespace string, subjects []rb
 			if x.Namespace == "" {
 				x.Namespace = namespace // a RoleBinding's own
 			}
-			row, _, err := s.Store.LiveObject(ctx, schema.GroupResource{Resource: "serviceaccounts"}, x.Namespace, x.Name)
-			if err != nil {
-				return nil, err
+			key := x.Namespace + "/" + x.Name
+			uid, ok := accounts[key]
+			if !ok {
+				row, _, err := s.Store.LiveObject(ctx, schema.GroupResource{Resource: "serviceaccounts"}, x.Namespace, x.Name)
+				if err != nil {
+					return nil, err
+				}
+				if row != nil {
+					uid = row.UID
+				}
+				accounts[key] = uid
 			}
-			if row != nil {
-				x.UID = row.UID
-			}
+			x.UID = uid
 		}
 		result = append(result, x)
 	}
@@ -147,7 +155,7 @@ func (s *Server) boundBy(w http.ResponseWriter, r *http.Request) {
 	}
 	res := boundBy{Bindings: []Binder{}, AggregatedInto: []RoleRef{}}
 	gr := schema.GroupResource{Group: self.GVR.Group, Resource: self.GVR.Resource}
-	if gr != roleResource && gr != clusterRoleResource {
+	if gr != roleResource && gr != clusterRoleResource || !self.DeletedAt.IsZero() {
 		s.writeJSON(w, res)
 		return
 	}
@@ -164,12 +172,13 @@ func (s *Server) boundBy(w http.ResponseWriter, r *http.Request) {
 		subjects []rbacv1.Subject
 	}
 	var matches []match
+	// A Role is granted only by RoleBindings of its namespace.
+	namespace := ""
+	if kind == "Role" {
+		namespace = self.Namespace
+	}
 	for _, b := range scan {
-		err := s.Store.LiveObjectsOf(ctx, b, func(row store.ObjectRow, data []byte) error {
-			// A Role is granted only by RoleBindings of its namespace.
-			if kind == "Role" && row.Namespace != self.Namespace {
-				return nil
-			}
+		err := s.Store.LiveObjectsIn(ctx, b, namespace, func(row store.ObjectRow, data []byte) error {
 			// Not decodable: no roleRef, no match.
 			var rb rbacv1.RoleBinding
 			_ = json.Unmarshal(data, &rb)
@@ -183,8 +192,9 @@ func (s *Server) boundBy(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	accounts := map[string]string{}
 	for _, m := range matches {
-		subjects, err := s.subjectsOf(ctx, m.row.Namespace, m.subjects)
+		subjects, err := s.subjectsOf(ctx, m.row.Namespace, m.subjects, accounts)
 		if err != nil {
 			s.fail(w, err)
 			return
@@ -255,7 +265,8 @@ func (s *Server) bindings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	grants := []Grant{}
-	if self.GVR.Group != "" || self.GVR.Resource != "serviceaccounts" {
+	// A deleted one: live bindings of its name are of a newer one.
+	if self.GVR.Group != "" || self.GVR.Resource != "serviceaccounts" || !self.DeletedAt.IsZero() {
 		s.writeJSON(w, grants)
 		return
 	}

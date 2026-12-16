@@ -156,7 +156,7 @@ func TestRoleOfNotStored(t *testing.T) {
 	}
 }
 
-// Two ServiceAccount pages at once with konmon run's pool of two
+// ServiceAccount and ClusterRole pages at once with konmon run's pool of two
 // connections: no query waits inside a scan for another connection.
 func TestBindingsPool(t *testing.T) {
 	ctx := context.Background()
@@ -169,6 +169,10 @@ func TestBindingsPool(t *testing.T) {
 	err = st.Update(ctx, func(tx *store.Tx) error {
 		sa := store.ObjectRef{GVR: schema.GroupVersionResource{Version: "v1", Resource: "serviceaccounts"}, Kind: "ServiceAccount", Namespace: "shop", Name: "app", UID: "uid-sa"}
 		if _, err := tx.UpsertObject(sa, "1", "h", []byte(`{}`), false, t0); err != nil {
+			return err
+		}
+		cr := store.ObjectRef{GVR: schema.GroupVersionResource{Group: rbacv1.GroupName, Version: "v1", Resource: "clusterroles"}, Kind: "ClusterRole", Name: "r", UID: "uid-r"}
+		if _, err := tx.UpsertObject(cr, "1", "h", []byte(`{}`), false, t0); err != nil {
 			return err
 		}
 		for i := range 50 {
@@ -191,7 +195,7 @@ func TestBindingsPool(t *testing.T) {
 	defer func() { _ = live.Close() }()
 	h := (&Server{Store: live}).Handler()
 	done := make(chan struct{})
-	counts := make(chan int, 4)
+	counts := make(chan int, 8)
 	go func() {
 		var wg sync.WaitGroup
 		for range 4 {
@@ -203,6 +207,14 @@ func TestBindingsPool(t *testing.T) {
 				_ = json.Unmarshal(rec.Body.Bytes(), &grants)
 				counts <- len(grants)
 			})
+			wg.Go(func() {
+				req := httptest.NewRequestWithContext(ctx, http.MethodGet, "http://localhost:8090/api/objects/uid-r/boundby", nil)
+				rec := httptest.NewRecorder()
+				h.ServeHTTP(rec, req)
+				var b boundBy
+				_ = json.Unmarshal(rec.Body.Bytes(), &b)
+				counts <- len(b.Bindings)
+			})
 		}
 		wg.Wait()
 		close(done)
@@ -212,7 +224,7 @@ func TestBindingsPool(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("deadlock")
 	}
-	for range 4 {
+	for range 8 {
 		if n := <-counts; n != 50 {
 			t.Errorf("got %d grants", n)
 		}
@@ -244,7 +256,9 @@ func TestBoundBy(t *testing.T) {
 		// A RoleBinding to a ClusterRole of the same name: not the Role.
 		{rbac("rolebindings"), "RoleBinding", "shop", "cluster-read", "uid-rb3", `{"roleRef":{"kind":"ClusterRole","name":"reader"},"subjects":[]}`},
 		{rbac("rolebindings"), "RoleBinding", "shop", "extra", "uid-rb4", `{"roleRef":{"kind":"ClusterRole","name":"view-extra"},"subjects":[{"kind":"Group","name":"devs"}]}`},
-		{rbac("clusterrolebindings"), "ClusterRoleBinding", "", "extra-all", "uid-crb", `{"roleRef":{"kind":"ClusterRole","name":"view-extra"},"subjects":[{"kind":"ServiceAccount","namespace":"shop","name":"app"}]}`},
+		{rbac("clusterrolebindings"), "ClusterRoleBinding", "", "extra-all", "uid-crb", `{"roleRef":{"kind":"ClusterRole","name":"view-extra"},"subjects":[{"kind":"ServiceAccount","namespace":"shop","name":"app"},{"kind":"ServiceAccount","namespace":"shop","name":"gone"}]}`},
+		// A RoleBinding in another namespace grants the ClusterRole there.
+		{rbac("rolebindings"), "RoleBinding", "other", "extra", "uid-rb5", `{"roleRef":{"kind":"ClusterRole","name":"view-extra"},"subjects":[{"kind":"ServiceAccount","name":"app"}]}`},
 	}
 	err = st.Update(ctx, func(tx *store.Tx) error {
 		for _, o := range objects {
@@ -280,7 +294,7 @@ func TestBoundBy(t *testing.T) {
 	}
 	var extra boundBy
 	get(t, h, "/api/objects/uid-extra/boundby", &extra)
-	want := []string{"shop/extra Group:/devs:", "/extra-all ServiceAccount:shop/app:uid-sa", "into view:uid-view"}
+	want := []string{"other/extra ServiceAccount:other/app:", "shop/extra Group:/devs:", "/extra-all ServiceAccount:shop/app:uid-sa,ServiceAccount:shop/gone:", "into view:uid-view"}
 	if got := names(extra); !slices.Equal(got, want) {
 		t.Errorf("clusterrole: %q", got)
 	}
@@ -289,11 +303,31 @@ func TestBoundBy(t *testing.T) {
 	if len(none.Bindings) != 0 || len(none.AggregatedInto) != 0 {
 		t.Errorf("sa: %+v", none)
 	}
+	// A deleted Role: the live bindings of its name are of a newer one.
+	err = st.Update(ctx, func(tx *store.Tx) error {
+		return tx.MarkDeleted("uid-role", t0.Add(time.Minute))
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var deleted boundBy
+	get(t, h, "/api/objects/uid-role/boundby", &deleted)
+	if len(deleted.Bindings) != 0 {
+		t.Errorf("deleted: %+v", deleted)
+	}
 }
 
 func TestAggregates(t *testing.T) {
 	rule := &rbacv1.AggregationRule{ClusterRoleSelectors: []metav1.LabelSelector{{MatchLabels: map[string]string{"a": "1"}}, {MatchLabels: map[string]string{"b": "1"}}}}
 	if !aggregates(rule, map[string]string{"b": "1"}) || aggregates(rule, map[string]string{"c": "1"}) || aggregates(nil, map[string]string{"a": "1"}) {
 		t.Error("selectors")
+	}
+	// An empty selector selects all, as the controller lists with it.
+	if !aggregates(&rbacv1.AggregationRule{ClusterRoleSelectors: []metav1.LabelSelector{{}}}, nil) {
+		t.Error("empty")
+	}
+	exprs := &rbacv1.AggregationRule{ClusterRoleSelectors: []metav1.LabelSelector{{MatchExpressions: []metav1.LabelSelectorRequirement{{Key: "tier", Operator: metav1.LabelSelectorOpIn, Values: []string{"a", "b"}}}}}}
+	if !aggregates(exprs, map[string]string{"tier": "b"}) || aggregates(exprs, map[string]string{"tier": "c"}) {
+		t.Error("expressions")
 	}
 }

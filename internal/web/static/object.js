@@ -1578,7 +1578,7 @@ function subjectList(subjects) {
   return subjects.flatMap((x, i) => [
     i ? ", " : "",
     x.kind === "ServiceAccount"
-      ? objectLink(x.uid, `${x.namespace}/${x.name}`)
+      ? ["ServiceAccount ", objectLink(x.uid, `${x.namespace}/${x.name}`)]
       : `${x.kind} ${x.namespace ? `${x.namespace}/` : ""}${x.name}`,
   ]);
 }
