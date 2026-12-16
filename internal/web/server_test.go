@@ -1069,3 +1069,19 @@ func TestFindingsSearch(t *testing.T) {
 		t.Errorf("limit: %+v", resp.Findings)
 	}
 }
+
+func TestSparks(t *testing.T) {
+	since := t0
+	now := t0.Add(42 * 4 * time.Hour)
+	k := usage.Key{Namespace: "shop", Kind: "Deployment", Workload: "web", Container: "app"}
+	buckets := []usage.Bucket{
+		{Key: k, Start: t0, Samples: 2, CPUSum: 0.5, MemMax: 3 << 20},                  // bin 0: 0.25 cores
+		{Key: k, Start: t0.Add(time.Hour), Samples: 1, CPUSum: 0.75, MemMax: 5 << 20},  // bin 0 too
+		{Key: k, Start: t0.Add(41*4*time.Hour + time.Hour), Samples: 1, CPUSum: 0.002}, // the last bin
+		{Key: k, Start: now, Samples: 1, CPUSum: 9},                                    // after the window
+	}
+	sp := sparks(buckets, since, now)[k]
+	if sp == nil || len(sp.CPU) != sparkBins || sp.CPU[0] != 500 || sp.Memory[0] != 5 || sp.CPU[1] != -1 || sp.CPU[41] != 2 {
+		t.Errorf("got %+v", sp)
+	}
+}

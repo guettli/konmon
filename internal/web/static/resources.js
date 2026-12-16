@@ -22,7 +22,9 @@ async function viewResources(params) {
   const token = routing;
   const since = params.get("since") || "168h",
     minHours = params.get("minHours") || "24";
-  const data = await api(`/api/usage?since=${encodeURIComponent(since)}&minHours=${encodeURIComponent(minHours)}`);
+  const data = await api(
+    `/api/usage?since=${encodeURIComponent(since)}&minHours=${encodeURIComponent(minHours)}&spark=1`,
+  );
   if (token !== routing) return;
   const all = data.containers.map((c) => ({
     ...c,
@@ -172,7 +174,19 @@ async function viewResources(params) {
         key: "cpuUse",
         label: "CPU p95 / max",
         value: (c) => c.cpuPercentile,
-        cell: (c) => el("td", { class: "nowrap" }, `${cores(c.cpuPercentile)} / ${cores(c.cpuMax)}`),
+        cell: (c) =>
+          el(
+            "td",
+            { class: "nowrap" },
+            `${cores(c.cpuPercentile)} / ${cores(c.cpuMax)}`,
+            c.spark
+              ? sparkline(
+                  c.spark.cpu.map((m) => (m < 0 ? -1 : m / 1000)),
+                  c.cpuRequestCores,
+                  "CPU",
+                )
+              : null,
+          ),
       },
       { key: "cpuSug", label: "→ CPU", value: (c) => c.suggestCpuCores, cell: (c) => el("td", {}, c.suggestCpu || "") },
       {
@@ -186,7 +200,19 @@ async function viewResources(params) {
         key: "memUse",
         label: "Memory peak",
         value: (c) => c.memoryPeak,
-        cell: (c) => el("td", {}, bytes(c.memoryPeak)),
+        cell: (c) =>
+          el(
+            "td",
+            {},
+            bytes(c.memoryPeak),
+            c.spark
+              ? sparkline(
+                  c.spark.memory.map((m) => (m < 0 ? -1 : m * 1048576)),
+                  c.memoryRequestBytes,
+                  "memory",
+                )
+              : null,
+          ),
       },
       {
         key: "memSug",

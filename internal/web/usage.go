@@ -3,6 +3,7 @@ package web
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"slices"
 	"strconv"
@@ -55,6 +56,63 @@ type ContainerUsage struct {
 	// Template: the workload whose pod template holds the container, if
 	// not the workload itself (a Rollout with workloadRef).
 	Template string `json:"template,omitempty"`
+	// Spark (with ?spark=1): the use over the window in sparkBins steps,
+	// CPU the average (millicores), memory the highest (MiB); -1: no data.
+	// Whole numbers: 4000 containers would be MBs of long floats.
+	Spark *Spark `json:"spark,omitempty"`
+}
+
+// Spark is a small series of the use of a container.
+type Spark struct {
+	CPU    []int64 `json:"cpu"`
+	Memory []int64 `json:"memory"`
+}
+
+// sparkBins is the number of points of a Spark: 4 hours each over 7 days.
+const sparkBins = 42
+
+// sparks: per container (namespace/kind/workload/container) the Spark of
+// buckets from since to now.
+func sparks(buckets []usage.Bucket, since, now time.Time) map[usage.Key]*Spark {
+	type bin struct {
+		cpu float64
+		n   int
+		mem int64
+	}
+	step := now.Sub(since) / sparkBins
+	if step <= 0 {
+		return nil
+	}
+	bins := map[usage.Key]*[sparkBins]bin{}
+	for _, b := range buckets {
+		if b.Samples == 0 {
+			continue
+		}
+		i := int(b.Start.Sub(since) / step)
+		if i < 0 || i >= sparkBins {
+			continue
+		}
+		bs := bins[b.Key]
+		if bs == nil {
+			bs = &[sparkBins]bin{}
+			bins[b.Key] = bs
+		}
+		bs[i].cpu += b.CPUSum / float64(b.Samples)
+		bs[i].n++
+		bs[i].mem = max(bs[i].mem, b.MemMax)
+	}
+	result := make(map[usage.Key]*Spark, len(bins))
+	for k, bs := range bins {
+		sp := &Spark{CPU: make([]int64, sparkBins), Memory: make([]int64, sparkBins)}
+		for i, b := range bs {
+			sp.CPU[i], sp.Memory[i] = -1, -1
+			if b.n > 0 {
+				sp.CPU[i], sp.Memory[i] = int64(math.Round(b.cpu/float64(b.n)*1000)), int64(math.Ceil(float64(b.mem)/(1<<20)))
+			}
+		}
+		result[k] = sp
+	}
+	return result
 }
 
 // usageReport serves the recorded usage: ?since= (a duration, default
@@ -98,6 +156,10 @@ func (s *Server) usageReport(w http.ResponseWriter, r *http.Request) {
 		templateName string
 	}
 	workloads := map[string]*workload{}
+	var sparkOf map[usage.Key]*Spark
+	if v.Get("spark") == "1" {
+		sparkOf = sparks(buckets, since, now)
+	}
 	result := []ContainerUsage{}
 	for _, st := range usage.Summarize(buckets, usage.Rule{CPUPercentile: 95, MemoryHeadroom: 0.15}) {
 		hours := float64(st.Buckets)
@@ -113,6 +175,7 @@ func (s *Server) usageReport(w http.ResponseWriter, r *http.Request) {
 			CPUPercentile: st.CPUPct, CPUMax: st.CPUMax, MemoryPeak: st.MemPeak,
 			CPURequestCores: -1, MemoryRequestBytes: -1, SuggestCPUCores: -1, SuggestMemoryBytes: -1,
 			CPULimitCores: -1, MemoryLimitBytes: -1,
+			Spark: sparkOf[st.Key],
 		}
 		key := st.Namespace + "/" + st.Kind + "/" + st.Workload
 		wl, ok := workloads[key]
