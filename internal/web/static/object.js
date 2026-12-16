@@ -480,9 +480,14 @@ async function viewObject(args, params) {
   const findingRows = o.findings.map((f) => ({ ...f, _class: f.resolved ? "resolved" : "" }));
   const relatedBox = el("div", {}, el("p", { class: "muted" }, "Loading…"));
   const usedByBox =
-    ["configmaps", "secrets", "persistentvolumeclaims", "serviceaccounts", "storageclasses.storage.k8s.io"].includes(
-      o.resource,
-    ) && !o.deletedAt
+    [
+      "configmaps",
+      "secrets",
+      "persistentvolumeclaims",
+      "serviceaccounts",
+      "storageclasses.storage.k8s.io",
+      "priorityclasses.scheduling.k8s.io",
+    ].includes(o.resource) && !o.deletedAt
       ? usedBy(uid)
       : null;
   const podsBox = workloadPods(o);

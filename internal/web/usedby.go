@@ -88,6 +88,15 @@ func (s *Server) usedBy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res := usedBy{Users: []User{}}
+	if self.GVR.Group == "scheduling.k8s.io" && self.GVR.Resource == "priorityclasses" {
+		res.Supported = true
+		if res.Users, res.More, err = s.priorityUsers(ctx, self.Name); err != nil {
+			s.fail(w, err)
+			return
+		}
+		s.writeJSON(w, res)
+		return
+	}
 	if self.GVR.Group == "storage.k8s.io" && self.GVR.Resource == "storageclasses" {
 		res.Supported = true
 		if res.Users, res.More, err = s.classUsers(ctx, self.Name); err != nil {
@@ -362,6 +371,53 @@ func (s *Server) classUsers(ctx context.Context, class string) ([]User, bool, er
 				return errEnough
 			}
 			users = append(users, User{Object: toObject(&row), How: []string{"storageClassName"}})
+			return nil
+		})
+		if errors.Is(err, errEnough) {
+			return users, true, nil
+		}
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	return users, false, nil
+}
+
+// priorityUsers: the workloads (all namespaces; Pods and the ReplicaSets
+// and Jobs a listed workload controls through it) whose Pods run with a
+// PriorityClass.
+func (s *Server) priorityUsers(ctx context.Context, class string) ([]User, bool, error) {
+	users := []User{}
+	quick := []byte(`"priorityClassName":"` + class + `"`)
+	for _, tr := range podTemplateResources {
+		err := s.Store.LiveObjectsOf(ctx, tr.gr, func(row store.ObjectRow, data []byte) error {
+			if !bytes.Contains(data, quick) {
+				return nil
+			}
+			var obj struct {
+				Metadata struct {
+					OwnerReferences []struct {
+						Kind       string `json:"kind"`
+						Controller bool   `json:"controller"`
+					} `json:"ownerReferences"`
+				} `json:"metadata"`
+				Spec json.RawMessage `json:"spec"`
+			}
+			// Not decodable: not listed.
+			_ = json.Unmarshal(data, &obj)
+			for _, ref := range obj.Metadata.OwnerReferences {
+				if ref.Controller && listedKinds[ref.Kind] {
+					return nil
+				}
+			}
+			spec, _ := tr.template(obj.Spec)
+			if spec == nil || spec.PriorityClassName != class {
+				return nil
+			}
+			if len(users) == maxUsers {
+				return errEnough
+			}
+			users = append(users, User{Object: toObject(&row), How: []string{"priorityClassName"}})
 			return nil
 		})
 		if errors.Is(err, errEnough) {

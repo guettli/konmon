@@ -104,3 +104,34 @@ func TestClassUsers(t *testing.T) {
 		t.Errorf("got %v %v %v", names, more, err)
 	}
 }
+
+func TestPriorityUsers(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "konmon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	deploy := func(name, class string) (store.ObjectRef, string) {
+		return store.ObjectRef{GVR: schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}, Kind: "Deployment", Namespace: "ns", Name: name, UID: "uid-" + name},
+			`{"spec":{"template":{"spec":{"priorityClassName":"` + class + `"}}}}`
+	}
+	err = st.Update(ctx, func(tx *store.Tx) error {
+		for _, d := range [][2]string{{"a", "high"}, {"b", "low"}, {"c", "higher"}} {
+			ref, data := deploy(d[0], d[1])
+			if _, err := tx.UpsertObject(ref, "1", "h", []byte(data), false, t0); err != nil {
+				return err
+			}
+		}
+		// A Pod of a ReplicaSet: listed through its workload, not itself.
+		pod := store.ObjectRef{GVR: schema.GroupVersionResource{Version: "v1", Resource: "pods"}, Kind: "Pod", Namespace: "ns", Name: "a-1", UID: "uid-a-1"}
+		_, err := tx.UpsertObject(pod, "1", "h", []byte(`{"metadata":{"ownerReferences":[{"kind":"ReplicaSet","controller":true}]},"spec":{"priorityClassName":"high"}}`), false, t0)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	users, _, err := (&Server{Store: st}).priorityUsers(ctx, "high")
+	if err != nil || len(users) != 1 || users[0].Name != "a" {
+		t.Errorf("got %+v %v", users, err)
+	}
+}
