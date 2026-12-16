@@ -737,3 +737,41 @@ func (s *Server) volumeClaim(ctx context.Context, resource string, data []byte) 
 	}
 	return nil, nil
 }
+
+// PodInfo is a Pod in one line, like kubectl get pod -o wide.
+type PodInfo struct {
+	Phase    string    `json:"phase"`
+	Node     string    `json:"node,omitempty"`
+	NodeUID  string    `json:"nodeUid,omitempty"`
+	IP       string    `json:"ip,omitempty"`
+	QOSClass string    `json:"qosClass,omitempty"`
+	Priority string    `json:"priority,omitempty"`
+	Started  time.Time `json:"started,omitzero"`
+	// Reason and Message of the Pod status (Evicted: "The node was low on
+	// resource: memory").
+	Reason  string `json:"reason,omitempty"`
+	Message string `json:"message,omitempty"`
+}
+
+// podInfo summarizes a stored Pod.
+func (s *Server) podInfo(ctx context.Context, data []byte) (*PodInfo, error) {
+	var p corev1.Pod
+	_ = json.Unmarshal(data, &p)
+	pi := &PodInfo{
+		Phase: string(p.Status.Phase), Node: p.Spec.NodeName, IP: p.Status.PodIP, QOSClass: string(p.Status.QOSClass),
+		Priority: p.Spec.PriorityClassName, Reason: p.Status.Reason, Message: p.Status.Message,
+	}
+	if p.Status.StartTime != nil {
+		pi.Started = p.Status.StartTime.Time
+	}
+	if pi.Node != "" {
+		row, _, err := s.Store.LiveObject(ctx, nodeResource, "", pi.Node)
+		if err != nil {
+			return nil, err
+		}
+		if row != nil {
+			pi.NodeUID = row.UID
+		}
+	}
+	return pi, nil
+}

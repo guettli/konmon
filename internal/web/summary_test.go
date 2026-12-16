@@ -243,3 +243,26 @@ func TestVolumeClaim(t *testing.T) {
 		t.Errorf("no class, resizing: %+v", vc)
 	}
 }
+
+func TestPodInfo(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "konmon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	node := store.ObjectRef{GVR: schema.GroupVersionResource{Version: "v1", Resource: "nodes"}, Kind: "Node", Name: "n1", UID: "uid-n1"}
+	err = st.Update(ctx, func(tx *store.Tx) error {
+		_, err := tx.UpsertObject(node, "1", "h", []byte(`{}`), false, t0)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pod := `{"spec":{"nodeName":"n1","priorityClassName":"high"},"status":{"phase":"Failed","reason":"Evicted",
+		"message":"The node was low on resource: memory.","podIP":"10.0.0.5","qosClass":"BestEffort","startTime":"2026-01-01T00:00:00Z"}}`
+	pi, err := (&Server{Store: st}).podInfo(ctx, []byte(pod))
+	if err != nil || pi.Phase != "Failed" || pi.Reason != "Evicted" || pi.NodeUID != "uid-n1" || pi.IP != "10.0.0.5" ||
+		pi.QOSClass != "BestEffort" || pi.Priority != "high" || pi.Started.IsZero() || pi.Message == "" {
+		t.Errorf("got %+v %v", pi, err)
+	}
+}
