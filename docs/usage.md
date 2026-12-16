@@ -103,7 +103,7 @@ The pages read a JSON API on the same address, also usable with `curl` and `jq` 
 | `/api/findings/history` | open findings per level over time, 60 steps | `since` (default 24h) |
 | `/api/findings/{id}/rules` | ignore rules for a finding, with the open findings each hides | |
 | `/api/evidence` | what the condition history says about open findings of the conditions check, by finding id (like triage) | |
-| `/api/objects` | stored objects without content | `resource` (resource.group), `namespace`, `q`, `labels`, `contains`, `deleted=1`, `sort`, `dir`, `limit` |
+| `/api/objects` | stored objects without content | `resource` (resource.group), `namespace`, `q`, `labels`, `contains`, `deleted=1`, `sort` (also `match`: the name equal to the last word of `q` first, then names starting with it), `dir`, `limit` |
 | `/api/objects/{uid}` | an object: YAML, findings, condition changes, revisions | |
 | `/api/objects/{uid}/revisions/{rv}` | a revision with a diff to the one before | `base` (another resourceVersion) |
 | `/api/objects/{uid}/at` | the object as it was | `t` |

@@ -543,6 +543,7 @@ kbd {
   position: relative;
 }
 .gsearch input {
+  min-width: 0;
   width: 14em;
 }
 .gsearch-results {

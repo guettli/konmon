@@ -208,8 +208,14 @@ window.addEventListener("keydown", (e) => {
 const gsearch = document.getElementById("gsearch");
 const gresults = document.getElementById("gsearch-results");
 let gtimer = 0,
-  gseq = 0;
+  gseq = 0,
+  // shownFor: the text the list shows results for.
+  shownFor = "";
 function closeResults() {
+  // Also a pending search: it would open the list again.
+  clearTimeout(gtimer);
+  gseq++;
+  shownFor = "";
   gresults.hidden = true;
   gresults.replaceChildren();
 }
@@ -220,27 +226,17 @@ gsearch.addEventListener("input", () => {
   gtimer = setTimeout(async () => {
     const mine = ++gseq;
     try {
-      const r = await api("/api/objects?limit=50&q=" + encodeURIComponent(q));
+      // The server ranks: the name itself first, then names starting with it.
+      const r = await api("/api/objects?limit=10&sort=match&q=" + encodeURIComponent(q));
       if (mine !== gseq) return;
-      // The best first: the name itself, then names starting with it,
-      // then short names.
-      const word = q.toLowerCase().split(/\s+/).pop();
-      const rank = (o) => {
-        const n = o.name.toLowerCase();
-        return n === word ? 0 : n.startsWith(word) ? 1 : 2;
-      };
-      r.objects = r.objects
-        .map((o, i) => ({ o, i }))
-        .sort((a, b) => rank(a.o) - rank(b.o) || a.o.name.length - b.o.name.length || a.i - b.i)
-        .map((x) => x.o)
-        .slice(0, 10);
+
       fill(
         gresults,
         r.objects.length
           ? r.objects.map((o) =>
               el(
                 "li",
-                { role: "option" },
+                {},
                 el(
                   "a",
                   { href: hashFor("object", [o.uid], new URLSearchParams()) },
@@ -264,6 +260,7 @@ gsearch.addEventListener("input", () => {
           : null,
       );
       gresults.hidden = false;
+      shownFor = q;
     } catch (e) {
       fill(gresults, el("li", { class: "error" }, e.message));
       gresults.hidden = false;
@@ -276,7 +273,15 @@ gsearch.addEventListener("keydown", (e) => {
     closeResults();
     gsearch.blur();
   } else if (e.key === "Enter") {
-    gresults.querySelector("a")?.click();
+    // Results of an older text would open the wrong object: then all
+    // matches on Objects.
+    const q = gsearch.value.trim();
+    if (!q) return;
+    if (shownFor === q && gresults.querySelector("li a")) gresults.querySelector("a").click();
+    else {
+      closeResults();
+      location.hash = hashFor("objects", [], new URLSearchParams({ q }));
+    }
   } else if (e.key === "ArrowDown") {
     e.preventDefault();
     gresults.querySelector("a")?.focus();
@@ -298,6 +303,14 @@ gresults.addEventListener("click", (e) => {
 });
 document.addEventListener("click", (e) => {
   if (!e.target.closest(".gsearch")) closeResults();
+});
+// Tab out of the box and the list: closed.
+document.querySelector(".gsearch").addEventListener("focusout", () => {
+  // Later: a click on a result (which some browsers do not focus) lands
+  // first.
+  setTimeout(() => {
+    if (!document.querySelector(".gsearch").contains(document.activeElement)) closeResults();
+  }, 200);
 });
 
 route();
