@@ -28,19 +28,26 @@ export default defineCheck({
         message: key === undefined ? `ConfigMap ${cm} does not exist` : `ConfigMap ${cm} has no key ${key}`,
       });
     };
-    const check = (name: string | undefined, keys: (string | undefined)[], optional: boolean | undefined) => {
+    // An env var takes its value from data only (the kubelet does not
+    // read binaryData for configMapKeyRef); a volume item from either.
+    const check = (
+      name: string | undefined,
+      keys: (string | undefined)[],
+      optional: boolean | undefined,
+      dataOnly = false,
+    ) => {
       if (!name || optional) return;
       const cm: KubeObject | null = ctx.get("configmaps", ns, name);
       if (!cm) return report(name, undefined);
       for (const k of keys) {
-        if (k !== undefined && !(k in (cm.data ?? {})) && !(k in (cm.binaryData ?? {}))) report(name, k);
+        if (k !== undefined && !(k in (cm.data ?? {})) && (dataOnly || !(k in (cm.binaryData ?? {})))) report(name, k);
       }
     };
     const spec = pod.spec ?? {};
     for (const c of [...(spec.initContainers ?? []), ...(spec.containers ?? []), ...(spec.ephemeralContainers ?? [])]) {
       for (const e of c.env ?? []) {
         const ref = e.valueFrom?.configMapKeyRef;
-        if (ref) check(ref.name, [ref.key], ref.optional);
+        if (ref) check(ref.name, [ref.key], ref.optional, true);
       }
       for (const ef of c.envFrom ?? []) {
         if (ef.configMapRef) check(ef.configMapRef.name, [], ef.configMapRef.optional);

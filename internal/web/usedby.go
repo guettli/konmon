@@ -22,6 +22,11 @@ const maxUsers = 200
 type User struct {
 	Object
 	How []string `json:"how"`
+	// Missing: the keys of a ConfigMap it references which the ConfigMap
+	// does not have (not optional ones), and where: "key mode (env MODE
+	// of container app)". The container does not start
+	// (CreateContainerConfigError) or the volume is not mounted.
+	Missing []string `json:"missing,omitempty"`
 }
 
 type usedBy struct {
@@ -128,6 +133,27 @@ func (s *Server) usersOf(ctx context.Context, resource, namespace, name string) 
 	// not in the object then.
 	quick := []byte(`"` + name + `"`)
 	anyObject := resource == "serviceaccounts" && name == "default"
+	// The keys of a ConfigMap (nil: not known, nothing is marked);
+	// dataKeys: those of data, the only ones an env var can take.
+	var keys, dataKeys map[string]bool
+	if resource == "configmaps" {
+		_, object, err := s.Store.LiveObject(ctx, schema.GroupResource{Resource: "configmaps"}, namespace, name)
+		if err != nil {
+			return nil, false, err
+		}
+		if object != nil {
+			var cm corev1.ConfigMap
+			if json.Unmarshal(object, &cm) == nil {
+				keys, dataKeys = map[string]bool{}, map[string]bool{}
+				for k := range cm.Data {
+					keys[k], dataKeys[k] = true, true
+				}
+				for k := range cm.BinaryData {
+					keys[k] = true
+				}
+			}
+		}
+	}
 	for _, tr := range podTemplateResources {
 		// The PVCs of a StatefulSet are named <template>-<statefulset>-<n>:
 		// not in its object.
@@ -171,7 +197,12 @@ func (s *Server) usersOf(ctx context.Context, resource, namespace, name string) 
 				more = true
 				return errEnough
 			}
-			users = append(users, User{Object: toObject(&row), How: how})
+			u := User{Object: toObject(&row), How: how}
+			// A finished or terminating Pod does not start again.
+			if keys != nil && (tr.gr != podResource || !podDone(data)) {
+				u.Missing = missingKeys(spec, name, keys, dataKeys)
+			}
+			users = append(users, u)
 			return nil
 		})
 		if errors.Is(err, errEnough) {
@@ -333,6 +364,69 @@ func references(spec *corev1.PodSpec, resource, name string) []string {
 		}
 	}
 	return how
+}
+
+// podDone: a Pod is finished (Succeeded, Failed) or terminating.
+func podDone(object []byte) bool {
+	var p struct {
+		Metadata struct {
+			DeletionTimestamp *string `json:"deletionTimestamp"`
+		} `json:"metadata"`
+		Status struct {
+			Phase corev1.PodPhase `json:"phase"`
+		} `json:"status"`
+	}
+	_ = json.Unmarshal(object, &p)
+	return p.Metadata.DeletionTimestamp != nil || p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed
+}
+
+// missingKeys: the keys of the ConfigMap name a Pod spec references (not
+// optionally) which it does not have, and where: a volume item takes one
+// of keys (data and binaryData), an env var one of dataKeys (data only).
+func missingKeys(spec *corev1.PodSpec, name string, keys, dataKeys map[string]bool) []string {
+	var missing []string
+	add := func(key, where string, have map[string]bool) {
+		if !have[key] {
+			if m := "key " + key + " (" + where + ")"; !slices.Contains(missing, m) {
+				missing = append(missing, m)
+			}
+		}
+	}
+	items := func(src *corev1.ConfigMapProjection, where string) {
+		if src == nil || src.Name != name || src.Optional != nil && *src.Optional {
+			return
+		}
+		for _, it := range src.Items {
+			add(it.Key, where, keys)
+		}
+	}
+	for _, v := range spec.Volumes {
+		if v.ConfigMap != nil {
+			items(&corev1.ConfigMapProjection{LocalObjectReference: v.ConfigMap.LocalObjectReference, Items: v.ConfigMap.Items, Optional: v.ConfigMap.Optional}, "volume "+v.Name)
+		}
+		if v.Projected != nil {
+			for _, src := range v.Projected.Sources {
+				items(src.ConfigMap, "volume "+v.Name)
+			}
+		}
+	}
+	containers := slices.Concat(spec.InitContainers, spec.Containers)
+	for i := range spec.EphemeralContainers {
+		containers = append(containers, corev1.Container(spec.EphemeralContainers[i].EphemeralContainerCommon))
+	}
+	for i := range containers {
+		c := &containers[i]
+		for _, env := range c.Env {
+			if env.ValueFrom == nil || env.ValueFrom.ConfigMapKeyRef == nil {
+				continue
+			}
+			ref := env.ValueFrom.ConfigMapKeyRef
+			if ref.Name == name && (ref.Optional == nil || !*ref.Optional) {
+				add(ref.Key, "env "+env.Name+" of container "+c.Name, dataKeys)
+			}
+		}
+	}
+	return missing
 }
 
 // claimTemplates: the volumeClaimTemplates of a StatefulSet (named

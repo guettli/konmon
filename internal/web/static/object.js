@@ -1059,7 +1059,29 @@ function usedBy(uid) {
                   value: (x) => x.name,
                   cell: (x) => el("td", { class: "wrap" }, objectLink(x.uid, x.name)),
                 },
-                { key: "how", label: "How", value: (x) => x.how.join(", "), cls: "msg" },
+                {
+                  key: "how",
+                  label: "How",
+                  value: (x) => [x.how.join(", "), ...(x.missing || []).map((m) => `missing ${m}`)].join("; "),
+                  sortValue: (x) => (x.missing ? "0" : "1") + x.how.join(", "),
+                  cell: (x) =>
+                    el(
+                      "td",
+                      { class: "msg" },
+                      x.how.join(", "),
+                      x.missing?.map((m) =>
+                        el(
+                          "div",
+                          {
+                            class: "level-WARN",
+                            title:
+                              "The ConfigMap has no such key: a new or restarted container does not start (CreateContainerConfigError), the volume cannot be mounted (FailedMount).",
+                          },
+                          `missing ${m}`,
+                        ),
+                      ),
+                    ),
+                },
               ],
               u.users,
               "kind",
