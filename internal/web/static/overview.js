@@ -27,7 +27,7 @@ async function viewOverview() {
       o.hot?.length
         ? card(
             "Busy namespaces (last hour)",
-            null,
+            "#/namespaces",
             el(
               "ul",
               { class: "plain" },

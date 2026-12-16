@@ -8,8 +8,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/guettli/konmon/internal/checks"
 )
 
 // overview is the state of the cluster on one screen.
@@ -216,7 +214,7 @@ func podHealthy(p Pod) bool {
 // the hour before now; the busiest first, at most maxListed.
 func (s *Server) hotNamespaces(ctx context.Context, now time.Time, pods []Pod) ([]hotNamespace, error) {
 	from := now.Add(-time.Hour)
-	rows, err := s.Store.FindingsSince(ctx, from)
+	rows, err := s.Store.FindingsOpenedSince(ctx, from)
 	if err != nil {
 		return nil, err
 	}
@@ -231,10 +229,12 @@ func (s *Server) hotNamespaces(ctx context.Context, now time.Time, pods []Pod) (
 	}
 	for i := range rows {
 		f := &rows[i]
-		if f.FirstSeen.Before(from) || f.Finding.Severity == checks.SeverityInfo {
+		// As on the namespace page: by level (an info condition which is
+		// Unknown counts), ignore rules as of now.
+		if f.Finding.Level() == "INFO" {
 			continue
 		}
-		if s.Config != nil && s.Config.Ignored(&f.Finding, f.FirstSeen) != nil {
+		if s.Config != nil && s.Config.Ignored(&f.Finding, now) != nil {
 			continue
 		}
 		get(f.Finding.Namespace).Opened++
