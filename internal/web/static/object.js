@@ -1054,10 +1054,7 @@ function containerTable(containers) {
           el(
             "td",
             {
-              class:
-                c.state.startsWith("waiting") || (c.state.startsWith("terminated") && c.type !== "init")
-                  ? "level-WARN"
-                  : "",
+              class: c.state.includes("OOMKilled") ? "level-CRIT" : c.problem ? "level-WARN" : "",
             },
             c.state,
             c.since

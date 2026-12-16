@@ -19,6 +19,11 @@ func TestWorkloadStatus(t *testing.T) {
 	if ws := workloadStatus("daemonsets.apps", []byte(ds)); ws == nil || ws.Desired != 4 || ws.Available != 4 || ws.Stale || ws.Problems != nil {
 		t.Errorf("daemonset: %+v", ws)
 	}
+	paused := `{"spec":{"replicas":1},"status":{"readyReplicas":1,"updatedReplicas":1,"availableReplicas":1,
+		"conditions":[{"type":"Progressing","status":"Unknown","reason":"DeploymentPaused"}]}}`
+	if ws := workloadStatus("deployments.apps", []byte(paused)); ws == nil || ws.Problems != nil {
+		t.Errorf("paused: %+v", ws)
+	}
 	if workloadStatus("pods", []byte(`{}`)) != nil {
 		t.Error("a Pod is no workload")
 	}
@@ -45,5 +50,18 @@ func TestPodContainers(t *testing.T) {
 	}
 	if !slices.Equal(got, want) || cs[2].Restarts != 3 {
 		t.Errorf("got %q", got)
+	}
+	// Completed init: fine; CrashLoopBackOff: a problem.
+	if cs[0].Problem || cs[1].Problem || !cs[2].Problem {
+		t.Errorf("problems: %+v", cs)
+	}
+	// A failed init container and a finished Job container.
+	failed := podContainers([]byte(`{"spec":{"initContainers":[{"name":"i"}],"containers":[{"name":"c"}]},"status":{
+		"initContainerStatuses":[{"name":"i","state":{"terminated":{"reason":"Error","exitCode":1}}}],
+		"containerStatuses":[{"name":"c","state":{"waiting":{"reason":"PodInitializing"}}}]}}`))
+	job := podContainers([]byte(`{"spec":{"containers":[{"name":"c"}]},"status":{
+		"containerStatuses":[{"name":"c","state":{"terminated":{"reason":"Completed","exitCode":0}}}]}}`))
+	if !failed[0].Problem || failed[1].Problem || job[0].Problem {
+		t.Errorf("failed init %+v, job %+v", failed, job)
 	}
 }

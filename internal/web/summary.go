@@ -33,8 +33,12 @@ type ContainerInfo struct {
 	Restarts int32  `json:"restarts"`
 	// State now: "running", "waiting: CrashLoopBackOff", "terminated:
 	// Completed (exit 0)"; Since: when it entered it.
-	State string    `json:"state"`
-	Since time.Time `json:"since,omitzero"`
+	State string `json:"state"`
+	// Problem: the state is not as it should be: waiting for a bad reason
+	// (not ContainerCreating or PodInitializing), terminated with an exit
+	// code other than 0, a sidecar terminated.
+	Problem bool      `json:"problem,omitempty"`
+	Since   time.Time `json:"since,omitzero"`
 	// Last: the last termination (reason, exit code) and when.
 	Last   string    `json:"last,omitempty"`
 	LastAt time.Time `json:"lastAt,omitzero"`
@@ -93,8 +97,9 @@ func workloadStatus(resource string, data []byte) *WorkloadStatus {
 	}
 	for _, c := range st.Conditions {
 		// Healthy: Available and Progressing True; ReplicaFailure False.
+		// A paused Deployment is Progressing=Unknown on purpose.
 		bad := (c.Type == "ReplicaFailure" && c.Status == "True") ||
-			((c.Type == "Available" || c.Type == "Progressing") && c.Status != "True")
+			((c.Type == "Available" || c.Type == "Progressing") && c.Status != "True" && c.Reason != "DeploymentPaused")
 		if bad {
 			p := c.Type + "=" + c.Status
 			if c.Reason != "" {
@@ -143,9 +148,14 @@ func podContainers(data []byte) []ContainerInfo {
 			case s.Running != nil:
 				ci.State, ci.Since = "running", s.Running.StartedAt.Time
 			case s.Waiting != nil:
-				ci.State = "waiting: " + s.Waiting.Reason
+				ci.Problem = s.Waiting.Reason != "" && s.Waiting.Reason != "ContainerCreating" && s.Waiting.Reason != "PodInitializing"
+				ci.State = "waiting"
+				if s.Waiting.Reason != "" {
+					ci.State += ": " + s.Waiting.Reason
+				}
 			case s.Terminated != nil:
 				ci.State, ci.Since = "terminated: "+termination(s.Terminated), s.Terminated.FinishedAt.Time
+				ci.Problem = s.Terminated.ExitCode != 0 || typ == "sidecar"
 			}
 			if t := cs.LastTerminationState.Terminated; t != nil {
 				ci.Last, ci.LastAt = termination(t), t.FinishedAt.Time
