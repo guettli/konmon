@@ -164,6 +164,29 @@ If the metrics API (metrics-server) cannot be read, `container-memory-near-limit
 
 Also alert when konmon is not scraped at all: not running, crash-looping before it serves, or not found by the scraper, for example `absent(up{job="konmon"}) or up{job="konmon"} == 0`. deploy/ has no Service or scrape annotation; point your scraper at the Pod's `http` port (8080), path `/metrics`.
 
+## Web UI
+
+`konmon run --web-listen=127.0.0.1:8090` serves the web UI of `konmon web` (see [usage](usage.md)) from the
+running monitor, on the live database. It listens on a loopback address only (konmon refuses others: the UI has
+no authentication), so in a Pod it is reachable with port-forward:
+
+```sh
+kubectl -n konmon port-forward deploy/konmon 8090:8090
+# open http://localhost:8090
+```
+
+Before you enable it:
+
+- **Who can see it:** anyone allowed `pods/portforward` in the namespace of konmon reads what konmon stores
+  of the whole cluster (all watched objects, their history, events; the data of Secrets is never stored).
+  That can be more than their own RBAC allows. Containers in the same Pod (sidecars) share loopback and
+  reach it too.
+- **Memory:** the UI runs in the process of the monitor, within its memory limit. It serves two API requests
+  at a time (more wait) and uses its own read-only database handle with two connections; pages like Pods,
+  Nodes and Images decode all stored Pods. On big clusters raise the memory limit.
+
+Without `--web-listen`, copy the database and run `konmon web` locally (see [usage](usage.md)).
+
 ## Memory and disk
 
 The informers keep all watched objects in memory, without `managedFields`. A first test on a small cluster (1,264 objects, 138 types) produced a 10 MB database, of which 2 MB were compressed revisions. Most of the size is the latest version of every object. Revisions grow with the change rate of the cluster. Use `--no-revisions-for` for types that change often but whose history you don't need.

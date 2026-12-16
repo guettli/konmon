@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -39,6 +40,7 @@ import (
 	"github.com/guettli/konmon/internal/usage"
 	"github.com/guettli/konmon/internal/volumestats"
 	"github.com/guettli/konmon/internal/watch"
+	"github.com/guettli/konmon/internal/web"
 )
 
 var runOpts struct {
@@ -54,6 +56,7 @@ var runOpts struct {
 	discoveryInterval    time.Duration
 	retention            time.Duration
 	listen               string
+	webListen            string
 	alertmanagerURLs     []string
 	alertmanagerWatchdog bool
 	resendResolved       time.Duration
@@ -99,6 +102,7 @@ func init() {
 	f.DurationVar(&runOpts.discoveryInterval, "discovery-interval", 5*time.Minute, "Time between two discoveries of resource types (new CRDs).")
 	f.DurationVar(&runOpts.retention, "retention", 30*24*time.Hour, "How long to keep history (revisions, condition changes, resolved findings, deleted objects, Node reboots). 0 keeps everything.")
 	f.StringVar(&runOpts.listen, "listen", ":8080", "Address for /healthz (liveness), /readyz (readiness, startup) and /metrics. Empty disables it.")
+	f.StringVar(&runOpts.webListen, "web-listen", "", "Serve the web UI (like konmon web) on this loopback address, e.g. 127.0.0.1:8090: in a Pod reachable with kubectl port-forward only. Empty disables it.")
 	f.StringSliceVar(&runOpts.alertmanagerURLs, "alertmanager-url", nil, "Alertmanager base URL, e.g. http://alertmanager:9093. Can be given multiple times.")
 	f.BoolVar(&runOpts.alertmanagerWatchdog, "alertmanager-watchdog", false, "Send an always-firing KonmonWatchdog alert, for a dead man's switch.")
 	f.DurationVar(&runOpts.resendResolved, "resend-resolved", 15*time.Minute, "How long resolved alerts are re-sent to Alertmanager.")
@@ -322,6 +326,15 @@ func run(ctx context.Context) error {
 		return err
 	}
 	defer func() { _ = st.Close() }()
+	var webLn net.Listener
+	var webStore *store.Store
+	if runOpts.webListen != "" {
+		// Before the watches start: a wrong address fails at once.
+		if webLn, webStore, err = listenWeb(ctx, runOpts.webListen); err != nil {
+			return err
+		}
+		defer func() { _ = webStore.Close() }()
+	}
 
 	// The usage collector attributes Pods to workloads from the watch cache, so
 	// Pods are watched while it runs even if no check needs them.
@@ -506,9 +519,50 @@ func run(ctx context.Context) error {
 			return srv.Shutdown(shutdownCtx)
 		})
 	}
+	if webLn != nil {
+		srv := &web.Server{
+			Store: webStore, Config: ignore.config, DB: dbPath, Version: buildVersion(), Log: log, MaxConcurrent: 2,
+		}
+		hs := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
+		log.Info("web UI", "url", "http://"+webLn.Addr().String())
+		g.Go(func() error {
+			if err := hs.Serve(webLn); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				return fmt.Errorf("web UI on %s: %w", runOpts.webListen, err)
+			}
+			return nil
+		})
+		g.Go(func() error {
+			<-ctx.Done()
+			shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			return hs.Shutdown(shutdownCtx)
+		})
+	}
 	err = g.Wait()
 	log.Info("stopped")
 	return err
+}
+
+// listenWeb listens for the web UI of konmon run: only on a loopback
+// address, since it has no authentication (in a Pod: kubectl
+// port-forward). It opens a second, read-only handle of the database with
+// few connections.
+func listenWeb(ctx context.Context, addr string) (net.Listener, *store.Store, error) {
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
+	if err != nil {
+		return nil, nil, fmt.Errorf("--web-listen: %w", err)
+	}
+	if !web.IsLoopbackAddr(ln.Addr()) {
+		_ = ln.Close()
+		return nil, nil, fmt.Errorf("--web-listen %s: only a loopback address (127.0.0.1, [::1]): the web UI has no authentication", addr)
+	}
+	st, err := store.OpenExisting(ctx, dbPath)
+	if err != nil {
+		_ = ln.Close()
+		return nil, nil, err
+	}
+	st.LimitConnections(2)
+	return ln, st, nil
 }
 
 // startupGrace is how long /healthz is OK before the first evaluation.

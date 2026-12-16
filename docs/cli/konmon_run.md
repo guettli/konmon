@@ -51,6 +51,7 @@ konmon run [flags]
       --usage-interval duration             Time between two samples of container CPU and memory use from the metrics API (metrics-server), kept as hourly buckets for 'konmon suggest-requests', and the latest for checks which use container-usage (container-memory-near-limit). 0 disables it; then disable those checks too. (default 1m0s)
       --volume-stats-interval duration      Time between two reads of the volume usage from the kubelets (summary API via the API server, needs get on nodes/proxy), for checks which use volume-stats (pvc-almost-full). 0 disables it; then disable those checks too. (default 1m0s)
       --volume-stats-node-selector string   Label selector of the Nodes whose kubelets are asked for volume usage. The default skips virtual kubelets. (default "liqo.io/type!=virtual-node,type!=virtual-kubelet")
+      --web-listen string                   Serve the web UI (like konmon web) on this loopback address, e.g. 127.0.0.1:8090: in a Pod reachable with kubectl port-forward only. Empty disables it.
 ```
 
 ### Options inherited from parent commands

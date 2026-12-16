@@ -370,6 +370,12 @@ func (s *Store) purgeCredentials(ctx context.Context) error {
 	return tx.Commit()
 }
 
+// LimitConnections limits the open connections of a read-only store, so
+// a reader in the process of konmon run cannot take many.
+func (s *Store) LimitConnections(n int) {
+	s.db.SetMaxOpenConns(n)
+}
+
 // Close closes the database.
 func (s *Store) Close() error {
 	return s.db.Close()
