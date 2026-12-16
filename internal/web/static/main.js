@@ -96,7 +96,12 @@ async function route() {
   try {
     const { view, args, params } = parseHash();
     for (const a of document.querySelectorAll("nav a, a.help-link"))
-      a.classList.toggle("active", a.dataset.nav === view || (view === "object" && a.dataset.nav === "objects"));
+      a.classList.toggle(
+        "active",
+        a.dataset.nav === view ||
+          (view === "object" && a.dataset.nav === "objects") ||
+          (view === "namespace" && a.dataset.nav === "namespaces"),
+      );
     updateScope(view, params);
     if (view === "objects") await viewObjects(params);
     else if (view === "changes") await viewChanges(params);
@@ -112,6 +117,7 @@ async function route() {
     else if (view === "object") await viewObject(args, params);
     else if (view === "findings") await viewFindings(params);
     else if (view === "help") await viewHelp();
+    else if (view === "namespace") await viewNamespace(args, params);
     else show(el("p", { class: "error" }, `No page ${view}.`));
   } catch (e) {
     if (id === routing) show(el("p", { class: "error" }, e.message));
