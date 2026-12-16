@@ -793,6 +793,7 @@ async function viewObject(args, params) {
     ),
     o.workload ? workloadLine(o.workload) : null,
     o.pod ? podLine(o.pod) : null,
+    o.serviceInfo ? serviceLine(o.serviceInfo) : null,
     o.job ? jobLine(o.job) : null,
     o.autoscaler ? autoscalerLine(o.autoscaler, o.namespace) : null,
     o.volume ? volumeLine(o.volume, o.resource) : null,
@@ -1385,5 +1386,23 @@ function podLine(p) {
       p.started ? [" · started ", el("span", { title: p.started }, ago(p.started))] : "",
     ),
     p.message ? el("p", { class: bad ? "level-WARN" : "muted" }, p.message) : null,
+  );
+}
+
+// serviceLine: a Service in one line: type, cluster IP, external
+// addresses; a LoadBalancer still without an address marked.
+function serviceLine(s) {
+  return el(
+    "div",
+    { class: "workload-line" },
+    el(
+      "p",
+      {},
+      s.type,
+      s.clusterIP ? ` · cluster IP ${s.clusterIP}` : "",
+      s.external?.length ? ` · ${s.type === "ExternalName" ? "name" : "external"} ${s.external.join(", ")}` : "",
+      s.pending ? el("span", { class: "level-WARN" }, " · no load balancer address yet") : "",
+      s.sessionAffinity ? ` · session affinity ${s.sessionAffinity}` : "",
+    ),
   );
 }

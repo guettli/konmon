@@ -266,3 +266,21 @@ func TestPodInfo(t *testing.T) {
 		t.Errorf("got %+v %v", pi, err)
 	}
 }
+
+func TestServiceInfo(t *testing.T) {
+	lb := `{"spec":{"type":"LoadBalancer","clusterIP":"10.0.0.1","sessionAffinity":"ClientIP"},"status":{"loadBalancer":{}}}`
+	si := serviceInfo("services", []byte(lb))
+	if si == nil || si.Type != "LoadBalancer" || !si.Pending || si.SessionAffinity != "ClientIP" {
+		t.Errorf("lb: %+v", si)
+	}
+	ready := `{"spec":{"type":"LoadBalancer"},"status":{"loadBalancer":{"ingress":[{"ip":"1.2.3.4"},{"hostname":"lb.example"}]}}}`
+	if si := serviceInfo("services", []byte(ready)); si == nil || si.Pending || !slices.Equal(si.External, []string{"1.2.3.4", "lb.example"}) {
+		t.Errorf("ready: %+v", si)
+	}
+	if si := serviceInfo("services", []byte(`{"spec":{}}`)); si == nil || si.Type != "ClusterIP" {
+		t.Errorf("default: %+v", si)
+	}
+	if serviceInfo("pods", []byte(`{}`)) != nil {
+		t.Error("a Pod is no Service")
+	}
+}

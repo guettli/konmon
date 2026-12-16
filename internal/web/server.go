@@ -568,6 +568,7 @@ type objectDetail struct {
 	Service    *ServicePorts     `json:"service,omitempty"`
 	Containers []ContainerInfo   `json:"containers,omitempty"`
 	Pod        *PodInfo          `json:"pod,omitempty"`
+	ServiceAt  *ServiceInfo      `json:"serviceInfo,omitempty"`
 	// ConditionsNow: the conditions it has now (not pruned like the
 	// history in Conditions).
 	ConditionsNow []CurrentCondition `json:"conditionsNow,omitempty"`
@@ -591,6 +592,7 @@ func (s *Server) object(w http.ResponseWriter, r *http.Request) {
 		d.Workload = workloadStatus(d.Resource, data)
 		d.Job = jobStatus(d.Resource, data)
 		d.Autoscaler = autoscalerStatus(d.Resource, data)
+		d.ServiceAt = serviceInfo(d.Resource, data)
 		if d.Volume, err = s.volumeClaim(ctx, d.Resource, data); err != nil {
 			s.fail(w, err)
 			return
