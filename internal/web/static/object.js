@@ -618,6 +618,11 @@ async function viewObject(args, params) {
           {},
           el("summary", {}, "Full YAML of this revision"),
           copyButton(r.yaml, "copy YAML"),
+          " ",
+          downloadButton(
+            r.yaml,
+            `${o.kind.toLowerCase()}-${o.namespace ? o.namespace + "-" : ""}${o.name}-${r.resourceVersion}.yaml`,
+          ),
           el("pre", {}, r.yaml),
         ),
       );
@@ -667,8 +672,10 @@ async function viewObject(args, params) {
     el("label", {}, "As of", el("input", { type: "datetime-local", name: "t", title: "Local time" })),
     el("button", { type: "submit" }, "Show"),
   );
+  const toc = el("nav", { class: "toc", "aria-label": "Sections" });
   show(
     el("h1", {}, `${o.kind} ${o.namespace ? o.namespace + "/" : ""}${o.name}`),
+    toc,
     el(
       "dl",
       { class: "meta" },
@@ -775,5 +782,44 @@ async function viewObject(args, params) {
     ),
     el("pre", {}, o.yaml),
   );
+  tableOfContents(toc);
   renderTimeline();
+}
+
+// tableOfContents fills toc with links to the h2 sections of the page;
+// sections which load later (Rollouts, Pods) are added when they come.
+// The links scroll: the hash of the URL is the route.
+function tableOfContents(toc) {
+  const page = main();
+  let shown = "";
+  const build = () => {
+    if (!page.contains(toc)) {
+      observer.disconnect();
+      return;
+    }
+    const heads = [...page.querySelectorAll("h2")];
+    // The first text node: without counts loaded later or buttons.
+    const names = heads.map((h) => (h.firstChild?.textContent || "").replace(/ \(.*$/, "").trim());
+    if (names.join("|") === shown) return;
+    shown = names.join("|");
+    fill(
+      toc,
+      heads.map((h, i) =>
+        el(
+          "a",
+          {
+            href: location.hash,
+            onclick: (e) => {
+              e.preventDefault();
+              h.scrollIntoView({ block: "start" });
+            },
+          },
+          names[i],
+        ),
+      ),
+    );
+  };
+  const observer = new MutationObserver(build);
+  observer.observe(page, { childList: true, subtree: true });
+  build();
 }

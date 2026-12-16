@@ -532,3 +532,14 @@ kbd {
     grid-template-columns: 1fr;
   }
 }
+.toc {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  font-size: 13px;
+  margin: -4px 0 10px;
+}
+main h2 {
+  /* Below the sticky header when scrolled to. */
+  scroll-margin-top: 60px;
+}
