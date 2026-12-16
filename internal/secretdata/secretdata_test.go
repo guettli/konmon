@@ -272,7 +272,9 @@ func TestCollectorForbiddenAndRetry(t *testing.T) {
 	}
 	time.Sleep(50 * time.Millisecond)
 	cancel2()
-	<-done
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
 	metrics.Reset()
 	again.WriteMetrics(&metrics)
 	if rows := waitRows(t, st, "uid-db", 1); len(rows) != 1 || !strings.Contains(metrics.String(), "konmon_secret_versions_stored_total 0\n") {
