@@ -41,6 +41,8 @@ async function viewEvents(params) {
           !hidden.has(e.kind) && levelOK(e) && matchesSearch([e.resource, e.namespace, e.name, e.text, e.check], q),
       )
       .map((e) => ({ ...e, _class: e.ignored ? "ignored" : "" }));
+    const grouped = p.get("group") === "1";
+    const shown = grouped ? groupEvents(rows) : rows;
     const columns = [
       {
         key: "at",
@@ -79,12 +81,35 @@ async function viewEvents(params) {
         label: "",
         value: (e) => e.text,
         cell: (e) =>
-          el(
-            "td",
-            { class: "msg" + (e.kind === "resolved" ? " muted" : "") },
-            e.text,
-            e.check ? el("span", { class: "muted" }, ` [${e.check}]`) : null,
-          ),
+          e._events
+            ? el(
+                "td",
+                { class: "msg", "data-csv": e.text },
+                el(
+                  "details",
+                  {},
+                  el("summary", {}, e.text),
+                  el(
+                    "ul",
+                    { class: "plain" },
+                    e._events.map((x) =>
+                      el(
+                        "li",
+                        {},
+                        el("span", { class: "muted", title: x.at }, new Date(x.at).toLocaleTimeString() + " "),
+                        x.level ? [levelSpan(x.level), " "] : null,
+                        x.text,
+                      ),
+                    ),
+                  ),
+                ),
+              )
+            : el(
+                "td",
+                { class: "msg" + (e.kind === "resolved" ? " muted" : "") },
+                e.text,
+                e.check ? el("span", { class: "muted" }, ` [${e.check}]`) : null,
+              ),
       },
     ];
     show(
@@ -148,6 +173,12 @@ async function viewEvents(params) {
         searchBox(q, "Search object, text, check", (v) => update({ q: v })),
         el(
           "label",
+          { title: "The events of one object within a minute as one row" },
+          el("input", { type: "checkbox", checked: grouped, onchange: (e) => update({ group: e.target.checked }) }),
+          "by object",
+        ),
+        el(
+          "label",
           {},
           "Findings",
           select(
@@ -197,11 +228,65 @@ async function viewEvents(params) {
           ),
         ),
       ),
-      el("p", { class: "count" }, `${rows.length} events`),
-      renderTable(columns, rows, p.get("sort") ? p : new URLSearchParams({ sort: "at", dir: "desc" }), (key, dir) =>
+      el("p", { class: "count" }, `${rows.length} events`, grouped ? ` in ${shown.length} rows` : ""),
+      renderTable(columns, shown, p.get("sort") ? p : new URLSearchParams({ sort: "at", dir: "desc" }), (key, dir) =>
         update({ sort: key, dir }),
       ),
     );
   };
   render(params);
+}
+
+// groupEvents: the events of one object within a minute of each other
+// (also when those of other objects come between) as one row, at the
+// time of the newest, with a summary like "3 condition, deleted".
+function groupEvents(events) {
+  const sorted = [...events].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  const open = new Map();
+  const groups = [];
+  for (const e of sorted) {
+    const key = e.uid || `${e.resource} ${e.namespace}/${e.name}`;
+    const g = open.get(key);
+    if (g && Date.parse(g.oldest) - Date.parse(e.at) <= 60000) {
+      g.events.push(e);
+      g.oldest = e.at;
+    } else {
+      const n = { events: [e], oldest: e.at };
+      open.set(key, n);
+      groups.push(n);
+    }
+  }
+  return groups.map(({ events: list }) => {
+    const first = list[0];
+    if (list.length === 1) return first;
+    const counts = new Map();
+    for (const e of list) counts.set(e.kind, (counts.get(e.kind) || 0) + 1);
+    // Findings first, deletion last: "finding opened, 4 condition changes, deleted".
+    const words = {
+      opened: ["finding opened", "findings opened"],
+      resolved: ["finding resolved", "findings resolved"],
+      condition: ["condition change", "condition changes"],
+      changed: ["change", "changes"],
+      deleted: ["deleted", "deleted"],
+    };
+    const text = Object.keys(words)
+      .concat([...counts.keys()].filter((k) => !words[k]))
+      .filter((k) => counts.has(k))
+      .map((k) => {
+        const n = counts.get(k);
+        const [one, many] = words[k] || [k, k];
+        return n === 1 ? one : k === "deleted" ? one : `${n} ${many}`;
+      })
+      .join(", ");
+    const worst = list.filter((e) => e.level).sort((a, b) => LEVEL_RANK[a.level] - LEVEL_RANK[b.level])[0];
+    return {
+      ...first,
+      kind: `${list.length} events`,
+      level: worst?.level,
+      text,
+      check: "",
+      _events: list,
+      _class: list.every((e) => e.ignored) ? "ignored" : "",
+    };
+  });
 }
