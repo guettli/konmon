@@ -451,3 +451,18 @@ func TestWebhooks(t *testing.T) {
 		t.Error("a Service")
 	}
 }
+
+func TestStatefulClaims(t *testing.T) {
+	sts := `{"spec":{"replicas":2,"ordinals":{"start":1},"volumeClaimTemplates":[{"metadata":{"name":"data"}},{"metadata":{"name":"logs"}}]}}`
+	c := statefulClaims("statefulsets.apps", []byte(sts))
+	if c == nil || c.Replicas != 2 || c.Start != 1 || !slices.Equal(c.Templates, []string{"data", "logs"}) {
+		t.Errorf("%+v", c)
+	}
+	// replicas unset: 1.
+	if c := statefulClaims("statefulsets.apps", []byte(`{"spec":{"volumeClaimTemplates":[{"metadata":{"name":"data"}}]}}`)); c == nil || c.Replicas != 1 {
+		t.Errorf("default: %+v", c)
+	}
+	if statefulClaims("statefulsets.apps", []byte(`{"spec":{}}`)) != nil || statefulClaims("deployments.apps", []byte(sts)) != nil {
+		t.Error("no templates, a Deployment")
+	}
+}

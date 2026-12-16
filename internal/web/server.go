@@ -84,6 +84,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/objects/{uid}/boundby", s.boundBy)
 	mux.HandleFunc("GET /api/quotas", s.quotas)
 	mux.HandleFunc("GET /api/objects/{uid}/referencedby", s.referencedBy)
+	mux.HandleFunc("GET /api/objects/{uid}/volumes", s.statefulSetVolumes)
 	mux.HandleFunc("GET /api/objects/{uid}/revisionpaths", s.revisionPaths)
 	mux.HandleFunc("GET /api/findings/{id}/rules", s.rules)
 	mux.HandleFunc("GET /api/evidence", s.evidence)
@@ -576,6 +577,7 @@ type objectDetail struct {
 	Limits      []LimitItem       `json:"limits,omitempty"`
 	Webhooks    []Webhook         `json:"webhooks,omitempty"`
 	APIService  *APIServiceInfo   `json:"apiService,omitempty"`
+	Claims      *StatefulClaims   `json:"claims,omitempty"`
 	Ingress     []IngressRule     `json:"ingress,omitempty"`
 	Volume      *VolumeClaim      `json:"volume,omitempty"`
 	Service     *ServicePorts     `json:"service,omitempty"`
@@ -601,6 +603,8 @@ func (s *Server) object(w http.ResponseWriter, r *http.Request) {
 	now := s.now()
 	d := objectDetail{Object: toObject(&row), Findings: []Finding{}, Conditions: []ConditionChange{}, Revisions: []RevisionInfo{}}
 	d.YAML = toYAML(data)
+	// A deleted StatefulSet's PVCs stay (whenDeleted Retain).
+	d.Claims = statefulClaims(d.Resource, data)
 	if d.DeletedAt.IsZero() {
 		d.Workload = workloadStatus(d.Resource, data)
 		d.Job = jobStatus(d.Resource, data)
