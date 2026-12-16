@@ -1089,3 +1089,13 @@ func TestSparks(t *testing.T) {
 		t.Errorf("day: %+v", sp)
 	}
 }
+
+// TestConditionsNow: the object API returns the current conditions (from
+// the conditions table, not the pruned history).
+func TestConditionsNow(t *testing.T) {
+	var d struct{ ConditionsNow []CurrentCondition }
+	get(t, testServer(t).Handler(), "/api/objects/uid-web", &d)
+	if len(d.ConditionsNow) != 1 || d.ConditionsNow[0].Type != "Available" || d.ConditionsNow[0].Status != "False" {
+		t.Errorf("got %+v", d.ConditionsNow)
+	}
+}

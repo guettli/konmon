@@ -765,7 +765,7 @@ async function viewObject(args, params) {
     ),
     o.workload ? workloadLine(o.workload) : null,
     o.containers?.length ? [el("h2", {}, `Containers (${o.containers.length})`), containerTable(o.containers)] : null,
-    !o.deletedAt && o.conditions.length ? [el("h2", {}, "Conditions now"), conditionsNow(o.conditions)] : null,
+    o.conditionsNow?.length ? [el("h2", {}, "Conditions now"), conditionsNow(o.conditionsNow)] : null,
     nodeBox ? [el("h2", {}, "Node"), nodeBox] : null,
     podsBox,
     o.resource === "persistentvolumeclaims" && !o.deletedAt
@@ -1111,17 +1111,13 @@ const conditionPolarity = {
   Failed: "False",
 };
 
-// conditionsNow: the newest state of each condition type from the
-// recorded changes (a removed one left out), those which are not as they
-// should be first.
-function conditionsNow(changes) {
-  const latest = new Map();
-  for (const c of [...changes].sort((a, b) => Date.parse(a.observedAt) - Date.parse(b.observedAt))) {
-    if (c.change === "removed") latest.delete(c.type);
-    else latest.set(c.type, c);
-  }
-  const bad = (c) => conditionPolarity[c.type] !== undefined && c.status !== conditionPolarity[c.type];
-  const rows = [...latest.values()].map((c) => ({ ...c, _bad: bad(c) ? 1 : 0, _class: bad(c) ? "problem" : "" }));
+// conditionsNow: the conditions an object has now, those which are not
+// as they should be first.
+function conditionsNow(conditions) {
+  // A finished Pod is not Ready on purpose.
+  const bad = (c) =>
+    conditionPolarity[c.type] !== undefined && c.status !== conditionPolarity[c.type] && c.reason !== "PodCompleted";
+  const rows = conditions.map((c) => ({ ...c, _bad: bad(c) ? 1 : 0, _class: bad(c) ? "problem" : "" }));
   rows.sort((a, b) => b._bad - a._bad || a.type.localeCompare(b.type));
   return localTable(
     [
@@ -1137,8 +1133,8 @@ function conditionsNow(changes) {
       {
         key: "since",
         label: "Since",
-        value: (c) => c.lastTransitionTime || c.observedAt,
-        cell: (c) => timeCell(c.lastTransitionTime || c.observedAt),
+        value: (c) => c.lastTransitionTime || "",
+        cell: (c) => timeCell(c.lastTransitionTime),
       },
     ],
     rows,
