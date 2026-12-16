@@ -671,3 +671,14 @@ svg.spark .mark-request {
   align-items: baseline;
   flex-wrap: wrap;
 }
+
+pre.logs {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.logbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0;
+}

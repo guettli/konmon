@@ -1,6 +1,7 @@
 // Package web serves a read-only web UI and a JSON API for the database of
 // 'konmon run': findings, stored objects, their revisions and condition
-// history. It never writes to the database or talks to the cluster.
+// history. It never writes to the database; it talks to the cluster only
+// to read the logs of a Pod (Server.Pods).
 package web
 
 import (
@@ -22,6 +23,7 @@ import (
 
 	"github.com/pmezard/go-difflib/difflib"
 	"k8s.io/apimachinery/pkg/labels"
+	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
 	"sigs.k8s.io/yaml"
 
 	"github.com/guettli/konmon/internal/checks"
@@ -52,6 +54,14 @@ type Server struct {
 	MaxConcurrent int
 	// Live: the server runs inside konmon run (the data is live).
 	Live bool
+	// Pods reads the logs of Pods from the cluster (and the Pods, to check
+	// that they are the stored ones). nil: the UI shows no logs.
+	Pods corev1client.PodsGetter
+
+	// logSlots limits the log requests running at the same time; they do
+	// not take the slots of MaxConcurrent (a slow cluster would block the
+	// UI).
+	logSlots chan struct{}
 
 	evidenceCache evidenceCache
 }
@@ -97,6 +107,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/nodes", s.nodes)
 	mux.HandleFunc("GET /api/nodes/{name}", s.node)
 	mux.HandleFunc("GET /api/nodes/{name}/drain", s.drainPods)
+	mux.HandleFunc("GET /api/objects/{uid}/logs", s.podLogs)
+	s.logSlots = make(chan struct{}, maxLogRequests)
 	return s.guard(s.limit(s.timed(mux)))
 }
 
@@ -131,7 +143,7 @@ func (s *Server) limit(next http.Handler) http.Handler {
 	}
 	slots := make(chan struct{}, s.MaxConcurrent)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasPrefix(r.URL.Path, "/api/") {
+		if !strings.HasPrefix(r.URL.Path, "/api/") || isLogsPath(r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -291,6 +303,8 @@ type summary struct {
 	LastWrite time.Time `json:"lastWrite,omitzero"`
 	// Live: the UI runs inside konmon run.
 	Live bool `json:"live,omitempty"`
+	// Logs: the UI can show the logs of Pods (read from the cluster).
+	Logs bool `json:"logs,omitempty"`
 }
 
 func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
@@ -300,7 +314,7 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	sum := summary{DB: s.DB, Version: s.Version, Now: now, Levels: map[string]int{}, Live: s.Live}
+	sum := summary{DB: s.DB, Version: s.Version, Now: now, Levels: map[string]int{}, Live: s.Live, Logs: s.Pods != nil}
 	for i := range rows {
 		if s.Config != nil && s.Config.Ignored(&rows[i].Finding, now) != nil {
 			continue
@@ -569,25 +583,27 @@ type objectDetail struct {
 	RevisionCount int            `json:"revisionCount"`
 	// Workload: the status line of a Deployment, StatefulSet or
 	// DaemonSet; Containers: those of a Pod.
-	Workload    *WorkloadStatus   `json:"workload,omitempty"`
-	Job         *JobStatus        `json:"job,omitempty"`
-	Autoscaler  *AutoscalerStatus `json:"autoscaler,omitempty"`
-	Budget      *DisruptionBudget `json:"budget,omitempty"`
-	Binding     *BindingInfo      `json:"binding,omitempty"`
-	CRD         *CRDInfo          `json:"crd,omitempty"`
-	Quota       *QuotaInfo        `json:"quota,omitempty"`
-	Limits      []LimitItem       `json:"limits,omitempty"`
-	Webhooks    []Webhook         `json:"webhooks,omitempty"`
-	APIService  *APIServiceInfo   `json:"apiService,omitempty"`
-	Claims      *StatefulClaims   `json:"claims,omitempty"`
-	Route       *RouteInfo        `json:"route,omitempty"`
-	Gateway     *GatewayInfo      `json:"gateway,omitempty"`
-	Ingress     []IngressRule     `json:"ingress,omitempty"`
-	Volume      *VolumeClaim      `json:"volume,omitempty"`
-	Service     *ServicePorts     `json:"service,omitempty"`
-	Containers  []ContainerInfo   `json:"containers,omitempty"`
-	Pod         *PodInfo          `json:"pod,omitempty"`
-	ServiceInfo *ServiceInfo      `json:"serviceInfo,omitempty"`
+	Workload   *WorkloadStatus   `json:"workload,omitempty"`
+	Job        *JobStatus        `json:"job,omitempty"`
+	Autoscaler *AutoscalerStatus `json:"autoscaler,omitempty"`
+	Budget     *DisruptionBudget `json:"budget,omitempty"`
+	Binding    *BindingInfo      `json:"binding,omitempty"`
+	CRD        *CRDInfo          `json:"crd,omitempty"`
+	Quota      *QuotaInfo        `json:"quota,omitempty"`
+	Limits     []LimitItem       `json:"limits,omitempty"`
+	Webhooks   []Webhook         `json:"webhooks,omitempty"`
+	APIService *APIServiceInfo   `json:"apiService,omitempty"`
+	Claims     *StatefulClaims   `json:"claims,omitempty"`
+	Route      *RouteInfo        `json:"route,omitempty"`
+	Gateway    *GatewayInfo      `json:"gateway,omitempty"`
+	Ingress    []IngressRule     `json:"ingress,omitempty"`
+	Volume     *VolumeClaim      `json:"volume,omitempty"`
+	Service    *ServicePorts     `json:"service,omitempty"`
+	Containers []ContainerInfo   `json:"containers,omitempty"`
+	// Logs: the logs of the (live) Pod can be read, /api/objects/{uid}/logs.
+	Logs        bool         `json:"logs,omitempty"`
+	Pod         *PodInfo     `json:"pod,omitempty"`
+	ServiceInfo *ServiceInfo `json:"serviceInfo,omitempty"`
 	// ConditionsNow: the conditions it has now (not pruned like the
 	// history in Conditions).
 	ConditionsNow []CurrentCondition `json:"conditionsNow,omitempty"`
@@ -659,6 +675,7 @@ func (s *Server) object(w http.ResponseWriter, r *http.Request) {
 		}
 		if d.Resource == "pods" {
 			d.Containers = podContainers(data)
+			d.Logs = s.Pods != nil
 			if d.Pod, err = s.podInfo(ctx, data); err != nil {
 				s.fail(w, err)
 				return
