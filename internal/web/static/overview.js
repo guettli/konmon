@@ -21,6 +21,8 @@ async function viewOverview() {
   // An empty database: say how to fill it instead of empty cards.
   const objects = o.coverage.find((c) => c.table === "objects");
   if (!o.lastWrite && !(objects && objects.rows)) {
+    // The file this UI reads: konmon run should write to it.
+    const db = (await api("/api/summary").catch(() => ({}))).db || "konmon.db";
     show(
       el("h1", {}, "Overview"),
       el(
@@ -35,7 +37,7 @@ async function viewOverview() {
             "li",
             {},
             "On this machine, with your kubeconfig: ",
-            el("code", {}, "konmon run --db konmon.db"),
+            el("code", {}, `konmon run --db ${db}`),
             " (in another terminal), then reload. The first objects arrive within a minute.",
           ),
           el(
