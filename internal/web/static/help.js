@@ -83,6 +83,10 @@ const helpObjects = [
     "Role, ClusterRole",
     "Bound by: the bindings which grant it and their subjects; the ClusterRoles it is aggregated into.",
   ],
+  [
+    "CustomResourceDefinition",
+    "What it defines, how many of its objects are stored (linked), its versions; stored versions other than the storage version (to migrate) pointed out.",
+  ],
   ["StorageClass", "Used by: its PVCs and PVs in all namespaces."],
   ["PriorityClass", "Used by: the workloads whose Pods run with it, in all namespaces."],
   ["Node", "Requests against allocatable, reboots, its Pods."],

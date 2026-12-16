@@ -1757,6 +1757,18 @@ func (s *Store) AnyLive(ctx context.Context, gr schema.GroupResource) (bool, err
 	return exists, nil
 }
 
+// CountLive is the number of stored objects of a type which are not
+// deleted (index objects_by_group_resource).
+func (s *Store) CountLive(ctx context.Context, gr schema.GroupResource) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM objects WHERE api_group = ? AND resource = ? AND deleted_at IS NULL`,
+		gr.Group, gr.Resource).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("count %s: %w", gr, err)
+	}
+	return n, nil
+}
+
 // LiveObjectsOf calls fn for every object of a type which is not deleted,
 // with its JSON.
 func (s *Store) LiveObjectsOf(ctx context.Context, gr schema.GroupResource, fn func(row ObjectRow, object []byte) error) error {

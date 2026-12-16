@@ -569,6 +569,7 @@ type objectDetail struct {
 	Autoscaler  *AutoscalerStatus `json:"autoscaler,omitempty"`
 	Budget      *DisruptionBudget `json:"budget,omitempty"`
 	Binding     *BindingInfo      `json:"binding,omitempty"`
+	CRD         *CRDInfo          `json:"crd,omitempty"`
 	Ingress     []IngressRule     `json:"ingress,omitempty"`
 	Volume      *VolumeClaim      `json:"volume,omitempty"`
 	Service     *ServicePorts     `json:"service,omitempty"`
@@ -617,6 +618,10 @@ func (s *Server) object(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if d.Binding, err = s.bindingInfo(ctx, d.Resource, d.Namespace, data); err != nil {
+			s.fail(w, err)
+			return
+		}
+		if d.CRD, err = s.crdInfo(ctx, d.Resource, data); err != nil {
 			s.fail(w, err)
 			return
 		}

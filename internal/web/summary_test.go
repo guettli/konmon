@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"k8s.io/apimachinery/pkg/labels"
 
@@ -352,5 +353,47 @@ func TestPodSelectorNetworkPolicy(t *testing.T) {
 	}
 	if _, _, ok := podSelector("networkpolicies", []byte(`{"spec":{"podSelector":{}}}`)); ok {
 		t.Error("another group")
+	}
+}
+
+func TestCRDInfo(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "konmon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gvr := schema.GroupVersionResource{Group: "example.com", Version: "v1", Resource: "widgets"}
+	err = st.Update(ctx, func(tx *store.Tx) error {
+		for _, name := range []string{"a", "b", "c"} {
+			ref := store.ObjectRef{GVR: gvr, Kind: "Widget", Namespace: "shop", Name: name, UID: "uid-" + name}
+			if _, err := tx.UpsertObject(ref, "1", "h", []byte(`{}`), false, t0); err != nil {
+				return err
+			}
+		}
+		return tx.MarkDeleted("uid-c", t0.Add(time.Minute))
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	crd := `{"spec":{"group":"example.com","scope":"Namespaced","names":{"plural":"widgets","kind":"Widget"},"versions":[
+		{"name":"v1","served":true,"storage":true},
+		{"name":"v1beta1","served":true,"deprecated":true,"deprecationWarning":"use v1"},
+		{"name":"v1alpha1","served":false}]},
+		"status":{"storedVersions":["v1alpha1","v1beta1","v1"]}}`
+	info, err := (&Server{Store: st}).crdInfo(ctx, crdResource, []byte(crd))
+	if err != nil || info == nil {
+		t.Fatal(info, err)
+	}
+	if info.Kind != "Widget" || info.Resource != "widgets.example.com" || info.Scope != "Namespaced" || info.Objects != 2 ||
+		len(info.Versions) != 3 || info.Versions[1].Warning != "use v1" ||
+		!slices.Equal(info.Migrate, []string{"v1alpha1", "v1beta1"}) || !slices.Equal(info.NotServed, []string{"v1alpha1"}) {
+		t.Errorf("%+v", info)
+	}
+	// Not decodable: a summary without objects.
+	if info, err := (&Server{Store: st}).crdInfo(ctx, crdResource, []byte(`[`)); err != nil || info == nil || info.Objects != 0 || len(info.Migrate) != 0 {
+		t.Errorf("broken: %+v %v", info, err)
+	}
+	if info, err := (&Server{Store: st}).crdInfo(ctx, "services", []byte(crd)); info != nil || err != nil {
+		t.Errorf("a Service: %+v %v", info, err)
 	}
 }
