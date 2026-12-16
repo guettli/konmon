@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	policyv1 "k8s.io/api/policy/v1"
@@ -926,4 +927,37 @@ func podSelector(resource string, data []byte) (selector string, all, ok bool) {
 		return sel.String(), sel.Empty(), true
 	}
 	return "", false, false
+}
+
+// StatefulClaims is what names the PVCs of a StatefulSet: its
+// volumeClaimTemplates, the ordinals of its Pods (Start to
+// Start+Replicas-1); PVCs of other ordinals stay after a scale-down.
+type StatefulClaims struct {
+	Templates []string `json:"templates"`
+	Start     int32    `json:"start"`
+	Replicas  int32    `json:"replicas"`
+}
+
+// statefulClaims: the claim templates of a stored StatefulSet; nil for
+// others and StatefulSets without templates.
+func statefulClaims(resource string, data []byte) *StatefulClaims {
+	if resource != "statefulsets.apps" {
+		return nil
+	}
+	var sts appsv1.StatefulSet
+	_ = json.Unmarshal(data, &sts)
+	if len(sts.Spec.VolumeClaimTemplates) == 0 {
+		return nil
+	}
+	c := &StatefulClaims{Replicas: 1}
+	if sts.Spec.Replicas != nil {
+		c.Replicas = *sts.Spec.Replicas
+	}
+	if sts.Spec.Ordinals != nil {
+		c.Start = sts.Spec.Ordinals.Start
+	}
+	for _, t := range sts.Spec.VolumeClaimTemplates {
+		c.Templates = append(c.Templates, t.Name)
+	}
+	return c
 }

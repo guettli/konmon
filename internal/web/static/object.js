@@ -501,6 +501,7 @@ async function viewObject(args, params) {
   const podsBox = workloadPods(o);
   const grantsBox = o.resource === "serviceaccounts" && !o.deletedAt ? grants(uid) : null;
   const callersBox = o.resource === "services" && !o.deletedAt ? referencedBy(uid) : null;
+  const claimsBox = o.claims ? statefulVolumes(o) : null;
   const boundBox =
     ["roles.rbac.authorization.k8s.io", "clusterroles.rbac.authorization.k8s.io"].includes(o.resource) && !o.deletedAt
       ? boundBy(uid)
@@ -834,6 +835,7 @@ async function viewObject(args, params) {
       ? [el("h2", {}, "Volume usage (last 3 days)"), volumeChart(o.namespace, o.name, "Used")]
       : null,
     rolloutBox,
+    claimsBox ? [el("h2", {}, "Volumes"), claimsBox] : null,
     el("details", { class: "commands" }, el("summary", {}, "kubectl commands"), commands),
     el("h2", {}, `Findings (${o.findings.length})`),
     o.findings.length
@@ -1863,4 +1865,79 @@ function apiServiceLine(a) {
         : "locally (the API server itself)",
     ),
   );
+}
+
+// statefulVolumes: the PVCs of a StatefulSet, <template>-<name>-<ordinal>,
+// with the usage of their volumes; those of ordinals without a Pod (left
+// after a scale-down) marked: they still cost storage.
+function statefulVolumes(o) {
+  const c = o.claims;
+  const box = el("div", {}, el("p", { class: "muted" }, "Loading…"));
+  const prefixes = c.templates.map((t) => `${t}-${o.name}-`);
+  api("/api/volumes")
+    .then((data) => {
+      const rows = [];
+      for (const v of data.volumes) {
+        if (v.namespace !== o.namespace) continue;
+        const i = prefixes.findIndex((p) => v.pvc.startsWith(p) && /^\d+$/.test(v.pvc.slice(p.length)));
+        if (i < 0) continue;
+        const ordinal = Number(v.pvc.slice(prefixes[i].length));
+        const unused = ordinal < c.start || ordinal >= c.start + c.replicas;
+        rows.push({ ...v, template: c.templates[i], ordinal, unused });
+      }
+      fill(
+        box,
+        data.note ? el("p", { class: "muted" }, data.note) : null,
+        rows.length
+          ? localTable(
+              [
+                {
+                  key: "pvc",
+                  label: "PVC",
+                  value: (v) => v.pvc,
+                  cell: (v) => el("td", { class: "wrap" }, objectLink(v.uid, v.pvc)),
+                },
+                { key: "template", label: "Template", value: (v) => v.template, cls: "nowrap" },
+                {
+                  key: "ordinal",
+                  label: "Ordinal",
+                  value: (v) => v.ordinal,
+                  cell: (v) =>
+                    el(
+                      "td",
+                      v.unused
+                        ? { class: "nowrap level-WARN", title: "No Pod of this ordinal: kept after a scale-down." }
+                        : { class: "nowrap" },
+                      String(v.ordinal),
+                      v.unused ? " (no Pod)" : "",
+                    ),
+                },
+                {
+                  key: "capacity",
+                  label: "Size",
+                  value: (v) => v.capacityBytes ?? -1,
+                  cell: (v) =>
+                    el("td", { class: "nowrap" }, v.capacityBytes ? bytes(v.capacityBytes) : v.requested || ""),
+                },
+                {
+                  key: "used",
+                  label: "Used",
+                  value: (v) => v.usedBytes ?? -1,
+                  cell: (v) => el("td", { class: "nowrap" }, v.usedBytes !== undefined ? bytes(v.usedBytes) : ""),
+                },
+                {
+                  key: "free",
+                  label: "Free",
+                  value: (v) => v.freePercent ?? 101,
+                  cell: (v) => percentCell(v.freePercent),
+                },
+              ],
+              rows,
+              "ordinal",
+            )
+          : el("p", { class: "muted" }, "No PVC of its templates stored."),
+      );
+    })
+    .catch((err) => fill(box, el("p", { class: "error" }, err.message)));
+  return box;
 }

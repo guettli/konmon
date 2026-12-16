@@ -576,6 +576,7 @@ type objectDetail struct {
 	Limits      []LimitItem       `json:"limits,omitempty"`
 	Webhooks    []Webhook         `json:"webhooks,omitempty"`
 	APIService  *APIServiceInfo   `json:"apiService,omitempty"`
+	Claims      *StatefulClaims   `json:"claims,omitempty"`
 	Ingress     []IngressRule     `json:"ingress,omitempty"`
 	Volume      *VolumeClaim      `json:"volume,omitempty"`
 	Service     *ServicePorts     `json:"service,omitempty"`
@@ -608,6 +609,7 @@ func (s *Server) object(w http.ResponseWriter, r *http.Request) {
 		d.Budget = disruptionBudget(d.Resource, data)
 		d.Quota = quotaInfo(d.Resource, data)
 		d.Limits = limitRange(d.Resource, data)
+		d.Claims = statefulClaims(d.Resource, data)
 		d.ServiceInfo = serviceInfo(d.Resource, data)
 		if d.Volume, err = s.volumeClaim(ctx, d.Resource, data); err != nil {
 			s.fail(w, err)

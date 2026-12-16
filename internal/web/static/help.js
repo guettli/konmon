@@ -58,7 +58,7 @@ const helpObjects = [
   ],
   [
     "Deployment, StatefulSet, DaemonSet, Argo Rollout",
-    "Ready, updated and available of desired, conditions not as they should be; its Pods, usage charts; for a Deployment its rollouts.",
+    "Ready, updated and available of desired, conditions not as they should be; its Pods, usage charts; for a Deployment its rollouts; for a StatefulSet its PVCs with their usage.",
   ],
   ["Job, CronJob", "Running, succeeded and failed; the schedule, last run and last success."],
   ["HorizontalPodAutoscaler", "Replicas within min and max, each metric against its target."],
