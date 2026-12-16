@@ -487,6 +487,47 @@ function volumeChart(namespace, pvc, title = "Used") {
   return box;
 }
 
+// sparkline: a tiny line of values (-1: no data, a gap) over the window,
+// with the request as a dashed line when it is in reach: the trend at a
+// glance.
+function sparkline(values, request, what) {
+  const width = 84,
+    height = 16;
+  const known = values.filter((v) => v >= 0);
+  if (known.length < 2) return null;
+  const peak = Math.max(...known);
+  // The request only when it is near enough to see both.
+  const showRequest = request > 0 && request < peak * 3;
+  const top = Math.max(peak, showRequest ? request : 0) || 1;
+  const x = (i) => (i / (values.length - 1)) * width;
+  const y = (v) => height - 1 - (v / top) * (height - 2);
+  const svg = svgEl("svg", {
+    class: "spark",
+    viewBox: `0 0 ${width} ${height}`,
+    width: String(width),
+    height: String(height),
+    role: "img",
+    "aria-label": `${what} over the window (${what === "CPU" ? "average" : "highest"} per step), up to ${what === "CPU" ? cores(peak) : bytes(peak)}`,
+  });
+  if (showRequest)
+    svg.append(
+      svgEl("line", {
+        x1: "0",
+        x2: String(width),
+        y1: String(y(request)),
+        y2: String(y(request)),
+        class: "mark-request",
+      }),
+    );
+  let d = "";
+  values.forEach((v, i) => {
+    if (v < 0) return;
+    d += `${d && values[i - 1] >= 0 ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`;
+  });
+  svg.append(svgEl("path", { d, class: "spark-line" }));
+  return el("div", {}, svg);
+}
+
 // count: a number short, like 1.2M or 3.4k.
 function count(v) {
   return v >= 999500 ? `${+(v / 1e6).toFixed(1)}M` : v >= 1000 ? `${+(v / 1e3).toFixed(1)}k` : String(Math.round(v));

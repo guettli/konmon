@@ -644,6 +644,18 @@ svg.strip .strip-tick {
   stroke: var(--warn);
   stroke-width: 1.5;
 }
+svg.spark {
+  display: block;
+}
+svg.spark .spark-line {
+  fill: none;
+  stroke: var(--link);
+  stroke-width: 1.2;
+}
+svg.spark .mark-request {
+  stroke: var(--muted);
+  stroke-dasharray: 2 2;
+}
 .title-row {
   display: flex;
   gap: 12px;
