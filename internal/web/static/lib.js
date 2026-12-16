@@ -76,7 +76,8 @@ function ago(t, now) {
 
 function timeCell(t, now) {
   if (!t) return el("td", { class: "nowrap" });
-  return el("td", { class: "nowrap", title: new Date(t).toISOString() }, ago(t, now));
+  const iso = new Date(t).toISOString();
+  return el("td", { class: "nowrap", title: iso, "data-csv": iso }, ago(t, now));
 }
 
 function levelSpan(level) {
@@ -142,6 +143,19 @@ function renderTable(columns, rows, params, onSort) {
   const table = el("div", { class: "table-wrap" }, el("table", {}, el("thead", {}, head), body));
   if (rows.length > max)
     table.append(el("p", { class: "muted" }, `Showing ${max} of ${rows.length} rows: filter to see the others.`));
+  if (rows.length)
+    table.append(
+      el(
+        "button",
+        {
+          type: "button",
+          class: "csv",
+          title: "Download these rows (all of them, as sorted) as CSV",
+          onclick: () => saveFile(toCSV(columns, rows), `konmon-${parseHash().view}.csv`, "text/csv"),
+        },
+        "CSV",
+      ),
+    );
   return table;
 }
 
@@ -491,4 +505,46 @@ function lineChart({ title, series, marks = [], format, width = 360, height = 12
     series.filter((s) => s.name).map((s) => el("span", { class: `key ${s.cls}` }, s.name)),
   );
   return el("div", { class: "chart-box" }, svg, legend);
+}
+
+// toCSV: the rows as the table shows them (the text of each cell; times
+// as ISO), RFC 4180 quoted; a cell a spreadsheet would run as a formula
+// (= + - @) starts with '.
+function toCSV(columns, rows) {
+  const quote = (v) => {
+    let s = String(v ?? "");
+    // A plain number stays a number.
+    if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = "'" + s;
+    return /[",\n\r]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
+  };
+  const text = (c, r) => {
+    if (!c.cell) return c.value(r);
+    const td = c.cell(r);
+    return td.dataset.csv ?? cellText(td).trim();
+  };
+  return (
+    [columns.map((c) => quote(c.label)), ...rows.map((r) => columns.map((c) => quote(text(c, r))))]
+      .map((line) => line.join(","))
+      .join("\r\n") + "\r\n"
+  );
+}
+
+// cellText: the text of a node, its lines (div, p) separated by " · ".
+function cellText(node) {
+  return [...node.childNodes]
+    .map((n) =>
+      n.nodeType === Node.TEXT_NODE ? n.textContent : (/^(DIV|P)$/.test(n.tagName) ? " · " : "") + cellText(n),
+    )
+    .join("");
+}
+
+// saveFile downloads text as a file.
+function saveFile(text, filename, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = el("a", { href: url, download: filename });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  // Later: some browsers start the download after the click returns.
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
 }

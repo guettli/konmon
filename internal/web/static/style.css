@@ -570,3 +570,8 @@ kbd {
 .gsearch-results a:focus {
   outline: 2px solid var(--link);
 }
+button.csv {
+  margin-top: 4px;
+  font-size: 12px;
+  padding: 0 6px;
+}

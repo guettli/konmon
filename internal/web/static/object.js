@@ -108,15 +108,7 @@ function downloadButton(text, filename) {
   return el(
     "button",
     {
-      onclick: () => {
-        const url = URL.createObjectURL(new Blob([text], { type: "application/yaml" }));
-        const a = el("a", { href: url, download: filename });
-        document.body.append(a);
-        a.click();
-        a.remove();
-        // Later: some browsers start the download after the click returns.
-        setTimeout(() => URL.revokeObjectURL(url), 10000);
-      },
+      onclick: () => saveFile(text, filename, "application/yaml"),
     },
     "download",
   );
