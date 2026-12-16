@@ -764,6 +764,7 @@ async function viewObject(args, params) {
       o.deletedAt ? [el("dt", {}, "Deleted"), el("dd", { title: o.deletedAt }, ago(o.deletedAt))] : null,
     ),
     o.workload ? workloadLine(o.workload) : null,
+    o.job ? jobLine(o.job) : null,
     o.containers?.length ? [el("h2", {}, `Containers (${o.containers.length})`), containerTable(o.containers)] : null,
     o.conditionsNow?.length ? [el("h2", {}, "Conditions now"), conditionsNow(o.conditionsNow)] : null,
     nodeBox ? [el("h2", {}, "Node"), nodeBox] : null,
@@ -1139,5 +1140,47 @@ function conditionsNow(conditions) {
     ],
     rows,
     "",
+  );
+}
+
+// jobLine: a Job (running, succeeded, failed of completions, done) or a
+// CronJob (schedule, suspended, last run and last success) in one line.
+function jobLine(j) {
+  if (j.schedule) {
+    // The last run started after the last success and none runs now: it
+    // failed (or was never created). Without lastSuccessfulTime (older
+    // clusters) nothing is judged.
+    const failing =
+      j.active === 0 && j.lastSchedule && j.lastSuccessful && Date.parse(j.lastSchedule) > Date.parse(j.lastSuccessful);
+    return el(
+      "div",
+      { class: "workload-line" },
+      el(
+        "p",
+        {},
+        `schedule ${j.schedule}`,
+        j.suspended ? el("span", { class: "level-WARN" }, " · suspended") : "",
+        ` · ${j.active} running`,
+        " · last started ",
+        j.lastSchedule ? el("span", { title: j.lastSchedule }, ago(j.lastSchedule)) : "never",
+        " · last succeeded ",
+        j.lastSuccessful
+          ? el("span", { title: j.lastSuccessful, class: failing ? "level-WARN" : "" }, ago(j.lastSuccessful))
+          : el("span", { class: "muted" }, "not known"),
+      ),
+    );
+  }
+  return el(
+    "div",
+    { class: "workload-line" },
+    el(
+      "p",
+      { class: j.done?.startsWith("Failed") ? "level-WARN" : "" },
+      `${j.active} running, ${j.succeeded} succeeded`,
+      j.completions ? ` of ${j.completions}` : "",
+      `, ${j.failed} failed`,
+      j.done ? ` · ${j.done}` : "",
+      j.suspended ? el("span", { class: "level-WARN" }, " · suspended") : "",
+    ),
   );
 }
