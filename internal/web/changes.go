@@ -281,3 +281,50 @@ func diffMaps(prefix string, a, b map[string]any, paths *[]string) {
 		}
 	}
 }
+
+// RevisionPaths: what a revision changed against the one before.
+type RevisionPaths struct {
+	ResourceVersion string   `json:"resourceVersion"`
+	Paths           []string `json:"paths"`
+	// StatusOnly: only status (or noisy metadata) changed; First: the
+	// oldest stored revision, nothing to compare.
+	StatusOnly bool `json:"statusOnly,omitempty"`
+	First      bool `json:"first,omitempty"`
+}
+
+// maxRevisionPaths is the number of revisions revisionPaths compares:
+// each is decompressed and parsed.
+const maxRevisionPaths = 50
+
+// revisionPaths serves the changed fields of the newest revisions of an
+// object (?limit=, at most maxRevisionPaths), newest first: the revision
+// list of the object page shows them.
+func (s *Server) revisionPaths(w http.ResponseWriter, r *http.Request) {
+	limit := maxRevisionPaths
+	if n, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && n > 0 && n < limit {
+		limit = n
+	}
+	// One more: the oldest listed is compared with the one before.
+	revs, err := s.Store.LatestRevisions(r.Context(), r.PathValue("uid"), limit+1)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	result := []RevisionPaths{}
+	parsed := make([]map[string]any, len(revs))
+	for i := range revs {
+		parsed[i] = parseQuiet(revs[i].Object)
+	}
+	for i := 0; i < len(revs) && i < limit; i++ {
+		rp := RevisionPaths{ResourceVersion: revs[i].ResourceVersion, Paths: []string{}}
+		if i+1 < len(revs) {
+			paths, statusOnly := changedMapPaths(parsed[i+1], parsed[i])
+			rp.Paths = append(rp.Paths, paths...)
+			rp.StatusOnly = statusOnly
+		} else {
+			rp.First = true
+		}
+		result = append(result, rp)
+	}
+	s.writeJSON(w, result)
+}

@@ -944,6 +944,22 @@ func (s *Store) Revisions(ctx context.Context, uid string, since time.Time) ([]R
 	if err != nil {
 		return nil, fmt.Errorf("read revisions of %s: %w", uid, err)
 	}
+	return scanRevisions(rows, uid)
+}
+
+// LatestRevisions returns the newest limit revisions of one object with
+// their content, newest first.
+func (s *Store) LatestRevisions(ctx context.Context, uid string, limit int) ([]Revision, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT resource_version, observed_at, object_gz FROM revisions
+		WHERE uid = ? ORDER BY observed_at DESC, rowid DESC LIMIT ?`, uid, limit)
+	if err != nil {
+		return nil, fmt.Errorf("read revisions of %s: %w", uid, err)
+	}
+	return scanRevisions(rows, uid)
+}
+
+func scanRevisions(rows *sql.Rows, uid string) ([]Revision, error) {
 	defer func() { _ = rows.Close() }()
 	var result []Revision
 	for rows.Next() {
@@ -954,6 +970,7 @@ func (s *Store) Revisions(ctx context.Context, uid string, since time.Time) ([]R
 			return nil, err
 		}
 		r.ObservedAt = fromMS(observed)
+		var err error
 		if r.Object, err = gunzipBytes(gz); err != nil {
 			return nil, fmt.Errorf("decompress revision %s of %s: %w", r.ResourceVersion, uid, err)
 		}

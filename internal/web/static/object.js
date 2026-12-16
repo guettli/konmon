@@ -798,6 +798,30 @@ async function viewObject(args, params) {
   );
   tableOfContents(toc);
   renderTimeline();
+  if (o.revisions.length) revisionPaths(uid);
+}
+
+// revisionPaths adds to the newest revisions in the list what each
+// changed (the fields, or status only): the interesting one is found
+// without opening each.
+function revisionPaths(uid) {
+  api(`/api/objects/${encodeURIComponent(uid)}/revisionpaths`)
+    .then((list) => {
+      const options = main().querySelectorAll("select.revisions option");
+      const byRV = new Map(list.map((x) => [x.resourceVersion, x]));
+      for (const opt of options) {
+        const x = byRV.get(opt.value);
+        if (!x || x.first) continue;
+        const fields =
+          x.paths.length > 4 ? x.paths.slice(0, 4).join(", ") + `, +${x.paths.length - 4}` : x.paths.join(", ");
+        opt.textContent += x.statusOnly ? ` · status only (${fields})` : ` · ${fields || "no field changed"}`;
+        if (x.statusOnly) opt.classList.add("muted");
+        opt.title = x.paths.join("\n");
+      }
+    })
+    .catch(() => {
+      // Only a help: the list works without.
+    });
 }
 
 // tableOfContents fills toc with links to the h2 sections of the page;
