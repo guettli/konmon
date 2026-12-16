@@ -141,12 +141,7 @@ async function viewChanges(params) {
         "label",
         {},
         "Namespace",
-        el("input", {
-          type: "text",
-          value: get("namespace"),
-          placeholder: "all",
-          onchange: (e) => refetch({ namespace: e.target.value.trim() }),
-        }),
+        namespaceInput(get("namespace"), (v) => refetch({ namespace: v })),
       ),
       searchBox(get("q"), "Search name, namespace, kind", (v) => refetch({ q: v })),
       get("namespace")

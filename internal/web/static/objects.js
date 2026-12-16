@@ -93,12 +93,7 @@ async function viewObjects(params) {
           "label",
           {},
           "Namespace",
-          el("input", {
-            type: "text",
-            value: ns,
-            placeholder: "all",
-            onchange: (e) => refetch({ namespace: e.target.value.trim() }),
-          }),
+          namespaceInput(ns, (v) => refetch({ namespace: v })),
         ),
         searchBox(q, "Search name, namespace, kind", (v) => refetch({ q: v })),
         el(
