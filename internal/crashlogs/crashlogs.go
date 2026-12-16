@@ -162,33 +162,63 @@ func (c *Collector) enqueue(j job, now time.Time) {
 		return
 	}
 	c.seen[j.log.ContainerID] = now
-	c.offer(j, now)
-}
-
-// offer queues j if its container's turn has come and the queue has room;
-// else it waits in pending, replacing an older instance of the container
-// (which is then skipped). Under mu.
-func (c *Collector) offer(j job, now time.Time) {
-	key := j.log.UID + "/" + j.log.Container
-	if t, ok := c.last[key]; (!ok || now.Sub(t) >= perContainerEvery) && !now.Before(j.notBefore) {
-		select {
-		case c.queue <- j:
-			c.last[key] = now
-			if p, ok := c.pending[key]; ok && p.log.ContainerID == j.log.ContainerID {
-				delete(c.pending, key)
-			}
-			return
-		default:
-			c.dropped++
-			if c.dropped == 1 || c.dropped%100 == 0 {
-				c.log().Warn("many crashed containers at once: the logs of some are read later or not at all", "waiting", len(c.pending)+1)
-			}
+	if c.offer(j, now) == full {
+		c.dropped++
+		if c.dropped == 1 || c.dropped%100 == 0 {
+			c.log().Warn("many crashed containers at once: the logs of some are read later or not at all", "waiting", len(c.pending))
 		}
 	}
-	if p, ok := c.pending[key]; ok && p.log.FinishedAt.After(j.log.FinishedAt) {
-		return
+}
+
+type offered int
+
+const (
+	queued offered = iota
+	waiting
+	full
+)
+
+// pendingKey: a new instance waits per container (a newer one replaces
+// it: crash loop), a retry per instance (it is not replaced).
+func pendingKey(j *job) string {
+	if j.tries > 0 {
+		return "retry/" + j.log.ContainerID
 	}
-	c.pending[key] = j
+	return j.log.UID + "/" + j.log.Container
+}
+
+// offer queues j if its turn has come (a new instance: its container was
+// not read for perContainerEvery; a retry: after notBefore) and the queue
+// has room; else it waits in pending. Under mu.
+func (c *Collector) offer(j job, now time.Time) offered {
+	key := j.log.UID + "/" + j.log.Container
+	pk := pendingKey(&j)
+	turn := !now.Before(j.notBefore)
+	if j.tries == 0 {
+		t, ok := c.last[key]
+		turn = !ok || now.Sub(t) >= perContainerEvery
+	}
+	result := waiting
+	if turn {
+		select {
+		case c.queue <- j:
+			if j.tries == 0 {
+				c.last[key] = now
+			}
+			// It, or an older instance of the container (skipped).
+			if p, ok := c.pending[pk]; ok && !p.log.FinishedAt.After(j.log.FinishedAt) {
+				delete(c.pending, pk)
+			}
+			return queued
+		default:
+			result = full
+		}
+	}
+	if p, ok := c.pending[pk]; ok && p.log.FinishedAt.After(j.log.FinishedAt) {
+		return result
+	}
+	c.pending[pk] = j
+	return result
 }
 
 // sweep queues the pending instances whose turn has come and forgets old
@@ -209,6 +239,21 @@ func (c *Collector) sweep(now time.Time) {
 			delete(c.last, key)
 		}
 	}
+}
+
+// retry offers j again after a failure which may pass, up to attempts
+// reads; false if it had its attempts.
+func (c *Collector) retry(j job) bool {
+	if j.tries+1 >= attempts {
+		return false
+	}
+	j.tries++
+	now := c.now()
+	j.notBefore = now.Add(retryAfter)
+	c.mu.Lock()
+	c.offer(j, now)
+	c.mu.Unlock()
+	return true
 }
 
 // Run reads the queued logs until ctx ends.
@@ -234,32 +279,27 @@ func (c *Collector) Run(ctx context.Context) error {
 		}
 		// Read before (by an earlier konmon, or kept in seen no more).
 		stored, err := c.Store.HasCrashLog(ctx, j.log.UID, j.log.Container, j.log.ContainerID)
-		if err != nil {
-			if ctx.Err() != nil {
-				return nil
+		switch {
+		case ctx.Err() != nil:
+			return nil
+		case err != nil:
+			if !c.retry(j) {
+				c.log().Warn("cannot read crash logs", "err", err)
 			}
-			c.log().Warn("cannot read crash logs", "err", err)
 			continue
-		}
-		if stored {
+		case stored:
 			continue
 		}
 		passing := c.read(ctx, &j)
 		if ctx.Err() != nil {
 			return nil
 		}
-		if passing != nil && j.tries+1 < attempts {
-			j.tries++
-			j.notBefore = c.now().Add(retryAfter)
-			c.mu.Lock()
-			c.offer(j, c.now())
-			c.mu.Unlock()
-		} else {
+		if passing == nil || !c.retry(j) {
 			if passing != nil {
 				j.log.Error = passing.Error()
 			}
 			err := c.Store.Update(ctx, func(tx *store.Tx) error { return tx.AddCrashLog(&j.log) })
-			if err != nil && ctx.Err() == nil {
+			if err != nil && ctx.Err() == nil && !c.retry(j) {
 				c.log().Warn("cannot store crash logs", "namespace", j.log.Namespace, "pod", j.log.Pod, "container", j.log.Container, "err", err)
 			}
 		}
@@ -305,16 +345,42 @@ func (c *Collector) read(ctx context.Context, j *job) (passing error) {
 		}
 		return err
 	}
-	after, err := c.locate(ctx, j)
-	if err != nil {
+	// The slot read must still hold the instance: else a newer one may
+	// have been read. A Pod deleted meanwhile: what was read is its.
+	pod, err := c.Client.Pods(j.log.Namespace).Get(ctx, j.log.Pod, metav1.GetOptions{})
+	switch {
+	case err != nil && !apierrors.IsNotFound(err):
 		return err
-	}
-	if j.log.Error != "" || after != previous {
-		j.log.Error = ""
+	case err == nil && string(pod.UID) == j.log.UID && !stillThere(pod, j.log.Container, j.log.ContainerID, previous):
 		return errMoved
 	}
 	j.log.Logs = podlogs.Truncate(text, maxBytes, cut)
 	return nil
+}
+
+// stillThere tells whether the logs of the slot read (previous or
+// current) are still those of the instance with containerID: the
+// previous slot still holds it, or the current one does or no newer
+// instance started yet (it moved to lastState while the container waits,
+// as in CrashLoopBackOff).
+func stillThere(pod *corev1.Pod, container, containerID string, previous bool) bool {
+	for _, list := range [][]corev1.ContainerStatus{pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses} {
+		for i := range list {
+			cs := &list[i]
+			if cs.Name != container {
+				continue
+			}
+			last := cs.LastTerminationState.Terminated
+			if previous {
+				return last != nil && last.ContainerID == containerID
+			}
+			if t := cs.State.Terminated; t != nil {
+				return t.ContainerID == containerID
+			}
+			return cs.State.Running == nil && last != nil && last.ContainerID == containerID
+		}
+	}
+	return false
 }
 
 // locate finds the instance of j in its Pod: the current one (previous

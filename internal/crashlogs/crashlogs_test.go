@@ -313,3 +313,70 @@ func TestWhere(t *testing.T) {
 		}
 	}
 }
+
+func TestStillThere(t *testing.T) {
+	status := func(state, last corev1.ContainerState) *corev1.Pod {
+		return &corev1.Pod{Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{
+			{Name: "app", State: state, LastTerminationState: last},
+		}}}
+	}
+	ended := corev1.ContainerState{Terminated: terminated("c://1", 1, "Error")}
+	waiting := corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}}
+	running := corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}
+	newer := corev1.ContainerState{Terminated: terminated("c://2", 1, "Error")}
+	for name, c := range map[string]struct {
+		pod      *corev1.Pod
+		previous bool
+		want     bool
+	}{
+		"current still ended":              {status(ended, corev1.ContainerState{}), false, true},
+		"crash loop: moved, waits":         {status(waiting, ended), false, true},
+		"restarted: a newer one runs":      {status(running, ended), false, false},
+		"previous still previous":          {status(running, ended), true, true},
+		"previous replaced by a newer one": {status(running, newer), true, false},
+		"current replaced":                 {status(newer, ended), false, false},
+	} {
+		if got := stillThere(c.pod, "app", "c://1", c.previous); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
+
+func TestRetryIsNotACrashLoop(t *testing.T) {
+	now := t0
+	c := &Collector{Now: func() time.Time { return now }}
+	c.init()
+	j := job{log: store.CrashLog{UID: "u", Container: "app", ContainerID: "c://1", FinishedAt: t0}}
+	c.enqueue(j, now)
+	<-c.queue
+	// A newer instance of the container waits (crash loop).
+	c.enqueue(job{log: store.CrashLog{UID: "u", Container: "app", ContainerID: "c://2", FinishedAt: t0.Add(time.Second)}}, now)
+	if !c.retry(j) || len(c.pending) != 2 {
+		t.Fatalf("retry not kept: %+v", c.pending)
+	}
+	now = t0.Add(retryAfter)
+	c.sweep(now)
+	if len(c.queue) != 1 || (<-c.queue).log.ContainerID != "c://1" {
+		t.Fatal("retry not queued after retryAfter")
+	}
+	j.tries = attempts - 1
+	if c.retry(j) {
+		t.Error("retried beyond attempts")
+	}
+}
+
+func TestReadKeepsLogsOfAPodDeletedMeanwhile(t *testing.T) {
+	pod := crashingPod()
+	client := fake.NewClientset(pod)
+	r := &logReactor{onRead: func(string) {
+		if err := client.Tracker().Delete(schema.GroupVersionResource{Version: "v1", Resource: "pods"}, "shop", "web"); err != nil {
+			t.Error(err)
+		}
+	}}
+	client.PrependReactor("get", "pods", r.react)
+	c := &Collector{Client: client.CoreV1()}
+	j := failed(pod)[0]
+	if err := c.read(t.Context(), &j); err != nil || j.log.Logs != "panic: boom\n" || j.log.Error != "" {
+		t.Errorf("read: %v %+v", err, j.log)
+	}
+}
