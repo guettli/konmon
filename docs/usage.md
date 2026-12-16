@@ -68,6 +68,7 @@ Times are stored as Unix milliseconds.
 `konmon web` serves a web UI for the database on http://127.0.0.1:8090 (`--listen`): In a cluster, `konmon run --web-listen` serves the same UI from the monitor, see [deploy](deploy.md#web-ui).
 
 - On a phone (narrower than 600 px) the navigation is behind a menu button and wide tables scroll sideways inside their box.
+- **Find object** (the box in the header; `/` on pages without their own search): objects by name, namespace or kind as you type, the name itself first; Enter or the arrow keys open one, the last entry lists all on Objects.
 - **Help** (`?` in the header, or the key `?`): what the levels mean, what each page shows, and how fresh the data is (live inside `konmon run --web-listen`, else as old as the database).
 - **Overview** (the start page): first the busy namespaces of the last hour (findings opened, containers terminated), each linking to its namespace page; the open findings by level and the worst checks, Pods with problems, the Nodes with the most requested, nearly full or filling volumes and the number of changes, each linking to its page; a chart of the open findings (WARN and above) of the last day or week, a click on it showing the findings open at that time; and what the database recorded since when (hours of usage, volume samples, ...), which tells why a page is still empty.
 - **Namespaces**: per namespace the open findings by level, the changes of the last day (status-only changes included) and the number of objects, the most alarming first.

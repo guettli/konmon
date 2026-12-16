@@ -195,13 +195,111 @@ window.addEventListener("keydown", (e) => {
     location.hash = "#/help";
     return;
   }
-  const box = main().querySelector('input[type="search"]');
+  // The search of the page, else the one in the header.
+  const box = main().querySelector('input[type="search"]') || document.getElementById("gsearch");
   if (box) {
     e.preventDefault();
     box.focus();
     box.select();
   }
 });
+// The header search finds objects by name (namespace, kind) on every
+// page: the first 10 as a list, Enter opens the first.
+const gsearch = document.getElementById("gsearch");
+const gresults = document.getElementById("gsearch-results");
+let gtimer = 0,
+  gseq = 0;
+function closeResults() {
+  gresults.hidden = true;
+  gresults.replaceChildren();
+}
+gsearch.addEventListener("input", () => {
+  clearTimeout(gtimer);
+  const q = gsearch.value.trim();
+  if (q.length < 2) return closeResults();
+  gtimer = setTimeout(async () => {
+    const mine = ++gseq;
+    try {
+      const r = await api("/api/objects?limit=50&q=" + encodeURIComponent(q));
+      if (mine !== gseq) return;
+      // The best first: the name itself, then names starting with it,
+      // then short names.
+      const word = q.toLowerCase().split(/\s+/).pop();
+      const rank = (o) => {
+        const n = o.name.toLowerCase();
+        return n === word ? 0 : n.startsWith(word) ? 1 : 2;
+      };
+      r.objects = r.objects
+        .map((o, i) => ({ o, i }))
+        .sort((a, b) => rank(a.o) - rank(b.o) || a.o.name.length - b.o.name.length || a.i - b.i)
+        .map((x) => x.o)
+        .slice(0, 10);
+      fill(
+        gresults,
+        r.objects.length
+          ? r.objects.map((o) =>
+              el(
+                "li",
+                { role: "option" },
+                el(
+                  "a",
+                  { href: hashFor("object", [o.uid], new URLSearchParams()) },
+                  el("span", { class: "muted" }, o.kind + " "),
+                  o.namespace ? o.namespace + "/" : "",
+                  o.name,
+                ),
+              ),
+            )
+          : el("li", { class: "muted" }, "No object found."),
+        r.total > r.objects.length
+          ? el(
+              "li",
+              {},
+              el(
+                "a",
+                { href: hashFor("objects", [], new URLSearchParams({ q })) },
+                `All ${r.totalCapped ? "many" : r.total} on Objects`,
+              ),
+            )
+          : null,
+      );
+      gresults.hidden = false;
+    } catch (e) {
+      fill(gresults, el("li", { class: "error" }, e.message));
+      gresults.hidden = false;
+    }
+  }, 250);
+});
+gsearch.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    gsearch.value = "";
+    closeResults();
+    gsearch.blur();
+  } else if (e.key === "Enter") {
+    gresults.querySelector("a")?.click();
+  } else if (e.key === "ArrowDown") {
+    e.preventDefault();
+    gresults.querySelector("a")?.focus();
+  }
+});
+gresults.addEventListener("keydown", (e) => {
+  const links = [...gresults.querySelectorAll("a")];
+  const i = links.indexOf(document.activeElement);
+  if (e.key === "ArrowDown" && i < links.length - 1) (e.preventDefault(), links[i + 1].focus());
+  else if (e.key === "ArrowUp") (e.preventDefault(), i > 0 ? links[i - 1].focus() : gsearch.focus());
+  else if (e.key === "Escape") (closeResults(), gsearch.focus());
+});
+// A chosen object, or a click elsewhere, closes the list.
+gresults.addEventListener("click", (e) => {
+  if (e.target.closest("a")) {
+    gsearch.value = "";
+    closeResults();
+  }
+});
+document.addEventListener("click", (e) => {
+  if (!e.target.closest(".gsearch")) closeResults();
+});
+
 route();
 refreshSummary();
 setInterval(refreshSummary, 30000);
