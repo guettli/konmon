@@ -743,3 +743,34 @@ function namespaceInput(value, onchange) {
     list,
   ];
 }
+
+// quotaTable: the resources of a ResourceQuota, used against hard; 90%
+// marked, 100% (nothing more of it may be created or requested) more.
+function quotaTable(q) {
+  return localTable(
+    [
+      { key: "resource", label: "Resource", value: (i) => i.resource, cls: "nowrap" },
+      {
+        key: "percent",
+        label: "Used of hard",
+        value: (i) => i.percent,
+        cell: (i) =>
+          el(
+            "td",
+            {
+              class: "nowrap" + (i.percent >= 100 ? " level-CRIT" : i.percent >= 90 ? " level-WARN" : ""),
+              "data-csv": i.percent >= 0 ? String(Math.round(i.percent)) : "",
+            },
+            i.percent >= 0
+              ? el("meter", { min: "0", max: "100", high: "90", optimum: "0", value: String(Math.min(i.percent, 100)) })
+              : null,
+            ` ${i.used || "?"} / ${i.hard}`,
+            i.percent >= 0 ? ` (${Math.round(i.percent)}%)` : i.hard === "0" ? " (none allowed)" : "",
+          ),
+      },
+    ],
+    q.items,
+    "percent",
+    "desc",
+  );
+}

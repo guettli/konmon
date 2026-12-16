@@ -82,6 +82,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/objects/{uid}/usedby", s.usedBy)
 	mux.HandleFunc("GET /api/objects/{uid}/bindings", s.bindings)
 	mux.HandleFunc("GET /api/objects/{uid}/boundby", s.boundBy)
+	mux.HandleFunc("GET /api/quotas", s.quotas)
 	mux.HandleFunc("GET /api/objects/{uid}/revisionpaths", s.revisionPaths)
 	mux.HandleFunc("GET /api/findings/{id}/rules", s.rules)
 	mux.HandleFunc("GET /api/evidence", s.evidence)
@@ -570,6 +571,8 @@ type objectDetail struct {
 	Budget      *DisruptionBudget `json:"budget,omitempty"`
 	Binding     *BindingInfo      `json:"binding,omitempty"`
 	CRD         *CRDInfo          `json:"crd,omitempty"`
+	Quota       *QuotaInfo        `json:"quota,omitempty"`
+	Limits      []LimitItem       `json:"limits,omitempty"`
 	Ingress     []IngressRule     `json:"ingress,omitempty"`
 	Volume      *VolumeClaim      `json:"volume,omitempty"`
 	Service     *ServicePorts     `json:"service,omitempty"`
@@ -600,6 +603,8 @@ func (s *Server) object(w http.ResponseWriter, r *http.Request) {
 		d.Job = jobStatus(d.Resource, data)
 		d.Autoscaler = autoscalerStatus(d.Resource, data)
 		d.Budget = disruptionBudget(d.Resource, data)
+		d.Quota = quotaInfo(d.Resource, data)
+		d.Limits = limitRange(d.Resource, data)
 		d.ServiceInfo = serviceInfo(d.Resource, data)
 		if d.Volume, err = s.volumeClaim(ctx, d.Resource, data); err != nil {
 			s.fail(w, err)

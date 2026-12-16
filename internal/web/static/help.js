@@ -87,6 +87,11 @@ const helpObjects = [
     "CustomResourceDefinition",
     "What it defines, how many of its objects are stored (linked), its versions; stored versions other than the storage version (to migrate) pointed out.",
   ],
+  [
+    "ResourceQuota",
+    "Each resource used against hard (90% marked, 100% more: the next object or request is refused), its scopes.",
+  ],
+  ["LimitRange", "Per type and resource the default request and limit, min, max."],
   ["StorageClass", "Used by: its PVCs and PVs in all namespaces."],
   ["PriorityClass", "Used by: the workloads whose Pods run with it, in all namespaces."],
   ["Node", "Requests against allocatable, reboots, its Pods."],
