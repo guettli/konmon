@@ -53,6 +53,11 @@ const helpPages = [
   ],
   ["objects", "Objects", "All stored objects: search by name, label or content; each has a page with its history."],
   ["types", "Types", "The resource types konmon stores, with the number of objects."],
+  [
+    "search",
+    "Search",
+    "Full-text search over everything stored: objects (their content too, also deleted ones), findings and condition changes. Enter in the header search.",
+  ],
 ];
 
 // helpObjects: what the object page of a kind shows at the top.

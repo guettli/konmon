@@ -115,6 +115,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/objects/{uid}/logs", s.podLogs)
 	mux.HandleFunc("GET /api/objects/{uid}/crashlogs", s.crashLogs)
 	mux.HandleFunc("GET /api/crashlogs", s.allCrashLogs)
+	mux.HandleFunc("GET /api/search", s.search)
 	s.logSlots = make(chan struct{}, maxLogRequests)
 	return s.guard(s.limit(s.timed(mux)))
 }

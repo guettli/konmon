@@ -139,6 +139,7 @@ async function route() {
     else if (view === "events") await viewEvents(params);
     else if (view === "images") await viewImages(params);
     else if (view === "crashes") await viewCrashes(params);
+    else if (view === "search") await viewSearch(params);
     else if (view === "types") await viewTypes(params);
     else if (view === "object") await viewObject(args, params);
     else if (view === "findings") await viewFindings(params);
@@ -315,6 +316,13 @@ gsearch.addEventListener("input", () => {
               el("a", { href: hashFor("findings", [], new URLSearchParams({ q, level: "all" })) }, "All on Findings"),
             )
           : null,
+        q.length >= 3
+          ? el(
+              "li",
+              { class: "gsearch-head" },
+              el("a", { href: hashFor("search", [], new URLSearchParams({ q })) }, `Full-text search for “${q}”`),
+            )
+          : null,
       );
       gresults.hidden = false;
       shownFor = q;
@@ -330,14 +338,17 @@ gsearch.addEventListener("keydown", (e) => {
     closeResults();
     gsearch.blur();
   } else if (e.key === "Enter") {
-    // Results of an older text would open the wrong object: then all
-    // matches on Objects.
+    // Results of an older text would open the wrong object: then the
+    // full-text search (all matches on Objects for a short text).
     const q = gsearch.value.trim();
     if (!q) return;
     if (shownFor === q && gresults.querySelector("li a")) gresults.querySelector("a").click();
     else {
       closeResults();
-      location.hash = hashFor("objects", [], new URLSearchParams({ q }));
+      location.hash =
+        [...q].length >= 3
+          ? hashFor("search", [], new URLSearchParams({ q }))
+          : hashFor("objects", [], new URLSearchParams({ q }));
     }
   } else if (e.key === "ArrowDown") {
     e.preventDefault();
