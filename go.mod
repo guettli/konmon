@@ -8,7 +8,7 @@ require (
 	filippo.io/age v1.4.0
 	github.com/dop251/goja v0.0.0-20261009203008-ac6c29549738
 	github.com/evanw/esbuild v0.28.2
-	github.com/guettli/check-conditions v0.0.70
+	github.com/guettli/check-conditions v0.0.71
 	github.com/guettli/kubenorm v1.81.0
 	github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2
 	github.com/spf13/cobra v1.10.2
