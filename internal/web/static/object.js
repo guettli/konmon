@@ -322,16 +322,16 @@ function usageCharts(c) {
   return box;
 }
 
-// workloadPods shows the Pods of a workload (by owner) or of a Service
-// (by its selector), the open findings of the workload and its Pods, and
+// workloadPods shows the Pods of a workload (by owner) or of a Service or
+// PodDisruptionBudget (by its selector), the open findings of the workload and its Pods, and
 // the usage of its containers; null for other objects.
 function workloadPods(o) {
   const kind = kindOfResource[o.resource];
   let query;
   if (o.deletedAt) return null;
   if (kind) query = new URLSearchParams({ namespace: o.namespace, owner: `${kind}/${o.name}` });
-  else if (o.resource === "services" && o.selector)
-    query = new URLSearchParams({ namespace: o.namespace, selector: o.selector });
+  else if (o.selector || o.selectsAll)
+    query = new URLSearchParams({ namespace: o.namespace, selector: o.selector || "" });
   else return null;
   const box = el("div", {}, el("p", { class: "muted" }, "Loading…"));
   Promise.all([api("/api/pods?" + query), kind ? api(`/api/usage?namespace=${encodeURIComponent(o.namespace)}`) : null])
@@ -348,7 +348,11 @@ function workloadPods(o) {
           "h2",
           {},
           `Pods (${pods.length})`,
-          o.selector ? el("span", { class: "muted" }, ` selected by ${o.selector}`) : null,
+          o.selector
+            ? el("span", { class: "muted" }, ` selected by ${o.selector}`)
+            : o.selectsAll
+              ? el("span", { class: "muted" }, " selected by the empty selector: all of the namespace")
+              : null,
         ),
         pods.length
           ? localTable(
@@ -796,6 +800,7 @@ async function viewObject(args, params) {
     o.serviceInfo ? serviceLine(o.serviceInfo) : null,
     o.job ? jobLine(o.job) : null,
     o.autoscaler ? autoscalerLine(o.autoscaler, o.namespace) : null,
+    o.budget ? budgetLine(o.budget) : null,
     o.volume ? volumeLine(o.volume, o.resource) : null,
     o.service
       ? [
@@ -1404,5 +1409,37 @@ function serviceLine(s) {
       s.pending ? el("span", { class: "level-WARN" }, " · no load balancer address yet") : "",
       s.sessionAffinity ? ` · session affinity ${s.sessionAffinity}` : "",
     ),
+  );
+}
+
+// budgetLine: a PodDisruptionBudget in one line: healthy of expected,
+// how many may go; none allowed marked (evictions of healthy Pods are
+// refused, a node drain waits). Not marked while the controller has not
+// seen the newest spec: the numbers are of the old one.
+function budgetLine(b) {
+  const blocked = !b.stale && b.disruptionsAllowed === 0 && b.expected > 0;
+  return el(
+    "div",
+    { class: "workload-line" },
+    el(
+      "p",
+      {},
+      el(
+        "span",
+        { class: !b.stale && b.currentHealthy < b.desiredHealthy ? "level-WARN" : "" },
+        `${b.currentHealthy} of ${b.expected} Pods healthy (${b.desiredHealthy} needed)`,
+      ),
+      " · ",
+      el(
+        "span",
+        blocked ? { class: "level-WARN", title: "Evictions of healthy Pods are refused: a node drain waits." } : {},
+        `${b.disruptionsAllowed} disruption${b.disruptionsAllowed === 1 ? "" : "s"} allowed`,
+      ),
+      b.minAvailable ? ` · min available ${b.minAvailable}` : "",
+      b.maxUnavailable ? ` · max unavailable ${b.maxUnavailable}` : "",
+      b.unhealthyPodEvictionPolicy ? ` · unhealthy Pods: ${b.unhealthyPodEvictionPolicy}` : "",
+      b.stale ? el("span", { class: "muted" }, " (the controller has not seen the newest spec yet)") : null,
+    ),
+    b.problem ? el("p", { class: "level-WARN" }, b.problem) : null,
   );
 }

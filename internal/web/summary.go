@@ -12,6 +12,8 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	policyv1 "k8s.io/api/policy/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -827,4 +829,88 @@ func serviceInfo(resource string, data []byte) *ServiceInfo {
 	}
 	si.Pending = svc.Spec.Type == corev1.ServiceTypeLoadBalancer && len(svc.Status.LoadBalancer.Ingress) == 0
 	return si
+}
+
+// DisruptionBudget is the state of a PodDisruptionBudget in one line: how
+// many of its Pods are healthy, how many must be, how many may go.
+type DisruptionBudget struct {
+	Expected           int32  `json:"expected"`
+	CurrentHealthy     int32  `json:"currentHealthy"`
+	DesiredHealthy     int32  `json:"desiredHealthy"`
+	DisruptionsAllowed int32  `json:"disruptionsAllowed"`
+	MinAvailable       string `json:"minAvailable,omitempty"`
+	MaxUnavailable     string `json:"maxUnavailable,omitempty"`
+	// UnhealthyPodEvictionPolicy: AlwaysAllow lets not ready Pods be
+	// evicted even when the budget allows no disruption.
+	UnhealthyPodEvictionPolicy string `json:"unhealthyPodEvictionPolicy,omitempty"`
+	// Stale: the controller has not seen the newest spec yet.
+	Stale bool `json:"stale,omitempty"`
+	// Problem: the controller cannot compute the budget (the condition
+	// DisruptionAllowed False for another reason than InsufficientPods,
+	// e.g. SyncFailed for Pods without a scalable controller).
+	Problem string `json:"problem,omitempty"`
+}
+
+// disruptionBudget summarizes a stored PodDisruptionBudget; nil for
+// others.
+func disruptionBudget(resource string, data []byte) *DisruptionBudget {
+	if resource != pdbResource {
+		return nil
+	}
+	var pdb policyv1.PodDisruptionBudget
+	_ = json.Unmarshal(data, &pdb)
+	db := &DisruptionBudget{
+		Expected:           pdb.Status.ExpectedPods,
+		CurrentHealthy:     pdb.Status.CurrentHealthy,
+		DesiredHealthy:     pdb.Status.DesiredHealthy,
+		DisruptionsAllowed: pdb.Status.DisruptionsAllowed,
+		Stale:              pdb.Status.ObservedGeneration < pdb.Generation,
+	}
+	for _, c := range pdb.Status.Conditions {
+		if c.Type == policyv1.DisruptionAllowedCondition && c.Status == metav1.ConditionFalse && c.Reason != policyv1.InsufficientPodsReason {
+			db.Problem = strings.TrimSpace(c.Reason + ": " + c.Message)
+		}
+	}
+	if pdb.Spec.MinAvailable != nil {
+		db.MinAvailable = pdb.Spec.MinAvailable.String()
+	}
+	if pdb.Spec.MaxUnavailable != nil {
+		db.MaxUnavailable = pdb.Spec.MaxUnavailable.String()
+	}
+	if pdb.Spec.UnhealthyPodEvictionPolicy != nil {
+		db.UnhealthyPodEvictionPolicy = string(*pdb.Spec.UnhealthyPodEvictionPolicy)
+	}
+	return db
+}
+
+// pdbResource is the resource of PodDisruptionBudgets.
+const pdbResource = "poddisruptionbudgets.policy"
+
+// podSelector is the label selector of the Pods a Service or
+// PodDisruptionBudget selects, as /api/pods?selector= takes it; all: it
+// selects every Pod of its namespace (an empty PDB selector); ok false:
+// it selects none, or it is another kind.
+func podSelector(resource string, data []byte) (selector string, all, ok bool) {
+	switch resource {
+	case "services":
+		var svc corev1.Service
+		_ = json.Unmarshal(data, &svc)
+		if svc.Spec.Type == corev1.ServiceTypeExternalName || len(svc.Spec.Selector) == 0 {
+			return "", false, false
+		}
+		return labels.SelectorFromSet(svc.Spec.Selector).String(), false, true
+	case pdbResource:
+		var pdb policyv1.PodDisruptionBudget
+		_ = json.Unmarshal(data, &pdb)
+		// policy/v1: no selector selects no Pod, an empty one all.
+		if pdb.Spec.Selector == nil {
+			return "", false, false
+		}
+		sel, err := metav1.LabelSelectorAsSelector(pdb.Spec.Selector)
+		if err != nil {
+			return "", false, false
+		}
+		return sel.String(), sel.Empty(), true
+	}
+	return "", false, false
 }

@@ -63,6 +63,10 @@ const helpObjects = [
   ["Job, CronJob", "Running, succeeded and failed; the schedule, last run and last success."],
   ["HorizontalPodAutoscaler", "Replicas within min and max, each metric against its target."],
   ["Service", "Type, cluster IP, external addresses; the Pods it selects and where its ports land in them."],
+  [
+    "PodDisruptionBudget",
+    "Healthy of its Pods, how many are needed and how many disruptions are allowed (none marked: evictions of healthy Pods are refused, a node drain waits), why the budget cannot be computed; the Pods it selects.",
+  ],
   ["Ingress", "Its rules with the Service and port of each, a missing one marked."],
   ["PersistentVolumeClaim, PersistentVolume", "Phase, the bound volume or claim, size; the usage chart."],
   ["ConfigMap, Secret, PVC, ServiceAccount", "Used by: the workloads which reference it."],

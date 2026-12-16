@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"k8s.io/apimachinery/pkg/labels"
+
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -294,5 +296,49 @@ func TestServiceInfo(t *testing.T) {
 	}
 	if serviceInfo("pods", []byte(`{}`)) != nil {
 		t.Error("a Pod is no Service")
+	}
+}
+
+func TestDisruptionBudget(t *testing.T) {
+	pdb := `{"metadata":{"generation":2},"spec":{"minAvailable":2,"unhealthyPodEvictionPolicy":"AlwaysAllow","selector":{"matchLabels":{"app":"web"},
+		"matchExpressions":[{"key":"tier","operator":"In","values":["a","b"]}]}},
+		"status":{"observedGeneration":1,"expectedPods":3,"currentHealthy":2,"desiredHealthy":2,"disruptionsAllowed":0}}`
+	db := disruptionBudget(pdbResource, []byte(pdb))
+	if db == nil || db.Expected != 3 || db.CurrentHealthy != 2 || db.DesiredHealthy != 2 || db.DisruptionsAllowed != 0 ||
+		db.MinAvailable != "2" || db.MaxUnavailable != "" || db.UnhealthyPodEvictionPolicy != "AlwaysAllow" || !db.Stale {
+		t.Errorf("pdb: %+v", db)
+	}
+	failed := `{"status":{"conditions":[{"type":"DisruptionAllowed","status":"False","reason":"SyncFailed","message":"found no controllers"}]}}`
+	if db := disruptionBudget(pdbResource, []byte(failed)); db == nil || db.Problem != "SyncFailed: found no controllers" {
+		t.Errorf("failed: %+v", db)
+	}
+	short := `{"status":{"conditions":[{"type":"DisruptionAllowed","status":"False","reason":"InsufficientPods"}]}}`
+	if db := disruptionBudget(pdbResource, []byte(short)); db == nil || db.Problem != "" {
+		t.Errorf("insufficient: %+v", db)
+	}
+	if disruptionBudget("services", []byte(`{}`)) != nil {
+		t.Error("a Service is no PDB")
+	}
+	if sel, all, ok := podSelector(pdbResource, []byte(pdb)); !ok || all || sel != "app=web,tier in (a,b)" {
+		t.Errorf("selector: %q %v %v", sel, all, ok)
+	}
+	if sel, all, ok := podSelector(pdbResource, []byte(`{"spec":{"selector":{}}}`)); !ok || !all || sel != "" {
+		t.Errorf("empty: %q %v %v", sel, all, ok)
+	}
+	// What /api/pods?selector= parses back.
+	exprs := `{"spec":{"selector":{"matchExpressions":[{"key":"a","operator":"NotIn","values":["x","y"]},{"key":"b","operator":"Exists"},{"key":"c","operator":"DoesNotExist"}]}}}`
+	sel, _, _ := podSelector(pdbResource, []byte(exprs))
+	if parsed, err := labels.Parse(sel); err != nil || parsed.String() != sel ||
+		!parsed.Matches(labels.Set{"a": "z", "b": ""}) || parsed.Matches(labels.Set{"a": "x", "b": ""}) || parsed.Matches(labels.Set{"b": "", "c": ""}) {
+		t.Errorf("expressions: %q %v", sel, err)
+	}
+	if _, _, ok := podSelector(pdbResource, []byte(`{"spec":{}}`)); ok {
+		t.Error("no selector selects no Pod")
+	}
+	if sel, _, ok := podSelector("services", []byte(`{"spec":{"selector":{"app":"web"}}}`)); !ok || sel != "app=web" {
+		t.Errorf("service: %q %v", sel, ok)
+	}
+	if _, _, ok := podSelector("services", []byte(`{"spec":{"type":"ExternalName","selector":{"app":"web"}}}`)); ok {
+		t.Error("ExternalName")
 	}
 }
