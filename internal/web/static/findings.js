@@ -7,7 +7,8 @@ async function viewFindings(params) {
   const qs = new URLSearchParams();
   if (at) qs.set("at", at);
   else if (since) qs.set("since", since);
-  const data = await api("/api/findings" + (qs.toString() ? "?" + qs : ""));
+  // Logs are of now: not for a time in the past.
+  const [data, logs] = await Promise.all([api("/api/findings" + (qs.toString() ? "?" + qs : "")), !at && logsOn()]);
   const all = data.findings.map((f) => ({
     ...f,
     // Resolved after the time shown: it was open then.
@@ -95,7 +96,13 @@ async function viewFindings(params) {
                 )
               : null,
             f.ignored ? el("div", { class: "muted" }, "ignored: " + f.ignored) : null,
-            el("div", { class: "small" }, changesBefore(f), f.resolved ? null : [" · ", ruleLink(f)]),
+            el(
+              "div",
+              { class: "small" },
+              changesBefore(f),
+              f.resolved ? null : [" · ", ruleLink(f)],
+              logsLink(f, logs),
+            ),
           ),
       },
       {

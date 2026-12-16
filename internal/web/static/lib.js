@@ -782,3 +782,39 @@ function quotaTable(q) {
     "desc",
   );
 }
+
+// logsOn: whether the UI can show the logs of Pods (konmon web --logs,
+// konmon run --web-logs); asked once, it does not change while running.
+let logsOnce = null;
+function logsOn() {
+  logsOnce ??= api("/api/summary").then(
+    (s) => !!s.logs,
+    () => {
+      // Ask again next time.
+      logsOnce = null;
+      return false;
+    },
+  );
+  return logsOnce;
+}
+
+// logsHash: the Pod page with its logs open, of a container (none: the
+// one which failed, else the first), of the previous instance.
+function logsHash(uid, container, previous) {
+  const p = new URLSearchParams({ logs: container || "" });
+  if (previous) p.set("previous", "1");
+  return hashFor("object", [uid], p);
+}
+
+// logsLink: " · logs", a link to the logs of the container of an open
+// finding about a Pod's container which ran: restarts (crash loops too:
+// its previous instance, which ended), memory near the limit (the current
+// one); null for others or when logs are off (on: the result of
+// logsOn()). The waiting reasons of pod-container-waiting (image pull,
+// config errors) mean the container never started: no logs.
+function logsLink(f, on) {
+  if (!on || f.resolved || f.resource !== "pods" || !f.container) return null;
+  const restarted = f.check === "pod-container-restarts";
+  if (!restarted && f.check !== "container-memory-near-limit") return null;
+  return [" · ", el("a", { href: logsHash(f.uid, f.container, restarted) }, "logs")];
+}

@@ -337,7 +337,10 @@ function workloadPods(o) {
   Promise.all([api("/api/pods?" + query), kind ? api(`/api/usage?namespace=${encodeURIComponent(o.namespace)}`) : null])
     .then(async ([pods, usage]) => {
       const uids = [o.uid, ...pods.map((p) => p.uid)];
-      const mine = (await api("/api/findings?uids=" + encodeURIComponent(uids.join(",")))).findings;
+      const [mine, logs] = await Promise.all([
+        api("/api/findings?uids=" + encodeURIComponent(uids.join(","))).then((r) => r.findings),
+        logsOn(),
+      ]);
       // The usage is recorded per workload: a ReplicaSet's or a CronJob's
       // Job's is that of its Deployment or CronJob.
       const owners = new Set([`${kind}/${o.name}`, ...pods.map((p) => p.owner).filter(Boolean)]);
@@ -389,7 +392,16 @@ function workloadPods(o) {
                 },
                 { key: "node", label: "Node", value: (x) => x.node || "" },
                 { key: "createdAt", label: "Age", value: (x) => x.createdAt || "", cell: (x) => timeCell(x.createdAt) },
-              ],
+                // The container which failed, else the first.
+                logs
+                  ? {
+                      key: "logs",
+                      label: "Logs",
+                      value: () => "",
+                      cell: (x) => el("td", { "data-csv": "" }, el("a", { href: logsHash(x.uid) }, "logs")),
+                    }
+                  : null,
+              ].filter(Boolean),
               pods,
               "name",
             )
@@ -412,7 +424,18 @@ function workloadPods(o) {
                   cell: (f) => el("td", { class: "wrap" }, objectLink(f.uid, f.name)),
                 },
                 { key: "check", label: "Check", value: (f) => f.check },
-                { key: "message", label: "Message", value: (f) => f.message, cls: "msg" },
+                {
+                  key: "message",
+                  label: "Message",
+                  value: (f) => f.message,
+                  cell: (f) =>
+                    el(
+                      "td",
+                      { class: "msg", "data-csv": f.message },
+                      f.message,
+                      el("div", { class: "small" }, logsLink(f, logs)?.[1]),
+                    ),
+                },
               ],
               mine,
               "level",
@@ -831,7 +854,7 @@ async function viewObject(args, params) {
     o.ingress?.length ? [el("h2", {}, `Rules (${o.ingress.length})`), ingressTable(o.ingress)] : null,
     o.binding ? bindingSummary(o.binding, o.namespace) : null,
     o.containers?.length ? [el("h2", {}, `Containers (${o.containers.length})`), containerTable(o.containers)] : null,
-    o.resource === "pods" ? [el("h2", {}, "Logs"), logBox(o)] : null,
+    o.resource === "pods" ? [el("h2", {}, "Logs"), logBox(o, params.has("logs") ? params : null)] : null,
     o.conditionsNow?.length ? [el("h2", {}, "Conditions now"), conditionsNow(o.conditionsNow)] : null,
     nodeBox ? [el("h2", {}, "Node"), nodeBox, el("h2", {}, "Drain"), drainCheck(o.name)] : null,
     podsBox,
@@ -863,7 +886,13 @@ async function viewObject(args, params) {
                   "td",
                   { class: "msg", "data-csv": f.message },
                   f.message,
-                  el("div", { class: "small" }, changesBefore(f), f.resolved ? null : [" · ", ruleLink(f)]),
+                  el(
+                    "div",
+                    { class: "small" },
+                    changesBefore(f),
+                    f.resolved ? null : [" · ", ruleLink(f)],
+                    logsLink(f, o.logs),
+                  ),
                 ),
             },
             { key: "firstSeen", label: "First seen", value: (f) => f.firstSeen, cell: (f) => timeCell(f.firstSeen) },
@@ -2219,7 +2248,7 @@ function gatewaySummary(g) {
 
 // logBox: the last lines of the logs of a container of a live Pod, read
 // from the cluster when opened (konmon does not store logs).
-function logBox(o) {
+function logBox(o, open) {
   if (o.deletedAt) return el("p", { class: "muted" }, "The Pod is gone; konmon does not store logs.");
   if (!o.logs)
     return el(
@@ -2228,7 +2257,15 @@ function logBox(o) {
       "Logs are read from the cluster only with konmon web --logs (konmon run --web-logs). ",
       "Or see the kubectl logs commands below.",
     );
-  const state = { container: "", previous: false, lines: 200, text: "", filter: "", note: "", name: "" };
+  const state = {
+    container: open?.get("logs") || "",
+    previous: open?.get("previous") === "1",
+    lines: 200,
+    text: "",
+    filter: "",
+    note: "",
+    name: "",
+  };
   const containerSel = el("select", {
     "aria-label": "container",
     onchange: (e) => load({ container: e.target.value }),
@@ -2320,6 +2357,7 @@ function logBox(o) {
   const box = el(
     "details",
     {
+      open: !!open,
       ontoggle: (e) => {
         if (e.target.open && !controller) load({});
       },
@@ -2329,5 +2367,20 @@ function logBox(o) {
     note,
     pre,
   );
+  // Opened by a link (logs=): load at once and show it.
+  if (open) {
+    load({});
+    // A reload or Back does not read them again.
+    const p = new URLSearchParams(location.hash.split("?")[1] || "");
+    p.delete("logs");
+    p.delete("previous");
+    history.replaceState(null, "", location.hash.split("?")[0] + (p.size ? "?" + p : ""));
+    requestAnimationFrame(() => {
+      // Below the sticky header, like the links to the sections.
+      const header = document.querySelector("header");
+      const offset = getComputedStyle(header).position === "sticky" ? header.offsetHeight + 8 : 8;
+      window.scrollTo({ top: window.scrollY + box.getBoundingClientRect().top - offset - 40 });
+    });
+  }
   return box;
 }

@@ -30,6 +30,7 @@ const staleAfter = 15 * 60000;
 async function refreshSummary() {
   try {
     const s = await api("/api/summary");
+    logsOnce = Promise.resolve(!!s.logs);
     const banner = document.getElementById("stale");
     // A sign of life: a stored change, or an evaluation (it updates the
     // open findings).
