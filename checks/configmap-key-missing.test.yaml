@@ -46,3 +46,16 @@ cases:
       metadata: {name: p, namespace: default, deletionTimestamp: "2026-01-01T00:00:00Z"}
       spec: {containers: [{name: app, envFrom: [{configMapRef: {name: deleted}}]}]}
     expect: []
+  - name: an env var does not read binaryData
+    resource: pods
+    object:
+      metadata: {name: p, namespace: default}
+      spec:
+        containers:
+          - name: app
+            env: [{name: BIN, valueFrom: {configMapKeyRef: {name: cfg, key: bin}}}]
+    related:
+      - resource: configmaps
+        object: {metadata: {name: cfg, namespace: default}, binaryData: {bin: AA==}}
+    expect:
+      - {key: cfg/bin, message: ConfigMap cfg has no key bin}

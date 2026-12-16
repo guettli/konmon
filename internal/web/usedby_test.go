@@ -135,3 +135,66 @@ func TestPriorityUsers(t *testing.T) {
 		t.Errorf("got %+v %v", users, err)
 	}
 }
+
+func TestMissingKeys(t *testing.T) {
+	spec, err := podSpec(json.RawMessage(`{
+		"volumes": [
+			{"name": "cfg", "configMap": {"name": "app", "items": [{"key": "a.conf", "path": "a"}, {"key": "gone.conf", "path": "g"}]}},
+			{"name": "opt", "configMap": {"name": "app", "optional": true, "items": [{"key": "maybe", "path": "m"}]}},
+			{"name": "all", "projected": {"sources": [{"configMap": {"name": "app", "items": [{"key": "proj", "path": "p"}]}}]}},
+			{"name": "other", "configMap": {"name": "other", "items": [{"key": "x", "path": "x"}]}}
+		],
+		"containers": [{"name": "main", "env": [
+			{"name": "MODE", "valueFrom": {"configMapKeyRef": {"name": "app", "key": "mode"}}},
+			{"name": "LEVEL", "valueFrom": {"configMapKeyRef": {"name": "app", "key": "level"}}},
+			{"name": "OPT", "valueFrom": {"configMapKeyRef": {"name": "app", "key": "opt", "optional": true}}}
+		]}]
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// level is in binaryData: a volume item could take it, an env var not.
+	got := missingKeys(spec, "app", map[string]bool{"a.conf": true, "mode": true, "level": true}, map[string]bool{"a.conf": true, "mode": true})
+	want := []string{"key gone.conf (volume cfg)", "key proj (volume all)", "key level (env LEVEL of container main)"}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestUsersOfMissingKeys(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "konmon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pod := `{"spec":{"containers":[{"name":"main","env":[{"name":"MODE","valueFrom":{"configMapKeyRef":{"name":"app","key":"mode"}}},
+		{"name":"GONE","valueFrom":{"configMapKeyRef":{"name":"gone","key":"x"}}}]}]}}`
+	done := `{"status":{"phase":"Succeeded"},"spec":{"containers":[{"name":"main","env":[{"name":"MODE","valueFrom":{"configMapKeyRef":{"name":"app","key":"mode"}}}]}]}}`
+	err = st.Update(ctx, func(tx *store.Tx) error {
+		cm := store.ObjectRef{GVR: schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}, Kind: "ConfigMap", Namespace: "shop", Name: "app", UID: "uid-cm"}
+		if _, err := tx.UpsertObject(cm, "1", "h", []byte(`{"data":{"other":"x"},"binaryData":{"logo":"AA=="}}`), false, t0); err != nil {
+			return err
+		}
+		p := store.ObjectRef{GVR: schema.GroupVersionResource{Version: "v1", Resource: "pods"}, Kind: "Pod", Namespace: "shop", Name: "web", UID: "uid-pod"}
+		if _, err := tx.UpsertObject(p, "1", "h", []byte(pod), false, t0); err != nil {
+			return err
+		}
+		p.Name, p.UID = "job", "uid-done"
+		_, err := tx.UpsertObject(p, "1", "h", []byte(done), false, t0)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	users, _, err := (&Server{Store: st}).usersOf(ctx, "configmaps", "shop", "app")
+	// The finished Pod is listed, not marked: it does not start again.
+	if err != nil || len(users) != 2 || users[0].Name != "job" || users[0].Missing != nil ||
+		!slices.Equal(users[1].Missing, []string{"key mode (env MODE of container main)"}) {
+		t.Errorf("users: %+v %v", users, err)
+	}
+	// The ConfigMap is not stored: listed, nothing is marked.
+	users, _, err = (&Server{Store: st}).usersOf(ctx, "configmaps", "shop", "gone")
+	if err != nil || len(users) != 1 || users[0].Missing != nil {
+		t.Errorf("gone: %+v %v", users, err)
+	}
+}

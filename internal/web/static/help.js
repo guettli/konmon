@@ -70,7 +70,10 @@ const helpObjects = [
   ["NetworkPolicy", "The Pods it applies to, its podSelector (an empty one: all of the namespace); not its peers."],
   ["Ingress", "Its rules with the Service and port of each, a missing one marked."],
   ["PersistentVolumeClaim, PersistentVolume", "Phase, the bound volume or claim, size; the usage chart."],
-  ["ConfigMap, Secret, PVC, ServiceAccount", "Used by: the workloads which reference it."],
+  [
+    "ConfigMap, Secret, PVC, ServiceAccount",
+    "Used by: the workloads which reference it; for a ConfigMap the keys they reference which it does not have.",
+  ],
   [
     "ServiceAccount",
     "Roles bound to it: the RoleBindings and ClusterRoleBindings which name it, its namespace's or all ServiceAccounts, or all authenticated users.",
