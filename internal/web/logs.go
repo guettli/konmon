@@ -234,3 +234,40 @@ func (s *Server) logFail(w http.ResponseWriter, err error) {
 	}
 	s.fail(w, err)
 }
+
+// CrashLog is the end of the logs of a container instance which failed,
+// stored by konmon run --store-crash-logs.
+type CrashLog struct {
+	Container    string    `json:"container"`
+	RestartCount int32     `json:"restartCount"`
+	FinishedAt   time.Time `json:"finishedAt,omitzero"`
+	Reason       string    `json:"reason,omitempty"`
+	ExitCode     int32     `json:"exitCode"`
+	FetchedAt    time.Time `json:"fetchedAt"`
+	Logs         string    `json:"logs"`
+	// Error: why the logs could not be read.
+	Error string `json:"error,omitempty"`
+}
+
+// crashLogs serves the stored crash logs of a Pod (also of a deleted one),
+// newest first. Only with Server.CrashLogs.
+func (s *Server) crashLogs(w http.ResponseWriter, r *http.Request) {
+	if !s.CrashLogs {
+		http.Error(w, "crash logs are not shown: konmon run shows them only with --web-logs", http.StatusNotFound)
+		return
+	}
+	rows, err := s.Store.CrashLogs(r.Context(), r.PathValue("uid"))
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	result := make([]CrashLog, 0, len(rows))
+	for i := range rows {
+		c := &rows[i]
+		result = append(result, CrashLog{
+			Container: c.Container, RestartCount: c.RestartCount, FinishedAt: c.FinishedAt, Reason: c.Reason,
+			ExitCode: c.ExitCode, FetchedAt: c.FetchedAt, Logs: c.Logs, Error: c.Error,
+		})
+	}
+	s.writeJSON(w, result)
+}

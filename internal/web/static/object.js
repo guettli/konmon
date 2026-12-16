@@ -855,6 +855,7 @@ async function viewObject(args, params) {
     o.binding ? bindingSummary(o.binding, o.namespace) : null,
     o.containers?.length ? [el("h2", {}, `Containers (${o.containers.length})`), containerTable(o.containers)] : null,
     o.resource === "pods" ? [el("h2", {}, "Logs"), logBox(o, params.has("logs") ? params : null)] : null,
+    o.resource === "pods" ? crashLogBox(o) : null,
     o.conditionsNow?.length ? [el("h2", {}, "Conditions now"), conditionsNow(o.conditionsNow)] : null,
     nodeBox ? [el("h2", {}, "Node"), nodeBox, el("h2", {}, "Drain"), drainCheck(o.name)] : null,
     podsBox,
@@ -2390,5 +2391,55 @@ function logBox(o, open) {
       window.scrollTo({ top: window.scrollY + box.getBoundingClientRect().top - offset - 40 });
     });
   }
+  return box;
+}
+
+// crashLogBox: the stored logs of the container instances of a Pod which
+// failed (konmon run --store-crash-logs), newest first; nothing if there
+// are none or they are not shown.
+function crashLogBox(o) {
+  const box = el("div", {});
+  api(`/api/objects/${encodeURIComponent(o.uid)}/crashlogs`)
+    .then((logs) => {
+      if (!logs.length) return;
+      fill(
+        box,
+        el("h2", {}, `Crash logs (${logs.length})`),
+        el(
+          "p",
+          { class: "muted" },
+          "The last lines of container instances which failed, stored when konmon saw them end: they outlive the next restart and the Pod.",
+        ),
+        logs.map((c, i) =>
+          el(
+            "details",
+            { open: i === 0 },
+            el(
+              "summary",
+              {},
+              el("span", { class: c.reason === "OOMKilled" ? "level-CRIT" : "level-WARN" }, c.reason || "Error"),
+              ` (exit ${c.exitCode}) · ${c.container}`,
+              c.restartCount ? ` · restart ${c.restartCount}` : "",
+              c.finishedAt ? el("span", { class: "muted", title: c.finishedAt }, ` · ${ago(c.finishedAt)}`) : null,
+            ),
+            c.error
+              ? el("p", { class: "muted" }, c.error)
+              : [
+                  el("pre", { class: "logs" }, c.logs || "(no log lines)"),
+                  el(
+                    "button",
+                    {
+                      onclick: () =>
+                        saveFile(c.logs, `${o.name}_${c.container}_restart${c.restartCount}.log`, "text/plain"),
+                    },
+                    "download",
+                  ),
+                ],
+          ),
+        ),
+      );
+    })
+    // Not shown (404) or an older database: nothing.
+    .catch(() => {});
   return box;
 }
