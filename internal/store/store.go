@@ -1499,7 +1499,7 @@ func (s *Store) PreviousRevision(ctx context.Context, uid string, c Cursor) (*Re
 	var observed, rowid int64
 	var gz []byte
 	err := s.db.QueryRowContext(ctx, `SELECT rowid, resource_version, observed_at, object_gz FROM revisions
-		WHERE uid = ? AND (observed_at < ? OR (observed_at = ? AND rowid < ?))
+		WHERE uid = ? AND observed_at <= ? AND NOT (observed_at = ? AND rowid >= ?)
 		ORDER BY observed_at DESC, rowid DESC LIMIT 1`, uid, ms(c.At), ms(c.At), c.RowID).Scan(&rowid, &r.ResourceVersion, &observed, &gz)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, 0, nil
@@ -1532,7 +1532,7 @@ func (s *Store) RevisionPair(ctx context.Context, uid string, rowid int64) (*Rev
 	}
 	var prev Revision
 	err = s.db.QueryRowContext(ctx, `SELECT resource_version, observed_at, object_gz FROM revisions
-		WHERE uid = ? AND (observed_at < ? OR (observed_at = ? AND rowid < ?))
+		WHERE uid = ? AND observed_at <= ? AND NOT (observed_at = ? AND rowid >= ?)
 		ORDER BY observed_at DESC, rowid DESC LIMIT 1`, uid, observed, observed, rowid).Scan(&prev.ResourceVersion, &observed, &gz)
 	if errors.Is(err, sql.ErrNoRows) {
 		return &cur, nil, nil
@@ -1589,7 +1589,8 @@ func (c *Change) Object() ([]byte, error) {
 
 // Changes returns stored revisions, newest first, joined with their
 // objects.
-func (s *Store) Changes(ctx context.Context, q ChangeQuery) ([]Change, error) {
+// changesQuery returns the SQL of Changes.
+func changesQuery(q ChangeQuery) (string, []any) {
 	where := []string{"r.observed_at >= ?"}
 	args := []any{ms(q.Since)}
 	if !q.Until.IsZero() {
@@ -1597,7 +1598,8 @@ func (s *Store) Changes(ctx context.Context, q ChangeQuery) ([]Change, error) {
 		args = append(args, ms(q.Until))
 	}
 	if !q.Before.At.IsZero() {
-		where = append(where, "(r.observed_at < ? OR (r.observed_at = ? AND r.rowid < ?))")
+		// A range on observed_at, which the index can use (an OR cannot).
+		where = append(where, "r.observed_at <= ? AND NOT (r.observed_at = ? AND r.rowid >= ?)")
 		args = append(args, ms(q.Before.At), ms(q.Before.At), q.Before.RowID)
 	}
 	if q.Group != "" || q.Resource != "" {
@@ -1620,13 +1622,17 @@ func (s *Store) Changes(ctx context.Context, q ChangeQuery) ([]Change, error) {
 	if limit <= 0 {
 		limit = 200
 	}
-	//nolint:gosec // the conditions are constant fragments, the values are bound
-	rows, err := s.db.QueryContext(ctx, `SELECT r.rowid, r.resource_version, r.observed_at, r.object_gz,
+	return `SELECT r.rowid, r.resource_version, r.observed_at, r.object_gz,
 		o.uid, o.api_group, o.api_version, o.resource, o.kind, o.namespace, o.name, o.first_seen, o.updated_at, o.deleted_at,
 		r.observed_at <= o.first_seen
 		FROM revisions r JOIN objects o ON o.uid = r.uid
-		WHERE `+strings.Join(where, " AND ")+`
-		ORDER BY r.observed_at DESC, r.rowid DESC LIMIT ?`, append(args, limit)...)
+		WHERE ` + strings.Join(where, " AND ") + `
+		ORDER BY r.observed_at DESC, r.rowid DESC LIMIT ?`, append(args, limit)
+}
+
+func (s *Store) Changes(ctx context.Context, q ChangeQuery) ([]Change, error) {
+	query, args := changesQuery(q)
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read changes: %w", err)
 	}

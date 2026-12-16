@@ -40,7 +40,7 @@ var nodeResource = schema.GroupResource{Resource: "nodes"}
 
 // nodes serves all stored Nodes with the requests of their Pods.
 func (s *Server) nodes(w http.ResponseWriter, r *http.Request) {
-	result, err := s.nodeRows(r.Context())
+	result, err := s.nodeRows(r.Context(), nil)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -48,8 +48,9 @@ func (s *Server) nodes(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, result)
 }
 
-// nodeRows returns all stored Nodes with the requests of their Pods.
-func (s *Server) nodeRows(ctx context.Context) ([]NodeRow, error) {
+// nodeRows returns all stored Nodes with the requests of their Pods: of
+// pods if not nil (already read), else of the stored Pods.
+func (s *Server) nodeRows(ctx context.Context, pods []Pod) ([]NodeRow, error) {
 	byName := map[string]*NodeRow{}
 	var rows []*NodeRow
 	err := s.Store.LiveObjectsOf(ctx, nodeResource, func(row store.ObjectRow, data []byte) error {
@@ -97,31 +98,41 @@ func (s *Server) nodeRows(ctx context.Context) ([]NodeRow, error) {
 	if err != nil {
 		return nil, err
 	}
-	err = s.Store.LiveObjectsOf(ctx, podResource, func(_ store.ObjectRow, data []byte) error {
-		if !bytes.Contains(data, []byte(`"nodeName":`)) {
-			return nil // not scheduled
+	if pods != nil {
+		for _, p := range pods {
+			if nr := byName[p.Node]; nr != nil && p.Scheduled {
+				nr.RequestedCPU += p.CPURequest
+				nr.RequestedMemory += p.MemoryRequest
+				nr.Pods++
+			}
 		}
-		// Only what is needed: not the status of the containers and the
-		// managedFields.
-		var p struct {
-			Spec   corev1.PodSpec
-			Status struct{ Phase corev1.PodPhase }
-		}
-		if err := json.Unmarshal(data, &p); err != nil {
-			return nil //nolint:nilerr // not decodable: not counted
-		}
-		nr := byName[p.Spec.NodeName]
-		if nr == nil || p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed {
+	} else {
+		err = s.Store.LiveObjectsOf(ctx, podResource, func(_ store.ObjectRow, data []byte) error {
+			if !bytes.Contains(data, []byte(`"nodeName":`)) {
+				return nil // not scheduled
+			}
+			// Only what is needed: not the status of the containers and the
+			// managedFields.
+			var p struct {
+				Spec   corev1.PodSpec
+				Status struct{ Phase corev1.PodPhase }
+			}
+			if err := json.Unmarshal(data, &p); err != nil {
+				return nil //nolint:nilerr // not decodable: not counted
+			}
+			nr := byName[p.Spec.NodeName]
+			if nr == nil || p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed {
+				return nil
+			}
+			cpu, mem := usage.PodRequests(&p.Spec)
+			nr.RequestedCPU += cpu
+			nr.RequestedMemory += mem
+			nr.Pods++
 			return nil
+		})
+		if err != nil {
+			return nil, err
 		}
-		cpu, mem := usage.PodRequests(&p.Spec)
-		nr.RequestedCPU += cpu
-		nr.RequestedMemory += mem
-		nr.Pods++
-		return nil
-	})
-	if err != nil {
-		return nil, err
 	}
 	boots, err := s.Store.NodeBoots(ctx)
 	if err != nil {
