@@ -1006,6 +1006,13 @@ function usedBy(uid) {
           ? localTable(
               [
                 { key: "kind", label: "Kind", value: (x) => x.kind, cls: "nowrap" },
+                // A StorageClass is used in all namespaces.
+                {
+                  key: "namespace",
+                  label: "Namespace",
+                  value: (x) => x.namespace || "",
+                  cell: (x) => namespaceCell(x.namespace),
+                },
                 {
                   key: "name",
                   label: "Name",
