@@ -707,3 +707,39 @@ function stableLink(params, defaultSince) {
     "link for others",
   );
 }
+
+// namespaceInput: a text input for a namespace ("" all) with the stored
+// namespaces as suggestions (loaded once).
+let namespaceNames = null;
+function namespaceInput(value, onchange) {
+  const list = el("datalist", { id: "namespace-names" });
+  const fillList = (names) =>
+    fill(
+      list,
+      names.map((n) => el("option", { value: n })),
+    );
+  if (namespaceNames) fillList(namespaceNames);
+  else
+    api("/api/namespaces")
+      .then((rows) => {
+        namespaceNames = rows
+          .map((r) => r.namespace)
+          .filter(Boolean)
+          .sort();
+        fillList(namespaceNames);
+      })
+      .catch(() => {
+        // Only suggestions: typing works without.
+      });
+  return [
+    el("input", {
+      type: "text",
+      value,
+      placeholder: "all",
+      list: "namespace-names",
+      "aria-label": "Namespace",
+      onchange: (e) => onchange(e.target.value.trim()),
+    }),
+    list,
+  ];
+}
