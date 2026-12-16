@@ -191,7 +191,7 @@ func TestLogContainers(t *testing.T) {
 		},
 	}
 	cs := logContainers(pod)
-	var got []string
+	got := make([]string, 0, len(cs))
 	for _, c := range cs {
 		got = append(got, c.Name+"/"+c.Type+"/"+strconv.FormatBool(c.Started))
 	}
