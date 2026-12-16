@@ -56,3 +56,53 @@ func TestCrashLogs(t *testing.T) {
 	}
 	_ = s.Close()
 }
+
+func TestListCrashLogs(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(ctx, filepath.Join(t.TempDir(), "konmon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	t0 := time.Date(2026, 12, 16, 3, 0, 0, 0, time.UTC)
+	for i, c := range []CrashLog{
+		{UID: "u1", Namespace: "a", Pod: "p1", Container: "app", ContainerID: "c1", Reason: "Error", ExitCode: 1, Logs: "SECRET"},
+		{UID: "u2", Namespace: "b", Pod: "p2", Container: "app", ContainerID: "c2", Reason: "OOMKilled", ExitCode: 137, Error: "gone"},
+		{UID: "u3", Namespace: "a", Pod: "p3", Container: "init", ContainerID: "c3", Reason: "Error", ExitCode: 2, Logs: ""},
+	} {
+		c.FetchedAt = t0.Add(time.Duration(i) * time.Minute)
+		c.FinishedAt = c.FetchedAt
+		if err := s.Update(ctx, func(tx *Tx) error { return tx.AddCrashLog(&c) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ids := func(logs []CrashLog) (r []string) {
+		for _, c := range logs {
+			r = append(r, c.ContainerID)
+		}
+		return r
+	}
+	all, err := s.ListCrashLogs(ctx, "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ids(all); len(got) != 3 || got[0] != "c3" || got[2] != "c1" {
+		t.Fatalf("all: %v", got)
+	}
+	// Without their logs; HasLogs: read (also when empty), not on an error.
+	if all[2].Logs != "" || !all[2].HasLogs || all[1].HasLogs || !all[0].HasLogs || all[1].ExitCode != 137 {
+		t.Errorf("rows: %+v", all)
+	}
+	if logs, _ := s.ListCrashLogs(ctx, "a", 10); len(logs) != 2 || logs[0].Namespace != "a" || logs[1].Namespace != "a" {
+		t.Errorf("namespace a: %+v", logs)
+	}
+	if logs, _ := s.ListCrashLogs(ctx, "", 1); len(logs) != 1 || logs[0].ContainerID != "c3" {
+		t.Errorf("limit: %+v", logs)
+	}
+	if _, err := s.db.ExecContext(ctx, "DROP TABLE crash_logs"); err != nil {
+		t.Fatal(err)
+	}
+	if logs, err := s.ListCrashLogs(ctx, "", 10); err != nil || logs != nil {
+		t.Errorf("no table: %v %v", logs, err)
+	}
+}

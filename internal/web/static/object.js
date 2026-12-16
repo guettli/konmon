@@ -855,7 +855,7 @@ async function viewObject(args, params) {
     o.binding ? bindingSummary(o.binding, o.namespace) : null,
     o.containers?.length ? [el("h2", {}, `Containers (${o.containers.length})`), containerTable(o.containers)] : null,
     o.resource === "pods" ? [el("h2", {}, "Logs"), logBox(o, params.has("logs") ? params : null)] : null,
-    o.resource === "pods" ? crashLogBox(o) : null,
+    o.resource === "pods" ? crashLogBox(o, params.get("crash")) : null,
     o.conditionsNow?.length ? [el("h2", {}, "Conditions now"), conditionsNow(o.conditionsNow)] : null,
     nodeBox ? [el("h2", {}, "Node"), nodeBox, el("h2", {}, "Drain"), drainCheck(o.name)] : null,
     podsBox,
@@ -2396,12 +2396,15 @@ function logBox(o, open) {
 
 // crashLogBox: the stored logs of the container instances of a Pod which
 // failed (konmon run --store-crash-logs), newest first; nothing if there
-// are none or they are not shown.
-function crashLogBox(o) {
+// are none or they are not shown. crash ("container:restart", from the
+// Crashes page) opens that one and scrolls to it.
+function crashLogBox(o, crash) {
   const box = el("div", {});
   api(`/api/objects/${encodeURIComponent(o.uid)}/crashlogs`)
     .then((logs) => {
       if (!logs.length) return;
+      const wanted = crash ? logs.findIndex((c) => `${c.container}:${c.restartCount}` === crash) : -1;
+      const opened = wanted >= 0 ? wanted : 0;
       fill(
         box,
         el("h2", {}, `Crash logs (${logs.length})`),
@@ -2413,7 +2416,7 @@ function crashLogBox(o) {
         logs.map((c, i) =>
           el(
             "details",
-            { open: i === 0 },
+            { open: i === opened, "data-crash": i === opened ? "1" : null },
             el(
               "summary",
               {},
@@ -2438,6 +2441,16 @@ function crashLogBox(o) {
           ),
         ),
       );
+      if (crash) {
+        // A reload or Back does not jump again.
+        const p = new URLSearchParams(location.hash.split("?")[1] || "");
+        p.delete("crash");
+        history.replaceState(null, "", location.hash.split("?")[0] + (p.size ? "?" + p : ""));
+        const target = box.querySelector("[data-crash]");
+        const header = document.querySelector("header");
+        const offset = getComputedStyle(header).position === "sticky" ? header.offsetHeight + 8 : 8;
+        window.scrollTo({ top: window.scrollY + target.getBoundingClientRect().top - offset });
+      }
     })
     // Not shown (404) or an older database: nothing.
     .catch(() => {});
