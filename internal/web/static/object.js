@@ -109,8 +109,14 @@ function changedLine(line, other, cls) {
   while (start < a.length && start < b.length && a[start] === b[start]) start++;
   let end = 0;
   while (end < a.length - start && end < b.length - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
-  // Nothing in common: the whole line changed, no mark.
-  if (start === 0 && end === 0) return el("span", { class: cls }, line);
+  // Not in the middle of a character (an emoji is two code units).
+  const low = (s, i) => i > 0 && i < s.length && s.charCodeAt(i) >= 0xdc00 && s.charCodeAt(i) <= 0xdfff;
+  if (low(a, start)) start--;
+  if (low(a, a.length - end)) end--;
+  // Little in common besides the indentation: the whole line changed,
+  // no mark.
+  const indent = a.length - a.trimStart().length;
+  if (Math.max(0, start - indent) + end < 3) return el("span", { class: cls }, line);
   return el(
     "span",
     { class: cls },
