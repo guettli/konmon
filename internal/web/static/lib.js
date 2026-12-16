@@ -507,7 +507,7 @@ function sparkline(values, request, what) {
     width: String(width),
     height: String(height),
     role: "img",
-    "aria-label": `${what} over the window, highest ${what === "CPU" ? cores(peak) : bytes(peak)}`,
+    "aria-label": `${what} over the window (${what === "CPU" ? "average" : "highest"} per step), up to ${what === "CPU" ? cores(peak) : bytes(peak)}`,
   });
   if (showRequest)
     svg.append(

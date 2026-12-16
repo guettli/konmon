@@ -1084,4 +1084,8 @@ func TestSparks(t *testing.T) {
 	if sp == nil || len(sp.CPU) != sparkBins || sp.CPU[0] != 500 || sp.Memory[0] != 5 || sp.CPU[1] != -1 || sp.CPU[41] != 2 {
 		t.Errorf("got %+v", sp)
 	}
+	// A day: 24 bins of an hour, not 42 half empty ones.
+	if sp := sparks(buckets, t0, t0.Add(24*time.Hour))[k]; sp == nil || len(sp.CPU) != 24 {
+		t.Errorf("day: %+v", sp)
+	}
 }

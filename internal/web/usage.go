@@ -68,7 +68,7 @@ type Spark struct {
 	Memory []int64 `json:"memory"`
 }
 
-// sparkBins is the number of points of a Spark: 4 hours each over 7 days.
+// sparkBins is the most points of a Spark: 4 hours each over 7 days.
 const sparkBins = 42
 
 // sparks: per container (namespace/kind/workload/container) the Spark of
@@ -79,22 +79,25 @@ func sparks(buckets []usage.Bucket, since, now time.Time) map[usage.Key]*Spark {
 		n   int
 		mem int64
 	}
-	step := now.Sub(since) / sparkBins
-	if step <= 0 {
+	// At most sparkBins bins, at least an hour each: the buckets are
+	// hourly (a shorter bin would leave every other one empty).
+	n := min(sparkBins, int(now.Sub(since)/time.Hour))
+	if n < 2 {
 		return nil
 	}
-	bins := map[usage.Key]*[sparkBins]bin{}
+	step := now.Sub(since) / time.Duration(n)
+	bins := map[usage.Key][]bin{}
 	for _, b := range buckets {
 		if b.Samples == 0 {
 			continue
 		}
 		i := int(b.Start.Sub(since) / step)
-		if i < 0 || i >= sparkBins {
+		if i < 0 || i >= n {
 			continue
 		}
 		bs := bins[b.Key]
 		if bs == nil {
-			bs = &[sparkBins]bin{}
+			bs = make([]bin, n)
 			bins[b.Key] = bs
 		}
 		bs[i].cpu += b.CPUSum / float64(b.Samples)
@@ -103,7 +106,7 @@ func sparks(buckets []usage.Bucket, since, now time.Time) map[usage.Key]*Spark {
 	}
 	result := make(map[usage.Key]*Spark, len(bins))
 	for k, bs := range bins {
-		sp := &Spark{CPU: make([]int64, sparkBins), Memory: make([]int64, sparkBins)}
+		sp := &Spark{CPU: make([]int64, n), Memory: make([]int64, n)}
 		for i, b := range bs {
 			sp.CPU[i], sp.Memory[i] = -1, -1
 			if b.n > 0 {
