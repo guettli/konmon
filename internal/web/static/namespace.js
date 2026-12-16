@@ -195,10 +195,3 @@ async function viewNamespace(args, params) {
       : null,
   );
 }
-
-// parseDuration: "1h", "168h", "15m" in milliseconds.
-function parseDuration(d) {
-  const m = /^(\d+)([hm])$/.exec(d);
-  if (!m) return 3600000;
-  return Number(m[1]) * (m[2] === "h" ? 3600000 : 60000);
-}

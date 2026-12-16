@@ -591,3 +591,42 @@ function saveFile(text, filename, type) {
   // Later: some browsers start the download after the click returns.
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
+
+// parseDuration: "1h", "168h", "15m" in milliseconds.
+function parseDuration(d) {
+  const m = /^(\d+)([hm])$/.exec(d);
+  if (!m) return 3600000;
+  return Number(m[1]) * (m[2] === "h" ? 3600000 : 60000);
+}
+
+// stableLink: a button which copies a link to this page with the window
+// as absolute times (from/until instead of since=1h): who opens it later
+// sees the same window.
+function stableLink(params, defaultSince) {
+  return el(
+    "button",
+    {
+      type: "button",
+      class: "small",
+      title: "Copy a link to this window with absolute times, for others",
+      onclick: async (e) => {
+        const p = new URLSearchParams(params);
+        if (!p.get("from")) {
+          const now = Date.now();
+          p.set("from", new Date(now - parseDuration(p.get("since") || defaultSince)).toISOString());
+          p.set("until", new Date(now).toISOString());
+        }
+        p.delete("since");
+        const { view, args } = parseHash();
+        const url = location.origin + location.pathname + hashFor(view, args, p);
+        try {
+          await navigator.clipboard.writeText(url);
+          e.target.textContent = "link copied";
+        } catch {
+          window.prompt("Copy:", url);
+        }
+      },
+    },
+    "link for others",
+  );
+}
