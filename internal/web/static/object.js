@@ -811,6 +811,8 @@ async function viewObject(args, params) {
     o.autoscaler ? autoscalerLine(o.autoscaler, o.namespace) : null,
     o.budget ? budgetLine(o.budget) : null,
     o.crd ? crdSummary(o.crd) : null,
+    o.quota ? quotaSummary(o.quota) : null,
+    o.limits ? [el("h2", {}, `Limits (${o.limits.length})`), limitTable(o.limits)] : null,
     o.volume ? volumeLine(o.volume, o.resource) : null,
     o.service
       ? [
@@ -1698,4 +1700,37 @@ function crdSummary(c) {
       "",
     ),
   ];
+}
+
+// quotaSummary: a ResourceQuota: its scopes, each resource used against
+// hard.
+function quotaSummary(q) {
+  return [
+    q.scopes?.length ? el("p", {}, `Counts only: ${q.scopes.join(", ")}.`) : null,
+    q.pending ? el("p", { class: "muted" }, "The quota controller has not computed the usage yet.") : null,
+    el("h2", {}, `Used (${q.items.length})`),
+    quotaTable(q),
+  ];
+}
+
+// limitTable: the limits of a LimitRange: per type and resource min, max
+// and the max limit/request ratio; for containers the defaults one
+// without requests or limits gets.
+function limitTable(limits) {
+  const col = (key, label) => ({ key, label, value: (l) => l[key] || "", cls: "nowrap" });
+  return limits.length
+    ? localTable(
+        [
+          col("type", "Type"),
+          col("resource", "Resource"),
+          col("defaultRequest", "Default request"),
+          col("default", "Default limit"),
+          col("min", "Min"),
+          col("max", "Max"),
+          col("maxRatio", "Max limit/request"),
+        ],
+        limits,
+        "type",
+      )
+    : el("p", { class: "muted" }, "No limits.");
 }

@@ -23,13 +23,14 @@ async function viewNamespace(args, params) {
   const enc = encodeURIComponent(ns);
   // A failing part shows its error in its section, the rest still shows.
   const got = (p) => p.catch((e) => ({ error: e.message }));
-  const [findings, pods, events, changes, volumes] = await Promise.all([
+  const [findings, pods, events, changes, volumes, quotas] = await Promise.all([
     got(api("/api/findings")),
     got(api(`/api/pods?namespace=${enc}`)),
     // Not the changes of objects: they have their own section.
     got(api(`/api/events?namespace=${enc}&since=${since}&changes=0`)),
     got(api(`/api/changes?namespace=${enc}&since=${since}`)),
     got(api("/api/volumes")),
+    got(api(`/api/quotas?namespace=${enc}`)),
   ]);
   if (token !== routing) return;
   const failed = (r) => (r.error ? el("p", { class: "error" }, r.error) : null);
@@ -193,5 +194,23 @@ async function viewNamespace(args, params) {
           ),
         )
       : null,
+    // A quota near its hard limit refuses the next Pod or object.
+    quotas.error
+      ? section("Quotas", null, failed(quotas))
+      : quotas.length
+        ? section(
+            `Quotas (${quotas.length})`,
+            null,
+            quotas.map((q) => [
+              el(
+                "h3",
+                {},
+                objectLink(q.uid, q.name),
+                q.scopes?.length ? el("span", { class: "muted" }, ` counts only: ${q.scopes.join(", ")}`) : null,
+              ),
+              quotaTable(q),
+            ]),
+          )
+        : null,
   );
 }
