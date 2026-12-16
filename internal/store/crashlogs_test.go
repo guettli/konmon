@@ -163,6 +163,15 @@ func TestListCrashLogsOfOwner(t *testing.T) {
 		t.Errorf("old read-only, owner: %+v %v", logs, err)
 	}
 	_ = ro.Close()
+	// Half migrated (owner, not controller): Open adds the other.
+	ro, err = Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ro.db.ExecContext(ctx, "ALTER TABLE crash_logs DROP COLUMN controller"); err != nil {
+		t.Fatal(err)
+	}
+	_ = ro.Close()
 	s, err = Open(ctx, path)
 	if err != nil {
 		t.Fatal(err)

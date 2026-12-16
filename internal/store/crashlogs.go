@@ -34,34 +34,38 @@ CREATE TABLE IF NOT EXISTS crash_logs (
 CREATE INDEX IF NOT EXISTS crash_logs_by_time ON crash_logs(fetched_at);
 `
 
-// crashLogsOwnerSQL: owner and controller, added after the table: added
-// to a table without them, then indexed.
-var crashLogsOwnerSQL = []string{
-	`ALTER TABLE crash_logs ADD COLUMN owner TEXT NOT NULL DEFAULT ''`,
-	`ALTER TABLE crash_logs ADD COLUMN controller TEXT NOT NULL DEFAULT ''`,
-	`CREATE INDEX IF NOT EXISTS crash_logs_by_namespace ON crash_logs(namespace, fetched_at)`,
-}
+// crashLogsAdded: the columns added after the table, each added to a
+// table without it.
+var crashLogsAdded = []string{"owner", "controller"}
 
 // createCrashLogs creates the crash_logs table, or adds the columns an
-// older konmon did not have.
+// older konmon did not have, in one transaction (all or nothing).
 func createCrashLogs(ctx context.Context, db *sql.DB) error {
-	if _, err := db.ExecContext(ctx, crashLogsSQL); err != nil {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
 		return err
 	}
-	var n int
-	if err := db.QueryRowContext(ctx,
-		`SELECT count(*) FROM pragma_table_info('crash_logs') WHERE name = 'owner'`).Scan(&n); err != nil {
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, crashLogsSQL); err != nil {
 		return err
 	}
-	for i, stmt := range crashLogsOwnerSQL {
-		if n > 0 && i < 2 {
-			continue
-		}
-		if _, err := db.ExecContext(ctx, stmt); err != nil {
+	for _, col := range crashLogsAdded {
+		var n int
+		if err := tx.QueryRowContext(ctx,
+			`SELECT count(*) FROM pragma_table_info('crash_logs') WHERE name = ?`, col).Scan(&n); err != nil {
 			return err
 		}
+		if n == 0 {
+			if _, err := tx.ExecContext(ctx, `ALTER TABLE crash_logs ADD COLUMN `+col+` TEXT NOT NULL DEFAULT ''`); err != nil {
+				return err
+			}
+		}
 	}
-	return nil
+	if _, err := tx.ExecContext(ctx,
+		`CREATE INDEX IF NOT EXISTS crash_logs_by_namespace ON crash_logs(namespace, fetched_at)`); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // CrashLog is the end of the logs of a container instance which failed.
@@ -154,19 +158,24 @@ func (s *Store) CrashLogs(ctx context.Context, uid string) ([]CrashLog, error) {
 // controller, if not ""), newest stored first, without their logs (HasLogs
 // tells whether they were read). A database without the table has none.
 func (s *Store) ListCrashLogs(ctx context.Context, namespace, owner string, limit int) ([]CrashLog, error) {
-	result, err := s.listCrashLogs(ctx, namespace, owner, limit, "owner, controller")
+	result, err := s.listCrashLogs(ctx, namespace, owner, limit, true)
 	// A database of an older konmon opened read-only (konmon web): without
 	// owners.
-	if err != nil && strings.Contains(err.Error(), "no such column") {
+	if err != nil && (strings.Contains(err.Error(), "no such column: owner") ||
+		strings.Contains(err.Error(), "no such column: controller")) {
 		if owner != "" {
 			return nil, nil
 		}
-		return s.listCrashLogs(ctx, namespace, "", limit, "'', ''")
+		return s.listCrashLogs(ctx, namespace, "", limit, false)
 	}
 	return result, err
 }
 
-func (s *Store) listCrashLogs(ctx context.Context, namespace, owner string, limit int, owners string) ([]CrashLog, error) {
+func (s *Store) listCrashLogs(ctx context.Context, namespace, owner string, limit int, withOwners bool) ([]CrashLog, error) {
+	owners := "owner, controller"
+	if !withOwners {
+		owners = "'', ''"
+	}
 	query := `
 		SELECT uid, namespace, pod, container, container_id, restart_count, finished_at, reason, exit_code,
 			fetched_at, logs IS NOT NULL, error, ` + owners + `
