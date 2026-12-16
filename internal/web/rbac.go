@@ -141,10 +141,9 @@ func (s *Server) bindings(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, gr := range []schema.GroupResource{roleBindingResource, clusterRoleBindingResource} {
 		err := s.Store.LiveObjectsOf(ctx, gr, func(row store.ObjectRow, data []byte) error {
+			// Not decodable: no subjects, no match.
 			var b rbacv1.RoleBinding
-			if json.Unmarshal(data, &b) != nil {
-				return nil
-			}
+			_ = json.Unmarshal(data, &b)
 			via := grantedVia(b.Subjects, row.Namespace, self.Namespace, self.Name)
 			if via == "" {
 				return nil
