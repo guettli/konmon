@@ -511,9 +511,19 @@ kbd {
     order: 5;
   }
   /* Names stay whole: the table scrolls inside its box. */
-  .table-wrap td,
-  .card td {
+  .table-wrap td:not(.wrap):not(.msg),
+  .card td:not(.wrap):not(.msg) {
     white-space: nowrap;
+  }
+  td.wrap {
+    min-width: 12em;
+  }
+  td.msg {
+    min-width: 16em;
+  }
+  select.revisions {
+    min-width: 0;
+    max-width: 100%;
   }
   main {
     padding: 10px 10px 40px;

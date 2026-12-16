@@ -127,7 +127,20 @@ function setMenu(open) {
   menu.setAttribute("aria-expanded", String(open));
 }
 menu.addEventListener("click", () => setMenu(!document.body.classList.contains("menu-open")));
-window.addEventListener("hashchange", () => setMenu(false));
+// Any page link closes it, also one to the page shown; so does Escape.
+document.getElementById("nav").addEventListener("click", (e) => {
+  if (e.target.closest("a")) setMenu(false);
+});
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && document.body.classList.contains("menu-open")) {
+    setMenu(false);
+    menu.focus();
+  }
+});
+// Grown to desktop width: no open menu left behind.
+matchMedia("(min-width: 601px)").addEventListener("change", (e) => {
+  if (e.matches) setMenu(false);
+});
 
 // Auto-refresh: every 30 s the page is loaded again, keeping the URL (its
 // filters) and the scroll position; not while the tab is hidden or a time
