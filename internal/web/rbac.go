@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	rbacv1 "k8s.io/api/rbac/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/guettli/konmon/internal/store"
@@ -89,8 +91,18 @@ func (s *Server) bindingInfo(ctx context.Context, resource, namespace string, da
 	if err != nil {
 		return nil, err
 	}
-	info := &BindingInfo{Role: role, Subjects: []Subject{}}
-	for _, sub := range b.Subjects {
+	subjects, err := s.subjectsOf(ctx, namespace, b.Subjects)
+	if err != nil {
+		return nil, err
+	}
+	return &BindingInfo{Role: role, Subjects: subjects}, nil
+}
+
+// subjectsOf: the subjects of a binding in namespace ("" for a
+// ClusterRoleBinding), the stored ServiceAccounts linked.
+func (s *Server) subjectsOf(ctx context.Context, namespace string, subjects []rbacv1.Subject) ([]Subject, error) {
+	result := []Subject{}
+	for _, sub := range subjects {
 		x := Subject{Kind: sub.Kind, Namespace: sub.Namespace, Name: sub.Name}
 		if sub.Kind == rbacv1.ServiceAccountKind {
 			if x.Namespace == "" {
@@ -104,9 +116,121 @@ func (s *Server) bindingInfo(ctx context.Context, resource, namespace string, da
 				x.UID = row.UID
 			}
 		}
-		info.Subjects = append(info.Subjects, x)
+		result = append(result, x)
 	}
-	return info, nil
+	return result, nil
+}
+
+// Binder is a binding which grants a role, and to whom.
+type Binder struct {
+	Binding  Object    `json:"binding"`
+	Subjects []Subject `json:"subjects"`
+}
+
+type boundBy struct {
+	Bindings []Binder `json:"bindings"`
+	// AggregatedInto: the ClusterRoles whose aggregationRule selects this
+	// one: who is bound to them has its rules too.
+	AggregatedInto []RoleRef `json:"aggregatedInto"`
+}
+
+// boundBy serves the bindings which grant a Role (RoleBindings of its
+// namespace) or ClusterRole (RoleBindings of all namespaces,
+// ClusterRoleBindings) with their subjects, and the ClusterRoles a
+// ClusterRole is aggregated into.
+func (s *Server) boundBy(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	self, data, err := s.Store.ObjectByUID(ctx, r.PathValue("uid"))
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	res := boundBy{Bindings: []Binder{}, AggregatedInto: []RoleRef{}}
+	gr := schema.GroupResource{Group: self.GVR.Group, Resource: self.GVR.Resource}
+	if gr != roleResource && gr != clusterRoleResource {
+		s.writeJSON(w, res)
+		return
+	}
+	kind := "Role"
+	scan := []schema.GroupResource{roleBindingResource}
+	if gr == clusterRoleResource {
+		kind = "ClusterRole"
+		scan = append(scan, clusterRoleBindingResource)
+	}
+	// The matches first, their subjects after the scan (no query inside
+	// a scan: see bindings).
+	type match struct {
+		row      store.ObjectRow
+		subjects []rbacv1.Subject
+	}
+	var matches []match
+	for _, b := range scan {
+		err := s.Store.LiveObjectsOf(ctx, b, func(row store.ObjectRow, data []byte) error {
+			// A Role is granted only by RoleBindings of its namespace.
+			if kind == "Role" && row.Namespace != self.Namespace {
+				return nil
+			}
+			// Not decodable: no roleRef, no match.
+			var rb rbacv1.RoleBinding
+			_ = json.Unmarshal(data, &rb)
+			if rb.RoleRef.Kind == kind && rb.RoleRef.Name == self.Name {
+				matches = append(matches, match{row: row, subjects: rb.Subjects})
+			}
+			return nil
+		})
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+	}
+	for _, m := range matches {
+		subjects, err := s.subjectsOf(ctx, m.row.Namespace, m.subjects)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		res.Bindings = append(res.Bindings, Binder{Binding: toObject(&m.row), Subjects: subjects})
+	}
+	if kind == "ClusterRole" {
+		var me struct {
+			Metadata struct {
+				Labels map[string]string `json:"labels"`
+			} `json:"metadata"`
+		}
+		_ = json.Unmarshal(data, &me)
+		err := s.Store.LiveObjectsOf(ctx, clusterRoleResource, func(row store.ObjectRow, data []byte) error {
+			if row.UID == self.UID {
+				return nil
+			}
+			var cr rbacv1.ClusterRole
+			_ = json.Unmarshal(data, &cr)
+			if aggregates(cr.AggregationRule, me.Metadata.Labels) {
+				res.AggregatedInto = append(res.AggregatedInto, RoleRef{Kind: "ClusterRole", Name: row.Name, UID: row.UID})
+			}
+			return nil
+		})
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+	}
+	s.writeJSON(w, res)
+}
+
+// aggregates: an aggregationRule selects a ClusterRole with these labels:
+// one of its selectors matches (an empty one all, as the controller
+// lists with it).
+func aggregates(rule *rbacv1.AggregationRule, roleLabels map[string]string) bool {
+	if rule == nil {
+		return false
+	}
+	for i := range rule.ClusterRoleSelectors {
+		sel, err := metav1.LabelSelectorAsSelector(&rule.ClusterRoleSelectors[i])
+		if err == nil && sel.Matches(labels.Set(roleLabels)) {
+			return true
+		}
+	}
+	return false
 }
 
 // Grant is a binding which grants a role to a ServiceAccount, and how it

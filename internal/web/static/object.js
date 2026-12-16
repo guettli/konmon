@@ -500,6 +500,10 @@ async function viewObject(args, params) {
       : null;
   const podsBox = workloadPods(o);
   const grantsBox = o.resource === "serviceaccounts" && !o.deletedAt ? grants(uid) : null;
+  const boundBox =
+    ["roles.rbac.authorization.k8s.io", "clusterroles.rbac.authorization.k8s.io"].includes(o.resource) && !o.deletedAt
+      ? boundBy(uid)
+      : null;
   const rolloutBox = o.resource === "deployments.apps" ? rollouts(o) : null;
   const commands = kubectlCommands(o);
   const nodeBox =
@@ -858,6 +862,7 @@ async function viewObject(args, params) {
       : el("p", { class: "muted" }, "No findings recorded."),
     usedByBox ? [el("h2", {}, "Used by"), usedByBox] : null,
     grantsBox ? [el("h2", {}, "Roles bound to it"), grantsBox] : null,
+    boundBox ? [el("h2", {}, "Bound by"), boundBox] : null,
     el("h2", {}, "Related objects"),
     relatedBox,
     el("h2", {}, "Timeline"),
@@ -1561,6 +1566,70 @@ function grants(uid) {
               "",
             )
           : el("p", { class: "muted" }, "No stored binding grants it a role."),
+      ),
+    )
+    .catch((err) => fill(box, el("p", { class: "error" }, err.message)));
+  return box;
+}
+
+// subjectList: the subjects of a binding in one cell, ServiceAccounts
+// linked.
+function subjectList(subjects) {
+  return subjects.flatMap((x, i) => [
+    i ? ", " : "",
+    x.kind === "ServiceAccount"
+      ? objectLink(x.uid, `${x.namespace}/${x.name}`)
+      : `${x.kind} ${x.namespace ? `${x.namespace}/` : ""}${x.name}`,
+  ]);
+}
+
+// boundBy lists the bindings which grant a Role or ClusterRole, with
+// their subjects: who can do what it allows; for a ClusterRole also those
+// it is aggregated into.
+function boundBy(uid) {
+  const box = el("div", {}, el("p", { class: "muted" }, "Loading…"));
+  api(`/api/objects/${encodeURIComponent(uid)}/boundby`)
+    .then((b) =>
+      fill(
+        box,
+        b.aggregatedInto.length
+          ? el(
+              "p",
+              {},
+              "Aggregated into ",
+              b.aggregatedInto.flatMap((r, i) => [i ? ", " : "", objectLink(r.uid, `${r.kind}/${r.name}`)]),
+              el("span", { class: "muted" }, ": who is bound to them has its rules too."),
+            )
+          : null,
+        b.bindings.length
+          ? localTable(
+              [
+                {
+                  key: "binding",
+                  label: "Binding",
+                  value: (x) => `${x.binding.kind}/${x.binding.name}`,
+                  cell: (x) =>
+                    el("td", { class: "wrap" }, objectLink(x.binding.uid, `${x.binding.kind}/${x.binding.name}`)),
+                },
+                {
+                  key: "scope",
+                  label: "Where",
+                  value: (x) => x.binding.namespace || "",
+                  cell: (x) =>
+                    x.binding.namespace ? namespaceCell(x.binding.namespace) : el("td", {}, "all namespaces"),
+                },
+                {
+                  key: "subjects",
+                  label: "Subjects",
+                  value: (x) =>
+                    x.subjects.map((s) => `${s.kind} ${s.namespace ? `${s.namespace}/` : ""}${s.name}`).join(", "),
+                  cell: (x) => el("td", { class: "msg" }, x.subjects.length ? subjectList(x.subjects) : "none"),
+                },
+              ],
+              b.bindings,
+              "scope",
+            )
+          : el("p", { class: "muted" }, `No stored binding grants it${b.aggregatedInto.length ? " directly" : ""}.`),
       ),
     )
     .catch((err) => fill(box, el("p", { class: "error" }, err.message)));

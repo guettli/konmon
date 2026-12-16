@@ -79,6 +79,10 @@ const helpObjects = [
     "Roles bound to it: the RoleBindings and ClusterRoleBindings which name it, its namespace's or all ServiceAccounts, or all authenticated users.",
   ],
   ["RoleBinding, ClusterRoleBinding", "The role it grants (a missing one marked) and its subjects."],
+  [
+    "Role, ClusterRole",
+    "Bound by: the bindings which grant it and their subjects; the ClusterRoles it is aggregated into.",
+  ],
   ["StorageClass", "Used by: its PVCs and PVs in all namespaces."],
   ["PriorityClass", "Used by: the workloads whose Pods run with it, in all namespaces."],
   ["Node", "Requests against allocatable, reboots, its Pods."],
