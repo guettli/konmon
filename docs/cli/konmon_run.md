@@ -30,6 +30,9 @@ konmon run [flags]
       --cluster-name string                 Value of the 'cluster' label of alerts. Empty: no label.
       --config stringArray                  Config file with ignore rules and condition polarity (YAML, see docs/config.md). Can be given multiple times: the rules are merged.
       --context string                      Kubeconfig context to use. Default: current context.
+      --crash-log-bytes int                 Maximum size of the stored logs of a failed container instance; longer logs are cut at the front. (default 16384)
+      --crash-log-lines int                 Last log lines stored of a failed container instance (--store-crash-logs). (default 100)
+      --crash-log-rate float                Reads of crash logs per second at most; a crash-looping container is read at most every 10 minutes. (default 5)
       --credentials-interval duration       Time between two reads of the data of Secrets (needs list on secrets), for checks which use credentials (secret-credential-expires-soon, tls-host-mismatch). Only the expiry times, subjects and issuers (and DNS names) of the certificates and tokens in them are kept. 0 disables it and those checks. (default 10m0s)
       --disable-check strings               Checks to disable, by name. Comma-separated, glob patterns allowed. Wins over --enable-check.
       --discovery-interval duration         Time between two discoveries of resource types (new CRDs). (default 5m0s)
@@ -48,6 +51,7 @@ konmon run [flags]
       --resend-resolved duration            How long resolved alerts are re-sent to Alertmanager. (default 15m0s)
       --retention duration                  How long to keep history (revisions, condition changes, resolved findings, deleted objects, Node reboots). 0 keeps everything. (default 720h0m0s)
       --revisions                           Store a compressed copy of every changed object, not only the latest version. (default true)
+      --store-crash-logs                    Store the last log lines of container instances which failed (non-zero exit code, OOMKilled), read once when konmon sees them end: they outlive the next restart and the Pod. The web UI shows them on the Pod page. Logs can contain secrets: they are then in the database. Needs get on pods/log.
       --usage-interval duration             Time between two samples of container CPU and memory use from the metrics API (metrics-server), kept as hourly buckets for 'konmon suggest-requests', and the latest for checks which use container-usage (container-memory-near-limit). 0 disables it; then disable those checks too. (default 1m0s)
       --volume-stats-interval duration      Time between two reads of the volume usage from the kubelets (summary API via the API server, needs get on nodes/proxy), for checks which use volume-stats (pvc-almost-full). 0 disables it; then disable those checks too. (default 1m0s)
       --volume-stats-node-selector string   Label selector of the Nodes whose kubelets are asked for volume usage. The default skips virtual kubelets. (default "liqo.io/type!=virtual-node,type!=virtual-kubelet")
