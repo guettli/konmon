@@ -1,13 +1,18 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/intstr"
+
+	"github.com/guettli/konmon/internal/store"
 )
 
 func TestWorkloadStatus(t *testing.T) {
@@ -123,6 +128,50 @@ func TestJobStatus(t *testing.T) {
 	}
 	if jobStatus("deployments.apps", []byte(`{}`)) != nil {
 		t.Error("a Deployment is no Job")
+	}
+}
+
+func TestIngressRules(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "konmon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := store.ObjectRef{GVR: schema.GroupVersionResource{Version: "v1", Resource: "services"}, Kind: "Service", Namespace: "shop", Name: "web", UID: "uid-svc"}
+	err = st.Update(ctx, func(tx *store.Tx) error {
+		_, err := tx.UpsertObject(svc, "1", "h", []byte(`{"spec":{"ports":[{"name":"http","port":80}]}}`), false, t0)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ing := `{"spec":{"defaultBackend":{"service":{"name":"web","port":{"number":80}}},"rules":[{"host":"shop.example","http":{"paths":[
+		{"path":"/","backend":{"service":{"name":"web","port":{"name":"http"}}}},
+		{"path":"/api","backend":{"service":{"name":"api","port":{"number":8080}}}},
+		{"path":"/old","backend":{"service":{"name":"web","port":{"number":8080}}}},
+		{"path":"/static","backend":{"resource":{"kind":"StorageBucket","name":"assets"}}}]}}]}}`
+	rules, err := (&Server{Store: st}).ingressRules(ctx, "shop", []byte(ing))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make([]string, 0, len(rules))
+	for _, r := range rules {
+		got = append(got, strings.Join([]string{r.Host, r.Path, r.Service, r.Port, r.ServiceUID, r.Resource, r.Problem}, "|"))
+	}
+	want := []string{
+		"*|default|web|80|uid-svc||",
+		"shop.example|/|web|http|uid-svc||",
+		"shop.example|/api|api|8080|||no Service api",
+		"shop.example|/old|web|8080|uid-svc||web has no port 8080",
+		"shop.example|/static||||StorageBucket/assets|",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got\n%s", strings.Join(got, "\n"))
+	}
+	// No Service stored in the namespace: nothing judged.
+	rules, err = (&Server{Store: st}).ingressRules(ctx, "other", []byte(ing))
+	if err != nil || rules[2].Problem != "" {
+		t.Errorf("other namespace: %+v %v", rules, err)
 	}
 }
 
