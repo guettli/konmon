@@ -11,6 +11,10 @@ function snippetEl(s) {
   );
 }
 
+// searchAbort: the running search; a new one (or leaving the page) stops
+// it on the server.
+let searchAbort = null;
+
 // viewSearch: the full-text search over what konmon stored: objects (also
 // deleted ones), findings (also resolved ones) and condition changes.
 async function viewSearch(params) {
@@ -70,8 +74,8 @@ async function viewSearch(params) {
     return;
   }
   show(...head, el("p", { class: "muted" }, "Searching…"));
-  // Leaving the page stops the search on the server.
-  const abort = new AbortController();
+  searchAbort?.abort();
+  const abort = (searchAbort = new AbortController());
   window.addEventListener("hashchange", () => abort.abort(), { once: true });
   let r;
   try {

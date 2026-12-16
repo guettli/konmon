@@ -604,7 +604,8 @@ func listenWeb(ctx context.Context, addr string) (net.Listener, *store.Store, er
 		_ = ln.Close()
 		return nil, nil, fmt.Errorf("--web-listen %s: only a loopback address (127.0.0.1, [::1]): the web UI has no authentication", addr)
 	}
-	st, err := store.OpenLive(ctx, dbPath, 2)
+	// 2 for the requests the web UI limits (MaxConcurrent), 1 for a search.
+	st, err := store.OpenLive(ctx, dbPath, 3)
 	if err != nil {
 		_ = ln.Close()
 		return nil, nil, err
