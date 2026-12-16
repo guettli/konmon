@@ -177,15 +177,20 @@ async function viewResources(params) {
       { key: "cpuSug", label: "→ CPU", value: (c) => c.suggestCpuCores, cell: (c) => el("td", {}, c.suggestCpu || "") },
       {
         key: "memReq",
-        label: "Mem req",
+        label: "Memory request",
         value: (c) => c.memoryRequestBytes,
         cell: (c) =>
           el("td", {}, c.memoryRequest || (c.memoryRequestBytes >= 0 ? `${bytes(c.memoryRequestBytes)} (limit)` : "-")),
       },
-      { key: "memUse", label: "Mem peak", value: (c) => c.memoryPeak, cell: (c) => el("td", {}, bytes(c.memoryPeak)) },
+      {
+        key: "memUse",
+        label: "Memory peak",
+        value: (c) => c.memoryPeak,
+        cell: (c) => el("td", {}, bytes(c.memoryPeak)),
+      },
       {
         key: "memSug",
-        label: "→ Mem",
+        label: "→ Memory",
         value: (c) => c.suggestMemoryBytes,
         cell: (c) => el("td", {}, c.suggestMemory || ""),
       },
@@ -198,7 +203,7 @@ async function viewResources(params) {
       },
       {
         key: "memSave",
-        label: "Mem freed",
+        label: "Memory freed",
         value: (c) => c.memSave,
         cell: (c) =>
           el("td", { title: "(request - suggestion) × Pods; + means more is needed" }, signed(c.memSave, bytes)),
@@ -307,7 +312,7 @@ async function viewResources(params) {
         ? el(
             "p",
             { class: "muted" },
-            "No usage recorded: konmon run samples the metrics API (metrics-server) once a minute.",
+            "No usage recorded: konmon run samples the metrics API (metrics-server) every --usage-interval.",
           )
         : null,
       ns ? null : [el("h2", {}, "Namespaces"), localTable(nsColumns, [...byNs.values()], "cpuSave", "desc")],

@@ -157,7 +157,7 @@ async function viewPods(params) {
           ? el(
               "span",
               { class: "scope" },
-              `workload ${owner === "-" ? "none" : owner}`,
+              owner === "-" ? "no workload" : `workload ${owner}`,
               el("button", { type: "button", title: "All workloads", onclick: () => update({ owner: null }) }, "×"),
             )
           : null,
@@ -182,7 +182,7 @@ async function viewPods(params) {
         "p",
         { class: "count" },
         grouped ? `${podGroups(rows, healthy).length} workloads, ` : "",
-        `${rows.length} pods`,
+        `${rows.length} Pods`,
         ` (${rows.filter((x) => !healthy(x)).length} with problems)`,
       ),
       grouped

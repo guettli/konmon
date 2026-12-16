@@ -271,7 +271,7 @@ async function viewFindings(params) {
         ? el(
             "p",
             { class: "error" },
-            `konmon has no data before ${new Date(data.oldest).toLocaleString()}: nothing is known about this time.`,
+            `The database has no data before ${new Date(data.oldest).toLocaleString()}: nothing is known about this time.`,
           )
         : null,
       controls,

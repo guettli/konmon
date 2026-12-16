@@ -129,7 +129,7 @@ async function viewChanges(params) {
       el(
         "label",
         {},
-        "Type",
+        "Resource",
         select(
           "resource",
           get("resource"),

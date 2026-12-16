@@ -34,7 +34,7 @@ async function viewOverview() {
                 i ? " " : "",
                 el("span", { class: `level level-${l}` }, `${o.levels[l]} ${l}`),
               ])
-            : "no alerting finding",
+            : "no open WARN, CRIT or UNKNOWN findings",
           o.levels.INFO ? el("span", { class: "muted" }, ` · ${o.levels.INFO} INFO`) : null,
         ),
         el(

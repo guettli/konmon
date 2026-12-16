@@ -87,7 +87,7 @@ async function viewNodes(params) {
         cell: (n) =>
           el(
             "td",
-            { title: n.reboots.length ? `${n.reboots.length} reboots seen by konmon` : "none seen by konmon" },
+            { title: n.reboots.length ? `${n.reboots.length} reboots seen by konmon` : "none seen by konmon run" },
             n.lastReboot ? ago(n.lastReboot) : "",
           ),
       },
@@ -107,7 +107,7 @@ async function viewNodes(params) {
       el(
         "p",
         { class: "muted" },
-        "Requests of the Pods scheduled on each Node (not finished ones) against what it can allocate; conditions which are not healthy; reboots konmon saw.",
+        "Requests of the Pods scheduled on each Node (not finished ones) against what it can allocate; conditions which are not healthy; reboots konmon run saw.",
       ),
       versions.size > 1
         ? el(
@@ -127,7 +127,7 @@ async function viewNodes(params) {
           `only problems (${data.filter(bad).length})`,
         ),
       ),
-      el("p", { class: "count" }, `${rows.length} nodes`),
+      el("p", { class: "count" }, `${rows.length} Nodes`),
       renderTable(columns, rows, p.get("sort") ? p : new URLSearchParams({ sort: "cpu", dir: "desc" }), (key, dir) =>
         update({ sort: key, dir }),
       ),

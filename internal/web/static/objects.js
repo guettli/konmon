@@ -78,7 +78,7 @@ async function viewObjects(params) {
         el(
           "label",
           {},
-          "Type",
+          "Resource",
           select(
             "resource",
             resource,

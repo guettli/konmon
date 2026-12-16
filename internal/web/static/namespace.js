@@ -93,7 +93,7 @@ async function viewNamespace(args, params) {
               open,
               "level",
             )
-          : el("p", { class: "muted" }, "None (WARN and above, not ignored).")),
+          : el("p", { class: "muted" }, "No open findings (WARN and above, not ignored).")),
     ),
     section(
       `Workloads (${groups.length})`,
@@ -107,12 +107,12 @@ async function viewNamespace(args, params) {
               groups.sort((a, b) => b.problems - a.problems || b.restarts - a.restarts),
               "",
             )
-          : el("p", { class: "muted" }, "No Pods.")),
+          : el("p", { class: "muted" }, "No Pods stored in this namespace.")),
       terminated.length
         ? el(
             "p",
             {},
-            `${terminated.length} Pod(s) with a container terminated in ${nsWindows.find(([k]) => k === since)?.[1] || since}: `,
+            `${terminated.length} Pods with a container terminated in ${nsWindows.find(([k]) => k === since)?.[1] || since}: `,
             terminated.map((p, i) => [
               i ? ", " : "",
               objectLink(p.uid, p.name),
@@ -133,7 +133,7 @@ async function viewNamespace(args, params) {
           ? localTable(
               [
                 { key: "at", label: "Time", value: (e) => e.at, cell: (e) => timeCell(e.at) },
-                { key: "kind", label: "Kind", value: (e) => e.kind, cls: "nowrap" },
+                { key: "kind", label: "What", value: (e) => e.kind, cls: "nowrap" },
                 {
                   key: "name",
                   label: "Object",
@@ -145,7 +145,7 @@ async function viewNamespace(args, params) {
               events.events.slice(0, 100),
               "",
             )
-          : el("p", { class: "muted" }, "Nothing happened.")),
+          : el("p", { class: "muted" }, `No events in ${nsWindows.find(([k]) => k === since)[1]}.`)),
       (events.events || []).length > 100
         ? el("p", { class: "muted" }, "The newest 100; all on the Events page.")
         : null,
@@ -164,7 +164,7 @@ async function viewNamespace(args, params) {
                   value: (c) => c.kind + "/" + c.name,
                   cell: (c) => el("td", { class: "wrap" }, objectLink(c.uid, `${c.kind}/${c.name}`)),
                 },
-                { key: "paths", label: "Changed", value: (c) => (c.paths || []).join(", "), cls: "msg" },
+                { key: "paths", label: "Changed fields", value: (c) => (c.paths || []).join(", "), cls: "msg" },
               ],
               changes.changes.slice(0, 100),
               "",
