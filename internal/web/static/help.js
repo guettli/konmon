@@ -71,6 +71,11 @@ const helpObjects = [
   ["Ingress", "Its rules with the Service and port of each, a missing one marked."],
   ["PersistentVolumeClaim, PersistentVolume", "Phase, the bound volume or claim, size; the usage chart."],
   ["ConfigMap, Secret, PVC, ServiceAccount", "Used by: the workloads which reference it."],
+  [
+    "ServiceAccount",
+    "Roles bound to it: the RoleBindings and ClusterRoleBindings which name it, its namespace's or all ServiceAccounts, or all authenticated users.",
+  ],
+  ["RoleBinding, ClusterRoleBinding", "The role it grants (a missing one marked) and its subjects."],
   ["StorageClass", "Used by: its PVCs and PVs in all namespaces."],
   ["PriorityClass", "Used by: the workloads whose Pods run with it, in all namespaces."],
   ["Node", "Requests against allocatable, reboots, its Pods."],
