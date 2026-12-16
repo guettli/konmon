@@ -549,6 +549,10 @@ type objectDetail struct {
 	// RevisionCount.
 	Revisions     []RevisionInfo `json:"revisions"`
 	RevisionCount int            `json:"revisionCount"`
+	// Workload: the status line of a Deployment, StatefulSet or
+	// DaemonSet; Containers: those of a Pod.
+	Workload   *WorkloadStatus `json:"workload,omitempty"`
+	Containers []ContainerInfo `json:"containers,omitempty"`
 }
 
 // maxRevisions is the number of revisions the object page lists.
@@ -565,6 +569,12 @@ func (s *Server) object(w http.ResponseWriter, r *http.Request) {
 	now := s.now()
 	d := objectDetail{Object: toObject(&row), Findings: []Finding{}, Conditions: []ConditionChange{}, Revisions: []RevisionInfo{}}
 	d.YAML = toYAML(data)
+	if d.DeletedAt.IsZero() {
+		d.Workload = workloadStatus(d.Resource, data)
+		if d.Resource == "pods" {
+			d.Containers = podContainers(data)
+		}
+	}
 	var meta struct {
 		Metadata struct {
 			CreationTimestamp time.Time         `json:"creationTimestamp"`

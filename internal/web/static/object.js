@@ -763,6 +763,8 @@ async function viewObject(args, params) {
       el("dd", { title: o.updatedAt }, ago(o.updatedAt)),
       o.deletedAt ? [el("dt", {}, "Deleted"), el("dd", { title: o.deletedAt }, ago(o.deletedAt))] : null,
     ),
+    o.workload ? workloadLine(o.workload) : null,
+    o.containers?.length ? [el("h2", {}, `Containers (${o.containers.length})`), containerTable(o.containers)] : null,
     nodeBox ? [el("h2", {}, "Node"), nodeBox] : null,
     podsBox,
     o.resource === "persistentvolumeclaims" && !o.deletedAt
@@ -1007,4 +1009,88 @@ function usedBy(uid) {
     )
     .catch((err) => fill(box, el("p", { class: "error" }, err.message)));
   return box;
+}
+
+// workloadLine: a Deployment, StatefulSet or DaemonSet in one line, what
+// is missing highlighted.
+function workloadLine(w) {
+  const short = w.ready < w.desired || w.available < w.desired || w.updated < w.desired;
+  return el(
+    "div",
+    { class: "workload-line" },
+    el(
+      "p",
+      { class: short ? "level-WARN" : "" },
+      `${w.ready}/${w.desired} ready, ${w.updated} updated, ${w.available} available`,
+      w.stale ? el("span", { class: "muted" }, " (the controller has not seen the newest spec yet)") : null,
+    ),
+    w.problems?.map((p) => el("p", { class: "level-WARN" }, p)),
+  );
+}
+
+// containerTable: the containers of a Pod like kubectl describe shows
+// them first: state, restarts, the last termination, image, resources.
+function containerTable(containers) {
+  const res = (req, lim) => [req, lim ? `limit ${lim}` : ""].filter(Boolean).join(", ");
+  return localTable(
+    [
+      {
+        key: "name",
+        label: "Container",
+        value: (c) => c.name,
+        cell: (c) =>
+          el(
+            "td",
+            { class: "nowrap" },
+            c.name,
+            c.type !== "container" ? el("span", { class: "muted" }, ` ${c.type}`) : "",
+          ),
+      },
+      {
+        key: "state",
+        label: "State",
+        value: (c) => c.state,
+        cell: (c) =>
+          el(
+            "td",
+            {
+              class:
+                c.state.startsWith("waiting") || (c.state.startsWith("terminated") && c.type !== "init")
+                  ? "level-WARN"
+                  : "",
+            },
+            c.state,
+            c.since
+              ? el(
+                  "div",
+                  { class: "muted", title: c.since },
+                  `${c.state === "running" ? "started " : ""}${ago(c.since)}`,
+                )
+              : null,
+          ),
+      },
+      { key: "ready", label: "Ready", value: (c) => (c.ready ? "yes" : "no") },
+      { key: "restarts", label: "Restarts", value: (c) => c.restarts },
+      {
+        key: "last",
+        label: "Last termination",
+        value: (c) => c.lastAt || "",
+        cell: (c) =>
+          el(
+            "td",
+            {
+              class: c.last?.startsWith("OOMKilled") ? "level-CRIT" : "",
+              "data-csv": c.last ? `${c.last} ${c.lastAt}` : "",
+            },
+            c.last || "",
+            c.lastAt ? el("div", { class: "muted", title: c.lastAt }, ago(c.lastAt)) : null,
+          ),
+      },
+      { key: "image", label: "Image", value: (c) => c.image, cls: "wrap" },
+      { key: "cpu", label: "CPU", value: (c) => res(c.cpuRequest, c.cpuLimit) },
+      { key: "memory", label: "Memory", value: (c) => res(c.memoryRequest, c.memoryLimit) },
+    ],
+    containers,
+    "",
+  );
 }
