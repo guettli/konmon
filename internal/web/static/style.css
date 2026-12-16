@@ -564,6 +564,11 @@ kbd {
   border-radius: 6px;
   box-shadow: 0 4px 12px rgb(0 0 0 / 15%);
 }
+.gsearch-head {
+  border-top: 1px solid var(--line);
+  margin-top: 4px;
+  padding-top: 4px !important;
+}
 .gsearch-results li {
   padding: 2px 10px;
   white-space: nowrap;

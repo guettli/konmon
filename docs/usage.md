@@ -68,7 +68,7 @@ Times are stored as Unix milliseconds.
 `konmon web` serves a web UI for the database on http://127.0.0.1:8090 (`--listen`): In a cluster, `konmon run --web-listen` serves the same UI from the monitor, see [deploy](deploy.md#web-ui). API requests slower than a second are logged (path, query and duration), also inside `konmon run --web-listen`.
 
 - On a phone (narrower than 600 px) the navigation is behind a menu button and wide tables scroll sideways inside their box.
-- **Find object** (the box in the header; `/` on pages without their own search): objects by name, namespace or kind as you type, the name itself first; Enter or the arrow keys open one, the last entry lists all on Objects.
+- **Find object** (the box in the header; `/` on pages without their own search): objects by name, namespace or kind as you type, the name itself first, and the open findings (not ignored) whose message, check or object match; Enter or the arrow keys open one, the last entry lists all on Objects.
 - **Help** (`?` in the header, or the key `?`): what the levels mean, what each page shows, and how fresh the data is (live inside `konmon run --web-listen`, else as old as the database).
 - **Overview** (the start page): on an empty database, how to fill it; else first the busy namespaces of the last hour (findings opened, containers terminated), each linking to its namespace page; the open findings by level and the worst checks, Pods with problems, the Nodes with the most requested, nearly full or filling volumes and the number of changes, each linking to its page; a chart of the open findings (WARN and above) of the last day or week, a click on it showing the findings open at that time; and what the database recorded since when (hours of usage, volume samples, ...), which tells why a page is still empty.
 - **Namespaces**: per namespace the open findings by level, the changes of the last day (status-only changes included) and the number of objects, the most alarming first.
@@ -99,7 +99,7 @@ The pages read a JSON API on the same address, also usable with `curl` and `jq` 
 |---|---|---|
 | `/api/overview` | the start page in one response | |
 | `/api/summary` | open findings by level, objects, types, last evaluation and write | |
-| `/api/findings` | open findings | `since` (also resolved since then), `at` (open at a time, or a duration ago), `uids` (comma-separated) |
+| `/api/findings` | open findings | `since` (also resolved since then), `at` (open at a time, or a duration ago), `uids` (comma-separated), `q` (words in message, check, kind, namespace or name; leaves out ignored ones), `limit` |
 | `/api/findings/history` | open findings per level over time, 60 steps | `since` (default 24h) |
 | `/api/findings/{id}/rules` | ignore rules for a finding, with the open findings each hides | |
 | `/api/evidence` | what the condition history says about open findings of the conditions check, by finding id (like triage) | |
