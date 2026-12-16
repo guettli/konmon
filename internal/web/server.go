@@ -580,6 +580,8 @@ type objectDetail struct {
 	Webhooks    []Webhook         `json:"webhooks,omitempty"`
 	APIService  *APIServiceInfo   `json:"apiService,omitempty"`
 	Claims      *StatefulClaims   `json:"claims,omitempty"`
+	Route       *RouteInfo        `json:"route,omitempty"`
+	Gateway     *GatewayInfo      `json:"gateway,omitempty"`
 	Ingress     []IngressRule     `json:"ingress,omitempty"`
 	Volume      *VolumeClaim      `json:"volume,omitempty"`
 	Service     *ServicePorts     `json:"service,omitempty"`
@@ -644,6 +646,14 @@ func (s *Server) object(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if d.APIService, err = s.apiServiceInfo(ctx, d.Resource, data); err != nil {
+			s.fail(w, err)
+			return
+		}
+		if d.Route, err = s.routeInfo(ctx, d.Resource, d.Namespace, data); err != nil {
+			s.fail(w, err)
+			return
+		}
+		if d.Gateway, err = s.gatewayInfo(ctx, d.Resource, d.Namespace, data); err != nil {
 			s.fail(w, err)
 			return
 		}
