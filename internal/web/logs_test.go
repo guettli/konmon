@@ -311,6 +311,7 @@ func TestAllCrashLogsAPI(t *testing.T) {
 				UID: fmt.Sprintf("uid-%d", i), Namespace: ns, Pod: "web", Container: "app", ContainerID: "c1",
 				RestartCount: 4, FinishedAt: t0, Reason: "OOMKilled", ExitCode: 137,
 				FetchedAt: t0.Add(time.Duration(i) * time.Minute), Logs: "SECRET=hunter2\n",
+				Owner: map[int]string{0: "Deployment/web"}[i],
 			})
 			if err != nil {
 				return err
@@ -347,6 +348,14 @@ func TestAllCrashLogsAPI(t *testing.T) {
 	get(t, h, "/api/crashlogs?namespace=shop&limit=1", &shop)
 	if len(shop) != 1 || shop[0].UID != "uid-2" {
 		t.Errorf("shop: %+v", shop)
+	}
+	if rec := get(t, h, "/api/crashlogs?owner=Deployment/web", nil); rec.Code != http.StatusBadRequest {
+		t.Errorf("owner without namespace: %d", rec.Code)
+	}
+	var web []CrashLogEntry
+	get(t, h, "/api/crashlogs?namespace=shop&owner=Deployment/web", &web)
+	if len(web) != 1 || web[0].UID != "uid-0" || web[0].Owner != "Deployment/web" {
+		t.Errorf("owner: %+v", web)
 	}
 	if rec := get(t, h, "/api/crashlogs?limit=0", nil); rec.Code != http.StatusBadRequest {
 		t.Errorf("limit 0: %d", rec.Code)

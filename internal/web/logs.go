@@ -284,6 +284,8 @@ type CrashLogEntry struct {
 	Reason       string    `json:"reason,omitempty"`
 	ExitCode     int32     `json:"exitCode"`
 	FetchedAt    time.Time `json:"fetchedAt"`
+	// Owner: the workload of the Pod (Kind/name), empty if unknown.
+	Owner string `json:"owner,omitempty"`
 	// HasLogs: the logs were read; else Error says why not.
 	HasLogs bool   `json:"hasLogs"`
 	Error   string `json:"error,omitempty"`
@@ -296,7 +298,8 @@ const (
 )
 
 // allCrashLogs serves the newest stored crash logs of all Pods (or of
-// ?namespace=), at most ?limit=, without their logs. Only with
+// ?namespace=, of the Pods of the workload or controller ?owner=Kind/name
+// in it), at most ?limit=, without their logs. Only with
 // Server.CrashLogs.
 func (s *Server) allCrashLogs(w http.ResponseWriter, r *http.Request) {
 	if !s.CrashLogs {
@@ -312,7 +315,12 @@ func (s *Server) allCrashLogs(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = min(n, crashLogsMax)
 	}
-	rows, err := s.Store.ListCrashLogs(r.Context(), r.URL.Query().Get("namespace"), limit)
+	namespace, owner := r.URL.Query().Get("namespace"), r.URL.Query().Get("owner")
+	if owner != "" && namespace == "" {
+		http.Error(w, "owner needs namespace", http.StatusBadRequest)
+		return
+	}
+	rows, err := s.Store.ListCrashLogs(r.Context(), namespace, owner, limit)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -323,7 +331,7 @@ func (s *Server) allCrashLogs(w http.ResponseWriter, r *http.Request) {
 		result = append(result, CrashLogEntry{
 			UID: c.UID, Namespace: c.Namespace, Pod: c.Pod, Container: c.Container, RestartCount: c.RestartCount,
 			FinishedAt: c.FinishedAt, Reason: c.Reason, ExitCode: c.ExitCode, FetchedAt: c.FetchedAt,
-			HasLogs: c.HasLogs, Error: c.Error,
+			HasLogs: c.HasLogs, Error: c.Error, Owner: c.Owner,
 		})
 	}
 	s.writeJSON(w, result)

@@ -798,6 +798,20 @@ function logsOn() {
   return logsOnce;
 }
 
+// crashLogsOn: whether the UI shows the stored crash logs (konmon run
+// --store-crash-logs; in konmon run with --web-logs), like logsOn.
+let crashLogsOnce = null;
+function crashLogsOn() {
+  crashLogsOnce ??= api("/api/summary").then(
+    (s) => !!s.crashLogs,
+    () => {
+      crashLogsOnce = null;
+      return false;
+    },
+  );
+  return crashLogsOnce;
+}
+
 // logsHash: the Pod page with its logs open, of a container (none: the
 // one which failed, else the first), of the previous instance.
 function logsHash(uid, container, previous) {

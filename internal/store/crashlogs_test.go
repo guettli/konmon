@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -82,7 +83,7 @@ func TestListCrashLogs(t *testing.T) {
 		}
 		return r
 	}
-	all, err := s.ListCrashLogs(ctx, "", 10)
+	all, err := s.ListCrashLogs(ctx, "", "", 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,16 +94,94 @@ func TestListCrashLogs(t *testing.T) {
 	if all[2].Logs != "" || !all[2].HasLogs || all[1].HasLogs || !all[0].HasLogs || all[1].ExitCode != 137 {
 		t.Errorf("rows: %+v", all)
 	}
-	if logs, _ := s.ListCrashLogs(ctx, "a", 10); len(logs) != 2 || logs[0].Namespace != "a" || logs[1].Namespace != "a" {
+	if logs, _ := s.ListCrashLogs(ctx, "a", "", 10); len(logs) != 2 || logs[0].Namespace != "a" || logs[1].Namespace != "a" {
 		t.Errorf("namespace a: %+v", logs)
 	}
-	if logs, _ := s.ListCrashLogs(ctx, "", 1); len(logs) != 1 || logs[0].ContainerID != "c3" {
+	if logs, _ := s.ListCrashLogs(ctx, "", "", 1); len(logs) != 1 || logs[0].ContainerID != "c3" {
 		t.Errorf("limit: %+v", logs)
 	}
 	if _, err := s.db.ExecContext(ctx, "DROP TABLE crash_logs"); err != nil {
 		t.Fatal(err)
 	}
-	if logs, err := s.ListCrashLogs(ctx, "", 10); err != nil || logs != nil {
+	if logs, err := s.ListCrashLogs(ctx, "", "", 10); err != nil || logs != nil {
 		t.Errorf("no table: %v %v", logs, err)
+	}
+}
+
+func TestListCrashLogsOfOwner(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "konmon.db")
+	s, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, c := range []CrashLog{
+		{UID: "u1", Namespace: "a", Container: "app", ContainerID: "c1", Owner: "Deployment/web", Controller: "ReplicaSet/web-1"},
+		{UID: "u2", Namespace: "a", Container: "app", ContainerID: "c2", Owner: "Deployment/web", Controller: "ReplicaSet/web-2"},
+		{UID: "u3", Namespace: "a", Container: "app", ContainerID: "c3", Owner: "Deployment/db", Controller: "ReplicaSet/db-1"},
+		{UID: "u4", Namespace: "b", Container: "app", ContainerID: "c4", Owner: "Deployment/web", Controller: "ReplicaSet/web-1"},
+	} {
+		c.FetchedAt = time.Unix(int64(i), 0)
+		if err := s.Update(ctx, func(tx *Tx) error { return tx.AddCrashLog(&c) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		owner string
+		want  string
+	}{{"Deployment/web", "u2 u1"}, {"ReplicaSet/web-1", "u1"}, {"Deployment/none", ""}} {
+		logs, err := s.ListCrashLogs(ctx, "a", tc.owner, 10)
+		var got []string
+		for _, c := range logs {
+			got = append(got, c.UID)
+		}
+		if err != nil || strings.Join(got, " ") != tc.want {
+			t.Errorf("%s: %v %v", tc.owner, got, err)
+		}
+	}
+	// The table of an older konmon (without owner, controller): Open adds
+	// them; read-only it lists without owners.
+	for _, stmt := range []string{
+		"DROP TABLE crash_logs", strings.ReplaceAll(strings.ReplaceAll(crashLogsSQL,
+			"owner         TEXT NOT NULL DEFAULT '',", ""), "controller    TEXT NOT NULL DEFAULT '',", ""),
+		`INSERT INTO crash_logs (uid, namespace, pod, container, container_id, restart_count, finished_at, reason,
+			exit_code, fetched_at, logs, error) VALUES ('old', 'a', 'p', 'app', 'c', 1, 0, 'Error', 1, 0, 'x', '')`,
+	} {
+		if _, err := s.db.ExecContext(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = s.Close()
+	ro, err := OpenExisting(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if logs, err := ro.ListCrashLogs(ctx, "a", "", 10); err != nil || len(logs) != 1 || logs[0].UID != "old" {
+		t.Errorf("old read-only: %+v %v", logs, err)
+	}
+	if logs, err := ro.ListCrashLogs(ctx, "a", "Deployment/web", 10); err != nil || logs != nil {
+		t.Errorf("old read-only, owner: %+v %v", logs, err)
+	}
+	_ = ro.Close()
+	// Half migrated (owner, not controller): Open adds the other.
+	ro, err = Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ro.db.ExecContext(ctx, "ALTER TABLE crash_logs DROP COLUMN controller"); err != nil {
+		t.Fatal(err)
+	}
+	_ = ro.Close()
+	s, err = Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	c := CrashLog{UID: "new", Namespace: "a", Container: "app", ContainerID: "c", Owner: "Deployment/web"}
+	if err := s.Update(ctx, func(tx *Tx) error { return tx.AddCrashLog(&c) }); err != nil {
+		t.Fatal(err)
+	}
+	if logs, err := s.ListCrashLogs(ctx, "a", "Deployment/web", 10); err != nil || len(logs) != 1 || logs[0].UID != "new" {
+		t.Errorf("migrated: %+v %v", logs, err)
 	}
 }

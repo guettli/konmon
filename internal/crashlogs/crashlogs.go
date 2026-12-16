@@ -27,6 +27,7 @@ import (
 
 	"github.com/guettli/konmon/internal/podlogs"
 	"github.com/guettli/konmon/internal/store"
+	"github.com/guettli/konmon/internal/usage"
 )
 
 // Defaults of Collector.
@@ -138,6 +139,7 @@ func (c *Collector) Observe(obj *unstructured.Unstructured) {
 // ran or is lost: no logs.
 func failed(pod *corev1.Pod) []job {
 	var result []job
+	owner, controller := owners(pod)
 	add := func(cs *corev1.ContainerStatus, t *corev1.ContainerStateTerminated) {
 		if t == nil || t.ContainerID == "" || (t.ExitCode == 0 && t.Reason != "OOMKilled") {
 			return
@@ -145,7 +147,7 @@ func failed(pod *corev1.Pod) []job {
 		result = append(result, job{log: store.CrashLog{
 			UID: string(pod.UID), Namespace: pod.Namespace, Pod: pod.Name, Container: cs.Name,
 			ContainerID: t.ContainerID, RestartCount: cs.RestartCount, FinishedAt: t.FinishedAt.Time,
-			Reason: t.Reason, ExitCode: t.ExitCode,
+			Reason: t.Reason, ExitCode: t.ExitCode, Owner: owner, Controller: controller,
 		}})
 	}
 	for _, list := range [][]corev1.ContainerStatus{pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses} {
@@ -427,4 +429,20 @@ func where(pod *corev1.Pod, container, containerID string) (previous, ok bool) {
 		}
 	}
 	return false, false
+}
+
+// owners returns the workload of a Pod (a Deployment, not its ReplicaSet)
+// and its direct controller, as Kind/name; empty without.
+func owners(pod *corev1.Pod) (owner, controller string) {
+	var meta unstructured.Unstructured
+	meta.SetName(pod.Name)
+	meta.SetLabels(pod.Labels)
+	meta.SetOwnerReferences(pod.OwnerReferences)
+	if kind, name := usage.Owner(&meta, pod.Name); kind != "Pod" {
+		owner = kind + "/" + name
+	}
+	if ref := metav1.GetControllerOf(pod); ref != nil && ref.Kind != "Node" {
+		controller = ref.Kind + "/" + ref.Name
+	}
+	return owner, controller
 }
