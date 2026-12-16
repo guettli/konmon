@@ -954,6 +954,16 @@ func TestFindingsHistory(t *testing.T) {
 	}
 }
 
+func TestSummaryLive(t *testing.T) {
+	s := testServer(t)
+	s.Live = true
+	var sum struct{ Live bool }
+	get(t, s.Handler(), "/api/summary", &sum)
+	if !sum.Live {
+		t.Error("live not reported")
+	}
+}
+
 func TestLimit(t *testing.T) {
 	release := make(chan struct{})
 	started := make(chan struct{}, 4)

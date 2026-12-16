@@ -74,7 +74,8 @@ nav {
   flex-wrap: wrap;
   gap: 4px 14px;
 }
-nav a.active {
+nav a.active,
+a.help-link.active {
   font-weight: 600;
   color: var(--fg);
   border-bottom: 2px solid var(--link);
@@ -455,4 +456,22 @@ nav .group + .group {
 }
 svg.clickable {
   cursor: crosshair;
+}
+dl.help {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.3em 1em;
+}
+dl.help dd {
+  margin: 0;
+}
+.help-link {
+  font-weight: bold;
+  padding: 0 0.4em;
+}
+kbd {
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 0 0.3em;
+  font-family: monospace;
 }
