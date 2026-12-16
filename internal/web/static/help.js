@@ -66,8 +66,11 @@ const helpObjects = [
     "Service",
     "Type, cluster IP, external addresses; the Pods it selects and where its ports land in them; the Ingresses, webhooks and APIServices which call it.",
   ],
-  ["HTTPRoute, GRPCRoute", "Its Gateways with whether they accepted it, its backends per rule (Services linked)."],
-  ["Gateway", "Its class, addresses, listeners with certificates, attached routes and problems."],
+  [
+    "HTTPRoute, GRPCRoute",
+    "Its parents (Gateways, in a mesh Services) with whether they accepted it, its backends per rule (Services linked).",
+  ],
+  ["Gateway", "Its class, addresses, conditions not True, listeners with certificates, attached routes and problems."],
   ["APIService", "The group/version it serves, locally or by a Service (linked)."],
   [
     "PodDisruptionBudget",

@@ -2103,7 +2103,13 @@ function routeSummary(r) {
               key: "ref",
               label: "Parent",
               value: (p) => p.ref,
-              cell: (p) => el("td", { class: "wrap" }, objectLink(p.uid, p.ref)),
+              cell: (p) =>
+                el(
+                  "td",
+                  { class: "wrap" },
+                  objectLink(p.uid, p.ref),
+                  p.linkable && !p.uid ? el("span", { class: "muted" }, " (not stored)") : null,
+                ),
             },
             {
               key: "status",
@@ -2131,9 +2137,18 @@ function routeSummary(r) {
               key: "backend",
               label: "Backend",
               value: (b) => b.backend,
-              cell: (b) => el("td", { class: "wrap" }, objectLink(b.uid, b.backend)),
+              cell: (b) =>
+                el(
+                  "td",
+                  { class: "wrap" },
+                  b.backend
+                    ? objectLink(b.uid, b.backend)
+                    : el("span", { class: "muted" }, "none (a redirect or filters only)"),
+                  b.linkable && !b.uid ? el("span", { class: "muted" }, " (not stored)") : null,
+                  b.noPort ? el("span", { class: "level-WARN" }, " (no port: a Service backend needs one)") : null,
+                ),
             },
-            { key: "weight", label: "Weight", value: (b) => b.weight },
+            { key: "weight", label: "Weight", value: (b) => (b.backend ? b.weight : "") },
           ],
           r.backends,
           "",
@@ -2159,6 +2174,7 @@ function gatewaySummary(g) {
           ? ` · addresses ${g.addresses.join(", ")}`
           : el("span", { class: "muted" }, " · no address yet"),
       ),
+      g.problems?.map((p) => el("p", { class: "level-WARN" }, p)),
     ),
     el("h2", {}, `Listeners (${g.listeners.length})`),
     localTable(
@@ -2190,7 +2206,8 @@ function gatewaySummary(g) {
           key: "problems",
           label: "Problems",
           value: (l) => (l.problems || []).join("; "),
-          cell: (l) => el("td", { class: "msg level-WARN" }, (l.problems || []).join("; ")),
+          cell: (l) =>
+            el("td", { class: l.problems?.length ? "msg level-WARN" : "msg" }, (l.problems || []).join("; ")),
         },
       ],
       g.listeners,
