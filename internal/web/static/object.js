@@ -810,6 +810,7 @@ async function viewObject(args, params) {
     o.job ? jobLine(o.job) : null,
     o.autoscaler ? autoscalerLine(o.autoscaler, o.namespace) : null,
     o.budget ? budgetLine(o.budget) : null,
+    o.crd ? crdSummary(o.crd) : null,
     o.volume ? volumeLine(o.volume, o.resource) : null,
     o.service
       ? [
@@ -1634,4 +1635,67 @@ function boundBy(uid) {
     )
     .catch((err) => fill(box, el("p", { class: "error" }, err.message)));
   return box;
+}
+
+// crdSummary: a CustomResourceDefinition: what it defines, how many of
+// its objects konmon stores, its versions; stored versions other than the
+// storage version marked (objects in them must be migrated before the
+// version can be removed).
+function crdSummary(c) {
+  const objects = (deleted) =>
+    hashFor(
+      "objects",
+      [],
+      new URLSearchParams(deleted ? { resource: c.resource, deleted: "1" } : { resource: c.resource }),
+    );
+  return [
+    el(
+      "div",
+      { class: "workload-line" },
+      el(
+        "p",
+        {},
+        `Defines ${c.kind} (${c.resource}), ${c.scope === "Cluster" ? "cluster-scoped" : "namespaced"} · `,
+        c.objects
+          ? el("a", { href: objects(false) }, `${c.objects} object${c.objects === 1 ? "" : "s"} stored`)
+          : [
+              el(
+                "span",
+                { class: "muted" },
+                "none stored (there are none, the type is excluded, konmon may not read it, or it does not watch it yet) · ",
+              ),
+              el("a", { href: objects(true) }, "deleted ones"),
+            ],
+        el("span", { class: "muted" }, " (in the namespaces konmon looks into)"),
+      ),
+      c.migrate?.length
+        ? el(
+            "p",
+            { class: c.notServed?.length ? "level-WARN" : "" },
+            `Objects may still be stored as ${c.migrate.join(", ")}${c.notServed?.length ? ` (no longer served: ${c.notServed.join(", ")})` : ""}: before a version can be removed, rewrite every object (storage migration) and remove it from status.storedVersions.`,
+          )
+        : null,
+    ),
+    el("h2", {}, `Versions (${c.versions.length})`),
+    localTable(
+      [
+        { key: "name", label: "Version", value: (v) => v.name, cls: "nowrap" },
+        { key: "served", label: "Served", value: (v) => (v.served ? "yes" : "no") },
+        { key: "storage", label: "Storage", value: (v) => (v.storage ? "yes" : "") },
+        {
+          key: "stored",
+          label: "In storedVersions",
+          value: (v) => (c.storedVersions.includes(v.name) ? "yes" : ""),
+        },
+        {
+          key: "deprecated",
+          label: "Deprecated",
+          value: (v) => (v.deprecated ? v.warning || "yes" : ""),
+          cls: "msg",
+        },
+      ],
+      c.versions,
+      "",
+    ),
+  ];
 }
