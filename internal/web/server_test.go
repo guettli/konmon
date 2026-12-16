@@ -1029,3 +1029,17 @@ func TestTimedLogsSlowRequests(t *testing.T) {
 		t.Errorf("log: %s", out)
 	}
 }
+
+func TestRevisionPaths(t *testing.T) {
+	var rp []RevisionPaths
+	h := testServer(t).Handler()
+	get(t, h, "/api/objects/uid-web/revisionpaths", &rp)
+	if len(rp) != 2 || rp[0].ResourceVersion != "2" || !slices.Equal(rp[0].Paths, []string{"spec.replicas"}) || rp[0].StatusOnly || !rp[1].First {
+		t.Errorf("got %+v", rp)
+	}
+	// limit=1: the oldest listed is still compared with the one before.
+	get(t, h, "/api/objects/uid-web/revisionpaths?limit=1", &rp)
+	if len(rp) != 1 || rp[0].First || len(rp[0].Paths) != 1 {
+		t.Errorf("limit 1: %+v", rp)
+	}
+}

@@ -281,3 +281,65 @@ func diffMaps(prefix string, a, b map[string]any, paths *[]string) {
 		}
 	}
 }
+
+// RevisionPaths: what a revision changed against the one before.
+type RevisionPaths struct {
+	ResourceVersion string   `json:"resourceVersion"`
+	Paths           []string `json:"paths"`
+	// StatusOnly: only status (or noisy metadata) changed; First: the
+	// oldest revision the database holds (older ones may have been
+	// pruned), nothing to compare with.
+	StatusOnly bool `json:"statusOnly,omitempty"`
+	First      bool `json:"first,omitempty"`
+}
+
+// maxRevisionPaths is the number of revisions revisionPaths compares:
+// each is decompressed and parsed.
+const maxRevisionPaths = 50
+
+// maxRevisionPathBytes caps the decompressed revisions revisionPaths
+// holds at once.
+const maxRevisionPathBytes = 16 << 20
+
+// revisionPaths serves the changed fields of the newest revisions of an
+// object (?limit=, at most maxRevisionPaths), newest first: the revision
+// list of the object page shows them.
+func (s *Server) revisionPaths(w http.ResponseWriter, r *http.Request) {
+	limit := maxRevisionPaths
+	if n, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && n > 0 && n < limit {
+		limit = n
+	}
+	// One more: the oldest listed is compared with the one before.
+	revs, err := s.Store.LatestRevisions(r.Context(), r.PathValue("uid"), limit+1)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	// Big objects (a ConfigMap of a MB): as many as fit in the budget.
+	size := 0
+	for i := range revs {
+		size += len(revs[i].Object)
+		if size > maxRevisionPathBytes && i > 1 {
+			revs = revs[:i]
+			limit = min(limit, i-1)
+			break
+		}
+	}
+	result := []RevisionPaths{}
+	parsed := make([]map[string]any, len(revs))
+	for i := range revs {
+		parsed[i] = parseQuiet(revs[i].Object)
+	}
+	for i := 0; i < len(revs) && i < limit; i++ {
+		rp := RevisionPaths{ResourceVersion: revs[i].ResourceVersion, Paths: []string{}}
+		if i+1 < len(revs) {
+			paths, statusOnly := changedMapPaths(parsed[i+1], parsed[i])
+			rp.Paths = append(rp.Paths, paths...)
+			rp.StatusOnly = statusOnly
+		} else {
+			rp.First = true
+		}
+		result = append(result, rp)
+	}
+	s.writeJSON(w, result)
+}

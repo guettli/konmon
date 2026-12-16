@@ -284,6 +284,9 @@ select.revisions {
     12px/1.4 ui-monospace,
     monospace;
 }
+select.revisions option.muted {
+  color: var(--muted);
+}
 h3 {
   font-size: 14px;
   margin: 12px 0 4px;
