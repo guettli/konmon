@@ -88,7 +88,7 @@ async function viewEvents(params) {
       },
     ];
     show(
-      el("h1", {}, "Events"),
+      el("div", { class: "title-row" }, el("h1", {}, "Events"), stableLink(params, "1h")),
       el(
         "p",
         { class: "muted" },

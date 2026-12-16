@@ -115,7 +115,7 @@ async function viewChanges(params) {
   addRows(rows);
   renderMore();
   show(
-    el("h1", {}, "Changes"),
+    el("div", { class: "title-row" }, el("h1", {}, "Changes"), stableLink(params, "24h")),
     el(
       "div",
       { class: "controls" },
