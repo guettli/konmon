@@ -27,7 +27,7 @@ async function viewNamespaces(params) {
             "td",
             {},
             n.namespace
-              ? link("objects", { namespace: n.namespace }, n.namespace)
+              ? el("a", { href: hashFor("namespace", [n.namespace], new URLSearchParams()) }, n.namespace)
               : el("span", { class: "muted" }, "cluster-scoped"),
           ),
       },

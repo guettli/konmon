@@ -57,7 +57,7 @@ const scopedViews = new Set(["findings", "pods", "events", "changes", "resources
 let scope = "";
 
 function updateScope(view, params) {
-  if (scopedViews.has(view)) scope = params.get("namespace") || "";
+  if (scopedViews.has(view) || view === "namespace") scope = params.get("namespace") || "";
   for (const a of document.querySelectorAll("nav a")) {
     const v = a.dataset.nav;
     a.href = hashFor(v, [], new URLSearchParams(scope && scopedViews.has(v) ? { namespace: scope } : {}));
@@ -96,8 +96,14 @@ async function route() {
   try {
     const { view, args, params } = parseHash();
     for (const a of document.querySelectorAll("nav a, a.help-link"))
-      a.classList.toggle("active", a.dataset.nav === view || (view === "object" && a.dataset.nav === "objects"));
-    updateScope(view, params);
+      a.classList.toggle(
+        "active",
+        a.dataset.nav === view ||
+          (view === "object" && a.dataset.nav === "objects") ||
+          (view === "namespace" && a.dataset.nav === "namespaces"),
+      );
+    // A namespace page scopes the other pages to it.
+    updateScope(view, view === "namespace" ? new URLSearchParams({ namespace: args[0] || "" }) : params);
     if (view === "objects") await viewObjects(params);
     else if (view === "changes") await viewChanges(params);
     else if (view === "resources") await viewResources(params);
@@ -112,6 +118,7 @@ async function route() {
     else if (view === "object") await viewObject(args, params);
     else if (view === "findings") await viewFindings(params);
     else if (view === "help") await viewHelp();
+    else if (view === "namespace") await viewNamespace(args, params);
     else show(el("p", { class: "error" }, `No page ${view}.`));
   } catch (e) {
     if (id === routing) show(el("p", { class: "error" }, e.message));
