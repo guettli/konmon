@@ -1,8 +1,10 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -1005,5 +1007,25 @@ func TestOverviewHot(t *testing.T) {
 	get(t, testServer(t).Handler(), "/api/overview", &o)
 	if len(o.Hot) != 1 || o.Hot[0] != (hotNamespace{Namespace: "shop", Opened: 2}) {
 		t.Errorf("hot: %+v", o.Hot)
+	}
+}
+
+func TestTimedLogsSlowRequests(t *testing.T) {
+	old := slowRequest
+	slowRequest = 200 * time.Millisecond
+	t.Cleanup(func() { slowRequest = old })
+	var buf bytes.Buffer
+	s := &Server{Log: slog.New(slog.NewTextHandler(&buf, nil))}
+	slow := false
+	h := s.timed(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		if slow {
+			time.Sleep(slowRequest + 10*time.Millisecond)
+		}
+	}))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/fast", nil))
+	slow = true
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/pods?node=a", nil))
+	if out := buf.String(); strings.Contains(out, "/api/fast") || !strings.Contains(out, `path=/api/pods query="node=a"`) {
+		t.Errorf("log: %s", out)
 	}
 }
