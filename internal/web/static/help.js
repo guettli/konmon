@@ -52,14 +52,17 @@ const helpPages = [
 
 // helpObjects: what the object page of a kind shows at the top.
 const helpObjects = [
-  ["Pod", "Its containers: state, restarts, last termination, image, requests and limits."],
+  [
+    "Pod",
+    "A line like kubectl get pod -o wide (phase, Node, IP, QoS, priority); its containers: state, restarts, last termination, image, requests and limits.",
+  ],
   [
     "Deployment, StatefulSet, DaemonSet, Argo Rollout",
     "Ready, updated and available of desired, conditions not as they should be; its Pods, usage charts; for a Deployment its rollouts.",
   ],
   ["Job, CronJob", "Running, succeeded and failed; the schedule, last run and last success."],
   ["HorizontalPodAutoscaler", "Replicas within min and max, each metric against its target."],
-  ["Service", "The Pods it selects and where its ports land in them."],
+  ["Service", "Type, cluster IP, external addresses; the Pods it selects and where its ports land in them."],
   ["Ingress", "Its rules with the Service and port of each, a missing one marked."],
   ["PersistentVolumeClaim, PersistentVolume", "Phase, the bound volume or claim, size; the usage chart."],
   ["ConfigMap, Secret, PVC, ServiceAccount", "Used by: the workloads which reference it."],
