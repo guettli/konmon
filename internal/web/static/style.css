@@ -170,11 +170,11 @@ tr.diff-row td {
 tr.diff-row pre {
   max-width: calc(100vw - 64px);
 }
-th.sorted-asc::after {
+th.sorted-asc button.sort::after {
   content: " ▲";
   font-size: 10px;
 }
-th.sorted-desc::after {
+th.sorted-desc button.sort::after {
   content: " ▼";
   font-size: 10px;
 }
@@ -577,7 +577,20 @@ button.csv {
 }
 th button.sort {
   all: unset;
+  display: block;
+  width: 100%;
   cursor: pointer;
+}
+.skip {
+  position: absolute;
+  left: -9999px;
+}
+.skip:focus {
+  left: 8px;
+  top: 8px;
+  z-index: 5;
+  background: var(--bg);
+  padding: 4px 8px;
 }
 /* Where the keyboard is: visible on every control. */
 :focus-visible,

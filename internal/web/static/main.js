@@ -313,6 +313,12 @@ document.querySelector(".gsearch").addEventListener("focusout", () => {
   }, 200);
 });
 
+// The skip link: the hash is the route, so it focuses the page itself.
+document.getElementById("skip").addEventListener("click", (e) => {
+  e.preventDefault();
+  main().focus();
+});
+
 route();
 refreshSummary();
 setInterval(refreshSummary, 30000);
