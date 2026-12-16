@@ -5,20 +5,21 @@
 set -euo pipefail
 
 base=${1:?usage: web-smoke.sh http://127.0.0.1:8090}
-failed=0
-checked=0
+# Counted in a file: get also runs in $(...) subshells.
+log=$(mktemp)
+trap 'rm -f "$log"' EXIT
 
 # get PATH: the body of base+PATH; a status other than 200 is a failure.
 get() {
   local out code
   out=$(mktemp)
   code=$(curl -s -o "$out" -w '%{http_code}' "$base$1") || code=000
-  checked=$((checked + 1))
   if [ "$code" != 200 ]; then
     echo "FAIL $code $1: $(head -c 300 "$out")" >&2
-    failed=$((failed + 1))
+    echo "fail $1" >>"$log"
     echo '{}'
   else
+    echo "ok $1" >>"$log"
     cat "$out"
   fi
   rm -f "$out"
@@ -57,5 +58,6 @@ node=$(get /api/nodes | jq -r '.[0].name // .nodes[0].name // empty')
 ns=$(get /api/namespaces | jq -r '[.[] | select(.namespace != "")][0].namespace // empty')
 [ -z "$ns" ] || get "/api/pods?namespace=$(enc "$ns")" >/dev/null
 
-echo "web smoke: $checked requests, $failed failed"
+failed=$(grep -c '^fail' "$log" || true)
+echo "web smoke: $(wc -l <"$log") requests, $failed failed"
 [ "$failed" = 0 ]
