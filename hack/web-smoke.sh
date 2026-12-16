@@ -36,9 +36,12 @@ for p in summary overview findings 'findings?since=24h' 'findings?at=1h' 'findin
 done
 
 # One of each kind of object: its page and the views of it.
-objects=$(get '/api/objects?limit=1000')
-for res in deployments.apps pods nodes persistentvolumeclaims services namespaces; do
-  uid=$(jq -r --arg r "$res" '[.objects[]? | select(.resource == $r)][0].uid // empty' <<<"$objects")
+# Every kind with a summary on its page (summary.go): a server error
+# in one shows here.
+for res in deployments.apps statefulsets.apps daemonsets.apps replicasets.apps jobs.batch cronjobs.batch \
+  pods nodes persistentvolumeclaims persistentvolumes services ingresses.networking.k8s.io \
+  horizontalpodautoscalers.autoscaling configmaps namespaces; do
+  uid=$(get "/api/objects?resource=$res&limit=1" | jq -r '.objects[0]?.uid // empty')
   [ -n "$uid" ] || continue
   obj=$(get "/api/objects/$uid")
   get "/api/objects/$uid/related" >/dev/null
