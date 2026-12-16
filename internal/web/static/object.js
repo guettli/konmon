@@ -1962,13 +1962,12 @@ function statefulVolumes(o) {
 function selectedBy(o) {
   const box = el("div", {}, el("p", { class: "muted" }, "Loading…"));
   api(`/api/objects/${encodeURIComponent(o.uid)}/selectedby`)
-    .then((r) => {
-      // A drain may evict all Pods of a long-running workload at once.
-      const drain =
-        ["deployments.apps", "statefulsets.apps", "rollouts.argoproj.io"].includes(o.resource) &&
-        !r.users.some((u) => u.kind === "PodDisruptionBudget");
+    .then((r) =>
       fill(
         box,
+        r.done
+          ? el("p", { class: "muted" }, "Finished or terminating: Services and budgets no longer act on it.")
+          : null,
         r.users.length
           ? userTable(r.users)
           : el(
@@ -1976,11 +1975,18 @@ function selectedBy(o) {
               { class: "muted" },
               "No stored Service, PodDisruptionBudget, NetworkPolicy or autoscaler selects it.",
             ),
-        drain
+        r.noPdb
           ? el(
               "p",
               { class: "muted" },
-              "No PodDisruptionBudget covers its Pods: a node drain may evict all of them at once.",
+              `${r.noPdb} replicas, but no PodDisruptionBudget covers them: a node drain may evict them all at once.`,
+            )
+          : null,
+        r.pdbs > 1
+          ? el(
+              "p",
+              { class: "level-WARN" },
+              "Several PodDisruptionBudgets select its Pods: evictions of them fail (a node drain waits).",
             )
           : null,
         r.templateLabels
@@ -1990,8 +1996,8 @@ function selectedBy(o) {
               "Matched against the labels of its pod template; labels the controller adds to the Pods (like pod-template-hash) are not.",
             )
           : null,
-      );
-    })
+      ),
+    )
     .catch((err) => fill(box, el("p", { class: "error" }, err.message)));
   return box;
 }

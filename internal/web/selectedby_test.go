@@ -26,7 +26,23 @@ func TestSelectedBy(t *testing.T) {
 		kind, ns, name, uid string
 		body                string
 	}{
-		{gvr("apps", "deployments"), "Deployment", "shop", "web", "uid-dep", `{"spec":{"template":{"metadata":{"labels":{"app":"web","tier":"front"}}}}}`},
+		{gvr("apps", "deployments"), "Deployment", "shop", "web", "uid-dep", `{"spec":{"replicas":1,"template":{"metadata":{"labels":{"app":"web","tier":"front"}}}}}`},
+		{gvr("apps", "deployments"), "Deployment", "shop", "api", "uid-api", `{"spec":{"replicas":3,"template":{"metadata":{"labels":{"app":"api"}}}}}`},
+		{gvr("apps", "statefulsets"), "StatefulSet", "shop", "db", "uid-db", `{"spec":{"template":{"metadata":{"labels":{"app":"db"}}}}}`},
+		{gvr("apps", "replicasets"), "ReplicaSet", "shop", "web-abc", "uid-rs", `{"spec":{"template":{"metadata":{"labels":{"app":"web","pod-template-hash":"abc"}}}}}`},
+		{gvr("argoproj.io", "rollouts"), "Rollout", "shop", "canary", "uid-ro", `{"spec":{"workloadRef":{"apiVersion":"apps/v1","kind":"Deployment","name":"api"}}}`},
+		{gvr("", "pods"), "Pod", "shop", "job-1", "uid-done", `{"metadata":{"labels":{"app":"web"}},"status":{"phase":"Succeeded"}}`},
+		{gvr("", "services"), "Service", "shop", "external", "uid-ext", `{"spec":{"type":"ExternalName","selector":{"app":"web"}}}`},
+		{gvr("policy", "poddisruptionbudgets"), "PodDisruptionBudget", "shop", "db-a", "uid-pdb-a", `{"spec":{"selector":{"matchLabels":{"app":"db"}}}}`},
+		{gvr("policy", "poddisruptionbudgets"), "PodDisruptionBudget", "shop", "db-b", "uid-pdb-b", `{"spec":{"selector":{"matchLabels":{"app":"db"}}}}`},
+		{
+			gvr("autoscaling", "horizontalpodautoscalers"), "HorizontalPodAutoscaler", "shop", "canary", "uid-hpa3",
+			`{"spec":{"scaleTargetRef":{"apiVersion":"argoproj.io/v1alpha1","kind":"Rollout","name":"canary"},"minReplicas":2,"maxReplicas":4}}`,
+		},
+		{
+			gvr("autoscaling", "horizontalpodautoscalers"), "HorizontalPodAutoscaler", "shop", "core", "uid-hpa4",
+			`{"spec":{"scaleTargetRef":{"apiVersion":"v1","kind":"Deployment","name":"api"},"maxReplicas":4}}`,
+		},
 		{gvr("", "pods"), "Pod", "shop", "web-1", "uid-pod", `{"metadata":{"labels":{"app":"web","tier":"front","pod-template-hash":"abc"}}}`},
 		{gvr("batch", "cronjobs"), "CronJob", "shop", "backup", "uid-cron", `{"spec":{"jobTemplate":{"spec":{"template":{"metadata":{"labels":{"app":"backup"}}}}}}}`},
 		{gvr("", "services"), "Service", "shop", "web", "uid-svc", `{"spec":{"selector":{"app":"web"}}}`},
@@ -91,6 +107,32 @@ func TestSelectedBy(t *testing.T) {
 	_, got = lines("uid-cron")
 	if !slices.Equal(got, []string{"NetworkPolicy/deny-all: all Pods of the namespace"}) {
 		t.Errorf("cronjob: %q", got)
+	}
+	// 1 replica: no budget needed (see pdb-blocks-drain); 3: pointed out;
+	// a StatefulSet with replicas unset (1) and two budgets.
+	if r, _ := lines("uid-dep"); r.NoPDB != 0 || r.PDBs != 1 {
+		t.Errorf("web: %+v", r)
+	}
+	if r, got := lines("uid-api"); r.NoPDB != 3 || r.PDBs != 0 {
+		t.Errorf("api: %+v %q", r, got)
+	}
+	if r, _ := lines("uid-db"); r.NoPDB != 0 || r.PDBs != 2 {
+		t.Errorf("db: %+v", r)
+	}
+	if r, _ := lines("uid-rs"); !r.Supported || r.TemplateLabels {
+		t.Errorf("replicaset: %+v", r)
+	}
+	// The Rollout runs the Deployment's template; its autoscaler.
+	r, got = lines("uid-ro")
+	want = []string{
+		"HorizontalPodAutoscaler/canary: scales it (2 to 4 replicas)",
+		"NetworkPolicy/deny-all: all Pods of the namespace",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("rollout:\n%s", strings.Join(got, "\n"))
+	}
+	if r, got := lines("uid-done"); !r.Done || slices.ContainsFunc(got, func(s string) bool { return strings.HasPrefix(s, "Service/external") }) {
+		t.Errorf("done: %+v %q", r, got)
 	}
 	if r, _ := lines("uid-svc"); r.Supported || len(r.Users) != 0 {
 		t.Errorf("a Service: %+v", r)

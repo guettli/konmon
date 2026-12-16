@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -31,6 +32,15 @@ type selectedBy struct {
 	// TemplateLabels: the labels matched are those of the pod template:
 	// labels its controller adds to the Pods (pod-template-hash) are not.
 	TemplateLabels bool `json:"templateLabels,omitempty"`
+	// NoPDB: a Deployment or StatefulSet with 2 or more replicas (the
+	// minReplicas of its autoscaler) which no PDB covers, as the check
+	// workload-pdb-missing judges: a drain may evict all its Pods.
+	NoPDB int32 `json:"noPdb,omitempty"`
+	// PDBs: how many PodDisruptionBudgets select its Pods; more than one
+	// makes evictions fail (pod-multiple-pdbs).
+	PDBs int `json:"pdbs"`
+	// Done: a finished or terminating Pod: nothing selects it any more.
+	Done bool `json:"done,omitempty"`
 }
 
 // podLabels: the labels of a Pod, or of the pod template of a workload;
@@ -60,10 +70,10 @@ func podLabels(gr schema.GroupResource, data []byte) (labels.Set, bool, error) {
 	if err := json.Unmarshal(data, &obj); err != nil {
 		return nil, false, err
 	}
-	switch {
-	case gr == podResource:
+	switch gr {
+	case podResource:
 		return obj.Metadata.Labels, true, nil
-	case gr == schema.GroupResource{Group: "batch", Resource: "cronjobs"}:
+	case schema.GroupResource{Group: "batch", Resource: "cronjobs"}:
 		return obj.Spec.JobTemplate.Spec.Template.Metadata.Labels, true, nil
 	}
 	for _, tr := range podTemplateResources {
@@ -87,12 +97,27 @@ func (s *Server) selectedByHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	res := selectedBy{Users: []User{}}
 	gr := schema.GroupResource{Group: self.GVR.Group, Resource: self.GVR.Resource}
-	set, ok, _ := podLabels(gr, data)
+	set, ok, err := podLabels(gr, data)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
 	if !ok || !self.DeletedAt.IsZero() {
 		s.writeJSON(w, res)
 		return
 	}
-	res.Supported, res.TemplateLabels = true, gr != podResource
+	// A Rollout with workloadRef runs the pod template of a Deployment.
+	if gr == rolloutResource && len(set) == 0 {
+		if set, err = s.rolloutTemplateLabels(ctx, self.Namespace, data); err != nil {
+			s.fail(w, err)
+			return
+		}
+	}
+	// A ReplicaSet's template has the labels of its Pods
+	// (pod-template-hash too).
+	res.Supported = true
+	res.TemplateLabels = gr != podResource && gr != schema.GroupResource{Group: "apps", Resource: "replicasets"}
+	res.Done = gr == podResource && podDone(data)
 	add := func(row store.ObjectRow, how string) {
 		res.Users = append(res.Users, User{Object: toObject(&row), How: []string{how}})
 	}
@@ -136,6 +161,18 @@ func (s *Server) selectedByHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// The replicas a PDB is worth it for: spec.replicas, or the
+	// minReplicas of the autoscaler.
+	var spec struct {
+		Spec struct {
+			Replicas *int32 `json:"replicas"`
+		} `json:"spec"`
+	}
+	_ = json.Unmarshal(data, &spec)
+	replicas := int32(1)
+	if spec.Spec.Replicas != nil {
+		replicas = *spec.Spec.Replicas
+	}
 	if gr != podResource {
 		err := s.Store.LiveObjectsIn(ctx, hpaGroupRes, self.Namespace, func(row store.ObjectRow, data []byte) error {
 			var hpa struct {
@@ -162,6 +199,7 @@ func (s *Server) selectedByHandler(w http.ResponseWriter, r *http.Request) {
 			if hpa.Spec.MinReplicas != nil {
 				lowest = *hpa.Spec.MinReplicas
 			}
+			replicas = lowest
 			add(row, fmt.Sprintf("scales it (%d to %d replicas)", lowest, hpa.Spec.MaxReplicas))
 			return nil
 		})
@@ -169,6 +207,15 @@ func (s *Server) selectedByHandler(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, err)
 			return
 		}
+	}
+	for _, u := range res.Users {
+		if u.Kind == "PodDisruptionBudget" {
+			res.PDBs++
+		}
+	}
+	workload := gr == schema.GroupResource{Group: "apps", Resource: "deployments"} || gr == schema.GroupResource{Group: "apps", Resource: "statefulsets"}
+	if workload && res.PDBs == 0 && replicas >= 2 {
+		res.NoPDB = replicas
 	}
 	// By kind, then name.
 	slices.SortStableFunc(res.Users, func(a, b User) int {
@@ -191,4 +238,31 @@ func selectorMatch(ls *metav1.LabelSelector, set labels.Set) string {
 		return "all Pods of the namespace"
 	}
 	return "selector " + sel.String()
+}
+
+var rolloutResource = schema.GroupResource{Group: "argoproj.io", Resource: "rollouts"}
+
+// rolloutTemplateLabels: the pod template labels of the Deployment an
+// Argo Rollout references by spec.workloadRef; none without one.
+func (s *Server) rolloutTemplateLabels(ctx context.Context, namespace string, data []byte) (labels.Set, error) {
+	var ro struct {
+		Spec struct {
+			WorkloadRef *struct {
+				Kind string `json:"kind"`
+				Name string `json:"name"`
+			} `json:"workloadRef"`
+		} `json:"spec"`
+	}
+	_ = json.Unmarshal(data, &ro)
+	ref := ro.Spec.WorkloadRef
+	if ref == nil || ref.Kind != "Deployment" {
+		return nil, nil
+	}
+	gr := schema.GroupResource{Group: "apps", Resource: "deployments"}
+	_, dep, err := s.Store.LiveObject(ctx, gr, namespace, ref.Name)
+	if err != nil || dep == nil {
+		return nil, err
+	}
+	set, _, err := podLabels(gr, dep)
+	return set, err
 }
