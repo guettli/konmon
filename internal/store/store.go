@@ -370,10 +370,16 @@ func (s *Store) purgeCredentials(ctx context.Context) error {
 	return tx.Commit()
 }
 
-// LimitConnections limits the open connections of a read-only store, so
-// a reader in the process of konmon run cannot take many.
-func (s *Store) LimitConnections(n int) {
-	s.db.SetMaxOpenConns(n)
+// OpenLive opens the database of a running konmon run read-only, with at
+// most maxConns connections. Unlike OpenExisting it never falls back to
+// immutable, which would read a changing file without locks.
+func OpenLive(ctx context.Context, path string, maxConns int) (*Store, error) {
+	s, err := openReadOnly(ctx, path, "mode=ro")
+	if err != nil {
+		return nil, err
+	}
+	s.db.SetMaxOpenConns(maxConns)
+	return s, nil
 }
 
 // Close closes the database.

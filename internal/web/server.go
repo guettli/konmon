@@ -88,8 +88,12 @@ func (s *Server) Handler() http.Handler {
 	return s.guard(s.limit(mux))
 }
 
+// limitWait is how long an API request waits for a free slot before it
+// fails with 503.
+const limitWait = 30 * time.Second
+
 // limit lets at most MaxConcurrent API requests run at a time; the others
-// wait (or end when the client goes).
+// wait up to limitWait (or end when the client goes).
 func (s *Server) limit(next http.Handler) http.Handler {
 	if s.MaxConcurrent <= 0 {
 		return next
@@ -100,10 +104,14 @@ func (s *Server) limit(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		t := time.NewTimer(limitWait)
+		defer t.Stop()
 		select {
 		case slots <- struct{}{}:
 			defer func() { <-slots }()
 			next.ServeHTTP(w, r)
+		case <-t.C:
+			http.Error(w, "busy: other requests are running, try again", http.StatusServiceUnavailable)
 		case <-r.Context().Done():
 		}
 	})

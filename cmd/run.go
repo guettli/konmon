@@ -334,6 +334,8 @@ func run(ctx context.Context) error {
 			return err
 		}
 		defer func() { _ = webStore.Close() }()
+		// Closed by Shutdown once served; this covers an error before.
+		defer func() { _ = webLn.Close() }()
 	}
 
 	// The usage collector attributes Pods to workloads from the watch cache, so
@@ -556,12 +558,11 @@ func listenWeb(ctx context.Context, addr string) (net.Listener, *store.Store, er
 		_ = ln.Close()
 		return nil, nil, fmt.Errorf("--web-listen %s: only a loopback address (127.0.0.1, [::1]): the web UI has no authentication", addr)
 	}
-	st, err := store.OpenExisting(ctx, dbPath)
+	st, err := store.OpenLive(ctx, dbPath, 2)
 	if err != nil {
 		_ = ln.Close()
 		return nil, nil, err
 	}
-	st.LimitConnections(2)
 	return ln, st, nil
 }
 
