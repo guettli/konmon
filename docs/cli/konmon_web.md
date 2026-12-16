@@ -8,7 +8,13 @@ Serve a web UI for the database of 'konmon run' on localhost: the open and
 recently resolved findings, the stored objects of all types with their
 revisions (as diffs), condition history and findings. Tables can be
 sorted, filtered and searched. It only reads the database (also while
-'konmon run' writes it) and never talks to the cluster.
+'konmon run' writes it) and does not talk to the cluster.
+
+With --logs, the page of a Pod also shows the last lines of the logs of
+its containers: konmon does not store logs, it reads them from the
+cluster of the kubeconfig (--kubeconfig, --context), with your
+permissions. The Pod there must be the stored one (same UID): a
+database of another cluster shows no logs.
 
 It listens on 127.0.0.1 and answers only requests to localhost, so other
 web sites cannot read it (DNS rebinding). Listening on another address
@@ -19,6 +25,7 @@ Examples:
   konmon web                       # http://127.0.0.1:8090
   konmon web --db /data/konmon.db --listen 127.0.0.1:9000
   konmon web --config ignore.yaml  # mark the findings ignore rules match
+  konmon web --logs --context prod # also show the logs of Pods
 
 ```
 konmon web [flags]
@@ -28,8 +35,11 @@ konmon web [flags]
 
 ```
       --config stringArray   Config file with ignore rules: the findings they match are marked ignored and hidden by default. Can be given multiple times.
+      --context string       Kubeconfig context to use. Default: current context.
   -h, --help                 help for web
+      --kubeconfig string    Path of the kubeconfig file. Default: $KUBECONFIG or ~/.kube/config, or the in-cluster config.
       --listen string        Address to listen on. A non-loopback address serves the UI to the network without authentication. (default "127.0.0.1:8090")
+      --logs                 Show the logs of Pods, read from the cluster of the kubeconfig. Only with a loopback --listen.
 ```
 
 ### Options inherited from parent commands

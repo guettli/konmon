@@ -52,6 +52,7 @@ konmon run [flags]
       --volume-stats-interval duration      Time between two reads of the volume usage from the kubelets (summary API via the API server, needs get on nodes/proxy), for checks which use volume-stats (pvc-almost-full). 0 disables it; then disable those checks too. (default 1m0s)
       --volume-stats-node-selector string   Label selector of the Nodes whose kubelets are asked for volume usage. The default skips virtual kubelets. (default "liqo.io/type!=virtual-node,type!=virtual-kubelet")
       --web-listen string                   Serve the web UI (like konmon web) on this loopback address, e.g. 127.0.0.1:8090: in a Pod reachable with kubectl port-forward only. Empty disables it.
+      --web-logs                            The web UI of --web-listen also shows the logs of Pods, read with the permissions of konmon (get on pods/log): whoever can port-forward to konmon can read the logs of all Pods.
 ```
 
 ### Options inherited from parent commands
