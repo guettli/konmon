@@ -75,6 +75,11 @@ konmon triage --context prod
 # Monitor: keep the history and send alerts.
 konmon run --db konmon.db --config konmon.yaml --alertmanager-url http://alertmanager:9093
 
+# Browse it in the browser: findings, events, changes, workloads, nodes,
+# volumes, the history of every object (http://127.0.0.1:8090, read-only).
+# In a cluster: konmon run --web-listen=127.0.0.1:8090 and kubectl port-forward.
+konmon web --db konmon.db
+
 # What was wrong two hours ago? What happened to this object?
 konmon findings --db konmon.db --at 2h
 konmon history --db konmon.db -n kube-system pods/coredns-6799fbcd5-abcde
