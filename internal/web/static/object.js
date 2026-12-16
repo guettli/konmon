@@ -429,6 +429,11 @@ async function viewObject(args, params) {
   const nodeBox =
     o.resource === "nodes" && !o.deletedAt ? el("div", {}, el("p", { class: "muted" }, "Loading…")) : null;
   if (nodeBox) {
+    // The Pods load on their own: an error there keeps the numbers.
+    const nodePodsBox = el("div", {}, el("p", { class: "muted" }, "Loading Pods…"));
+    api(`/api/pods?node=${encodeURIComponent(o.name)}`)
+      .then((pods) => fill(nodePodsBox, nodePods(pods)))
+      .catch((err) => fill(nodePodsBox, el("p", { class: "error" }, err.message)));
     api(`/api/nodes/${encodeURIComponent(o.name)}`)
       .then((n) => {
         const share = (used, total, f) => [
@@ -466,6 +471,7 @@ async function viewObject(args, params) {
                 : "none seen by konmon",
             ),
           ),
+          nodePodsBox,
         );
       })
       .catch((err) => fill(nodeBox, el("p", { class: "error" }, err.message)));
@@ -829,4 +835,63 @@ function tableOfContents(toc) {
   const observer = new MutationObserver(build);
   observer.observe(page, { childList: true, subtree: true });
   build();
+}
+
+// nodePods: the Pods on a Node, those with problems first, then by the
+// memory they request: what runs there, and what takes the room.
+function nodePods(pods) {
+  if (!pods.length) return el("p", { class: "muted" }, "No Pods on this Node.");
+  const healthy = podHealthy;
+  const rows = pods.map((p) => ({ ...p, _problem: healthy(p) ? 0 : 1, _class: healthy(p) ? "" : "problem" }));
+  return el(
+    "div",
+    {},
+    el("h3", {}, `Pods on this Node (${pods.length})`),
+    localTable(
+      [
+        { key: "namespace", label: "Namespace", value: (p) => p.namespace, cls: "nowrap" },
+        {
+          key: "name",
+          label: "Pod",
+          value: (p) => p.name,
+          cell: (p) => el("td", { class: "wrap" }, objectLink(p.uid, p.name)),
+        },
+        {
+          key: "owner",
+          label: "Workload",
+          value: (p) => p.owner || "",
+          cell: (p) => el("td", { class: "wrap" }, ownerLink(p.namespace, p.owner)),
+        },
+        {
+          key: "status",
+          label: "Status",
+          value: (p) => p.status,
+          sortValue: (p) => p._problem,
+          cell: (p) => el("td", { class: "nowrap" + (p._problem ? " level-WARN" : "") }, p.status),
+        },
+        {
+          key: "ready",
+          label: "Ready",
+          value: (p) => p.ready / Math.max(p.containers, 1),
+          cell: (p) => el("td", {}, `${p.ready}/${p.containers}`),
+        },
+        { key: "restarts", label: "Restarts", value: (p) => p.restarts },
+        {
+          key: "cpuRequest",
+          label: "CPU request",
+          value: (p) => p.cpuRequest,
+          cell: (p) => el("td", {}, p.cpuRequest ? cores(p.cpuRequest) : ""),
+        },
+        {
+          key: "memoryRequest",
+          label: "Memory request",
+          value: (p) => p.memoryRequest,
+          cell: (p) => el("td", {}, p.memoryRequest ? bytes(p.memoryRequest) : ""),
+        },
+      ],
+      // Finished Pods take no room: after the scheduled ones.
+      rows.sort((a, b) => b._problem - a._problem || b.scheduled - a.scheduled || b.memoryRequest - a.memoryRequest),
+      "",
+    ),
+  );
 }
