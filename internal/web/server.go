@@ -49,6 +49,8 @@ type Server struct {
 	// MaxConcurrent limits the API requests served at the same time (0:
 	// no limit), so the UI inside konmon run cannot take its memory.
 	MaxConcurrent int
+	// Live: the server runs inside konmon run (the data is live).
+	Live bool
 
 	evidenceCache evidenceCache
 }
@@ -253,6 +255,8 @@ type summary struct {
 	LastSeen time.Time `json:"lastSeen,omitzero"`
 	// LastWrite: when konmon run last stored a change (zero: never).
 	LastWrite time.Time `json:"lastWrite,omitzero"`
+	// Live: the UI runs inside konmon run.
+	Live bool `json:"live,omitempty"`
 }
 
 func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
@@ -262,7 +266,7 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	sum := summary{DB: s.DB, Version: s.Version, Now: now, Levels: map[string]int{}}
+	sum := summary{DB: s.DB, Version: s.Version, Now: now, Levels: map[string]int{}, Live: s.Live}
 	for i := range rows {
 		if s.Config != nil && s.Config.Ignored(&rows[i].Finding, now) != nil {
 			continue

@@ -456,3 +456,21 @@ nav .group + .group {
 svg.clickable {
   cursor: crosshair;
 }
+dl.help {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.3em 1em;
+}
+dl.help dd {
+  margin: 0;
+}
+.help-link {
+  font-weight: bold;
+  padding: 0 0.4em;
+}
+kbd {
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 0 0.3em;
+  font-family: monospace;
+}

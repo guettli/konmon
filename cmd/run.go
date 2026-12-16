@@ -523,7 +523,7 @@ func run(ctx context.Context) error {
 	}
 	if webLn != nil {
 		srv := &web.Server{
-			Store: webStore, Config: ignore.config, DB: dbPath, Version: buildVersion(), Log: log, MaxConcurrent: 2,
+			Store: webStore, Config: ignore.config, DB: dbPath, Version: buildVersion(), Log: log, MaxConcurrent: 2, Live: true,
 		}
 		hs := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 		log.Info("web UI", "url", "http://"+webLn.Addr().String())

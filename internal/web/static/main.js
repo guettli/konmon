@@ -95,7 +95,7 @@ async function route() {
   const id = ++routing;
   try {
     const { view, args, params } = parseHash();
-    for (const a of document.querySelectorAll("nav a"))
+    for (const a of document.querySelectorAll("nav a, a.help-link"))
       a.classList.toggle("active", a.dataset.nav === view || (view === "object" && a.dataset.nav === "objects"));
     updateScope(view, params);
     if (view === "objects") await viewObjects(params);
@@ -111,6 +111,7 @@ async function route() {
     else if (view === "types") await viewTypes(params);
     else if (view === "object") await viewObject(args, params);
     else if (view === "findings") await viewFindings(params);
+    else if (view === "help") await viewHelp();
     else show(el("p", { class: "error" }, `No page ${view}.`));
   } catch (e) {
     if (id === routing) show(el("p", { class: "error" }, e.message));
@@ -155,11 +156,16 @@ setInterval(async () => {
   // Not if another page was opened meanwhile.
   if (location.hash === hash) window.scrollTo(0, y);
 }, 30000);
-// "/" jumps to the search box of the page, as on many sites.
+// "/" jumps to the search box of the page, as on many sites; "?" opens
+// the help.
 window.addEventListener("keydown", (e) => {
-  if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
+  if ((e.key !== "/" && e.key !== "?") || e.ctrlKey || e.metaKey || e.altKey) return;
   const t = e.target;
   if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) return;
+  if (e.key === "?") {
+    location.hash = "#/help";
+    return;
+  }
   const box = main().querySelector('input[type="search"]');
   if (box) {
     e.preventDefault();
