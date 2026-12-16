@@ -57,7 +57,7 @@ const scopedViews = new Set(["findings", "pods", "events", "changes", "resources
 let scope = "";
 
 function updateScope(view, params) {
-  if (scopedViews.has(view)) scope = params.get("namespace") || "";
+  if (scopedViews.has(view) || view === "namespace") scope = params.get("namespace") || "";
   for (const a of document.querySelectorAll("nav a")) {
     const v = a.dataset.nav;
     a.href = hashFor(v, [], new URLSearchParams(scope && scopedViews.has(v) ? { namespace: scope } : {}));
@@ -102,7 +102,8 @@ async function route() {
           (view === "object" && a.dataset.nav === "objects") ||
           (view === "namespace" && a.dataset.nav === "namespaces"),
       );
-    updateScope(view, params);
+    // A namespace page scopes the other pages to it.
+    updateScope(view, view === "namespace" ? new URLSearchParams({ namespace: args[0] || "" }) : params);
     if (view === "objects") await viewObjects(params);
     else if (view === "changes") await viewChanges(params);
     else if (view === "resources") await viewResources(params);
