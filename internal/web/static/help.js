@@ -24,16 +24,28 @@ const helpPages = [
     "Nodes",
     "CPU and memory requested of what the Node can give, Pods, conditions which are not healthy, reboots.",
   ],
-  ["pods", "Pods", "All Pods with phase, readiness, restarts, last termination, Node and requests."],
-  ["images", "Images", "The container images in use and which Pods run them."],
-  ["events", "Events", "Kubernetes events and spec changes in a time window: what happened between 02:50 and 03:10?"],
-  ["changes", "Changes", "Every stored change of an object, newest first, with a diff to the revision before."],
+  ["pods", "Pods", "All Pods with status, readiness, restarts, last termination, workload, Node and age."],
+  ["images", "Images", "The container images in use, with the number of Pods, their workloads and registry digests."],
+  [
+    "events",
+    "Events",
+    "What happened in a time window (02:50 to 03:10?): condition changes, findings opened and resolved, changes of objects and deletions.",
+  ],
+  [
+    "changes",
+    "Changes",
+    "The stored changes of objects in a time window, newest first, with a diff to the revision before; changes of the status only are hidden unless ticked.",
+  ],
   [
     "resources",
     "Resources",
-    "Requests and limits of the workloads against the measured use (with konmon run --usage-interval).",
+    "Requests of the containers against their observed use (metrics-server, sampled by konmon run), with suggested requests and a kubectl command.",
   ],
-  ["volumes", "Volumes", "Used space of PersistentVolumeClaims and when they will be full (with volume stats)."],
+  [
+    "volumes",
+    "Volumes",
+    "Used space of PersistentVolumeClaims and when they will be full (konmon run reads the kubelets every --volume-stats-interval; needs get on nodes/proxy and a check using volume stats, like pvc-almost-full).",
+  ],
   ["objects", "Objects", "All stored objects: search by name, label or content; each has a page with its history."],
   ["types", "Types", "The resource types konmon stores, with the number of objects."],
 ];
@@ -42,17 +54,24 @@ const helpLevels = [
   ["CRIT", "Critical: alerts. Something is broken now."],
   [
     "UNKNOWN",
-    "A condition whose status is Unknown: whether the object is healthy is not known. It alerts by the severity of its check.",
+    "A condition whose status is Unknown: whether the object is healthy is not known. It alerts by the severity of the finding.",
   ],
   ["WARN", "Warning: alerts. Something will break or is degraded."],
   ["INFO", "Best practice: recorded, never alerts, hidden unless the level filter shows it."],
 ];
 
 async function viewHelp() {
-  const s = await api("/api/summary");
-  const freshness = s.live
-    ? "This UI runs inside konmon run (--web-listen): the data is live."
-    : `This UI reads the database ${s.db}. If it is a copy, the data is as old as the copy; if konmon run writes to it, it is live.`;
+  let s;
+  try {
+    s = await api("/api/summary");
+  } catch (e) {
+    s = { error: e.message };
+  }
+  const freshness = s.error
+    ? `The state of the database is not known: ${s.error}`
+    : s.live
+      ? "This UI runs inside konmon run (--web-listen): the data is live."
+      : `This UI reads the database ${s.db}. If it is a copy, the data is as old as the copy; if konmon run writes to it, it is live.`;
   show(
     el("h1", {}, "Help"),
     el(
@@ -73,7 +92,19 @@ async function viewHelp() {
         "dl",
         { class: "help" },
         helpPages.flatMap(([view, name, text]) => [
-          el("dt", {}, el("a", { href: hashFor(view, [], new URLSearchParams()) }, name)),
+          el(
+            "dt",
+            {},
+            el(
+              "a",
+              {
+                href:
+                  document.querySelector(`nav a[data-nav="${view}"]`)?.getAttribute("href") ||
+                  hashFor(view, [], new URLSearchParams()),
+              },
+              name,
+            ),
+          ),
           el("dd", {}, text),
         ]),
       ),
@@ -86,14 +117,14 @@ async function viewHelp() {
       el(
         "p",
         {},
-        `konmon run watches the cluster and stores every object, its revisions, events and findings. Last stored change: ${s.lastWrite ? `${new Date(s.lastWrite).toLocaleString()} (${ago(s.lastWrite, s.now)})` : "never"}; last evaluation of the checks: ${s.lastSeen ? `${new Date(s.lastSeen).toLocaleString()} (${ago(s.lastSeen, s.now)})` : "unknown (no findings)"}.`,
+        `konmon run watches the cluster and stores the watched objects, their revisions and conditions, and the findings. Last stored change: ${s.lastWrite ? `${new Date(s.lastWrite).toLocaleString()} (${ago(s.lastWrite, s.now)})` : "never"}; last evaluation of the checks: ${s.lastSeen ? `${new Date(s.lastSeen).toLocaleString()} (${ago(s.lastSeen, s.now)})` : "unknown (no findings)"}.`,
       ),
       el(
         "p",
         {},
         "The UI only reads: it changes nothing in the cluster or the database. The data of Secrets is never stored.",
       ),
-      el("p", { class: "muted" }, `konmon ${s.version}`),
+      s.version ? el("p", { class: "muted" }, `konmon ${s.version}`) : "",
     ),
     el(
       "section",

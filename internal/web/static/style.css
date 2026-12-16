@@ -74,7 +74,8 @@ nav {
   flex-wrap: wrap;
   gap: 4px 14px;
 }
-nav a.active {
+nav a.active,
+a.help-link.active {
   font-weight: 600;
   color: var(--fg);
   border-bottom: 2px solid var(--link);
