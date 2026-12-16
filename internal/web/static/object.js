@@ -1666,7 +1666,7 @@ function crdSummary(c) {
               ),
               el("a", { href: objects(true) }, "deleted ones"),
             ],
-        el("span", { class: "muted" }, " (in the namespaces konmon looks into)"),
+        c.scope === "Cluster" ? null : el("span", { class: "muted" }, " (in the namespaces konmon looks into)"),
       ),
       c.migrate?.length
         ? el(
