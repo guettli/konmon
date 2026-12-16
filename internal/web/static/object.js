@@ -348,11 +348,15 @@ function workloadPods(o) {
           "h2",
           {},
           `Pods (${pods.length})`,
-          o.selector
-            ? el("span", { class: "muted" }, ` selected by ${o.selector}`)
-            : o.selectsAll
-              ? el("span", { class: "muted" }, " selected by the empty selector: all of the namespace")
-              : null,
+          // A NetworkPolicy applies to them: they are not its peers.
+          o.selector || o.selectsAll
+            ? el(
+                "span",
+                { class: "muted" },
+                o.resource === "networkpolicies.networking.k8s.io" ? " it applies to," : "",
+                o.selector ? ` selected by ${o.selector}` : " selected by the empty selector: all of the namespace",
+              )
+            : null,
         ),
         pods.length
           ? localTable(

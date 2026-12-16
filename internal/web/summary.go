@@ -890,9 +890,10 @@ const pdbResource = "poddisruptionbudgets.policy"
 const netpolResource = "networkpolicies.networking.k8s.io"
 
 // podSelector is the label selector of the Pods a Service,
-// PodDisruptionBudget or NetworkPolicy selects, as /api/pods?selector= takes it; all: it
-// selects every Pod of its namespace (an empty PDB selector); ok false:
-// it selects none, or it is another kind.
+// PodDisruptionBudget or NetworkPolicy selects, as /api/pods?selector=
+// takes it; all: it selects every Pod of its namespace (an empty PDB or
+// NetworkPolicy selector); ok false: it selects none, or it is another
+// kind.
 func podSelector(resource string, data []byte) (selector string, all, ok bool) {
 	switch resource {
 	case "services":
