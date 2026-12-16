@@ -400,7 +400,7 @@ function volumeChart(namespace, pvc, title = "Used") {
 // lineChart draws series of [time ms, value] points as lines from 0 up,
 // broken where more than gap ms lie between two points (no data is no
 // line), with marks: horizontal lines like a request or a limit.
-function lineChart({ title, series, marks = [], format, width = 360, height = 120, gap = 90 * 60000 }) {
+function lineChart({ title, series, marks = [], format, width = 360, height = 120, gap = 90 * 60000, onClick }) {
   const points = series.flatMap((s) => s.points);
   if (points.length === 0) return el("p", { class: "muted" }, `${title}: no data`);
   const left = 56,
@@ -464,6 +464,16 @@ function lineChart({ title, series, marks = [], format, width = 360, height = 12
       last = t;
     }
     flush();
+  }
+  if (onClick) {
+    // A click picks the time under the pointer.
+    svg.classList.add("clickable");
+    svg.addEventListener("click", (e) => {
+      const r = svg.getBoundingClientRect();
+      const px = ((e.clientX - r.left) / r.width) * width;
+      if (px < left || px > width - right) return;
+      onClick(xmin + ((px - left) / (width - left - right)) * (xmax - xmin));
+    });
   }
   const legend = el(
     "div",

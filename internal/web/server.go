@@ -61,6 +61,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/summary", s.summary)
 	mux.HandleFunc("GET /api/overview", s.overview)
 	mux.HandleFunc("GET /api/findings", s.findings)
+	mux.HandleFunc("GET /api/findings/history", s.findingsHistory)
 	mux.HandleFunc("GET /api/resources", s.resources)
 	mux.HandleFunc("GET /api/objects", s.objects)
 	mux.HandleFunc("GET /api/objects/{uid}", s.object)
@@ -676,4 +677,69 @@ func sortFindings(fs []Finding) {
 		return cmp.Or(cmp.Compare(rank[a.Level], rank[b.Level]), cmp.Compare(a.Namespace, b.Namespace),
 			cmp.Compare(a.Resource, b.Resource), cmp.Compare(a.Name, b.Name), cmp.Compare(a.Check, b.Check))
 	})
+}
+
+// HistoryPoint is the number of open findings per level at a time.
+type HistoryPoint struct {
+	At     time.Time      `json:"at"`
+	Levels map[string]int `json:"levels"`
+}
+
+// findingsHistory serves the number of open findings per level (not those
+// of ignore rules) over ?since= (default 24h), in 60 steps.
+func (s *Server) findingsHistory(w http.ResponseWriter, r *http.Request) {
+	now := s.now()
+	window := 24 * time.Hour
+	if v := r.URL.Query().Get("since"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d <= 0 || d > 31*24*time.Hour {
+			http.Error(w, "since: a duration up to 744h", http.StatusBadRequest)
+			return
+		}
+		window = d
+	}
+	from := now.Add(-window)
+	rows, err := s.Store.FindingsSince(r.Context(), from)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	// Rules without until match at all times: they are evaluated once per
+	// finding, not at every step.
+	timed := false
+	if s.Config != nil {
+		for _, rule := range s.Config.Ignore {
+			timed = timed || rule.Until != ""
+		}
+	}
+	ignoredNow := make([]bool, len(rows))
+	if s.Config != nil && !timed {
+		for j := range rows {
+			ignoredNow[j] = s.Config.Ignored(&rows[j].Finding, now) != nil
+		}
+	}
+	const steps = 60
+	points := make([]HistoryPoint, 0, steps+1)
+	for i := range steps + 1 {
+		at := from.Add(window * time.Duration(i) / steps)
+		p := HistoryPoint{At: at, Levels: map[string]int{}}
+		for j := range rows {
+			f := &rows[j]
+			if f.FirstSeen.After(at) || !f.ResolvedAt.IsZero() && !f.ResolvedAt.After(at) || ignoredNow[j] {
+				continue
+			}
+			if timed && s.Config.Ignored(&f.Finding, at) != nil {
+				continue
+			}
+			p.Levels[f.Finding.Level()]++
+		}
+		points = append(points, p)
+	}
+	oldest, err := s.Store.Oldest(r.Context())
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	// oldest: no data before it (the counts there are not known).
+	s.writeJSON(w, map[string]any{"points": points, "oldest": oldest})
 }
