@@ -439,16 +439,24 @@ function volumeChart(namespace, pvc, title = "Used") {
   const box = el("div", {}, el("p", { class: "muted" }, "Loading…"));
   api(`/api/volumes/series?namespace=${encodeURIComponent(namespace)}&pvc=${encodeURIComponent(pvc)}`)
     .then((points) => {
-      const series = [];
-      for (const p of points) {
-        if (p.usedBytes === undefined) continue;
-        if (!series.length || series[series.length - 1].uid !== p.uid) {
-          series.push({ uid: p.uid, name: series.length ? "" : "used", cls: "series-a", points: [] });
+      // One line per volume (a new PVC with the name: a new line).
+      const seriesOf = (field, name) => {
+        const series = [];
+        for (const p of points) {
+          if (p[field] === undefined) continue;
+          if (!series.length || series[series.length - 1].uid !== p.uid) {
+            series.push({ uid: p.uid, name: series.length ? "" : name, cls: "series-a", points: [] });
+          }
+          series[series.length - 1].points.push([Date.parse(p.at), p[field]]);
         }
-        series[series.length - 1].points.push([Date.parse(p.at), p.usedBytes]);
-      }
+        return series;
+      };
+      const series = seriesOf("usedBytes", "used");
       // The capacity of the newest sample which has one.
       const capacity = points.findLast((p) => p.capacityBytes !== undefined)?.capacityBytes;
+      // Inodes, when the kubelet reports them: full of inodes with space left.
+      const inodes = seriesOf("inodesUsed", "inodes used");
+      const inodeTotal = points.findLast((p) => p.inodes !== undefined)?.inodes;
       fill(
         box,
         lineChart({
@@ -458,10 +466,30 @@ function volumeChart(namespace, pvc, title = "Used") {
           marks: capacity ? [{ value: capacity, label: "capacity", cls: "mark-limit" }] : [],
           width: 420,
         }),
+        inodes.length
+          ? lineChart({
+              // Scaled to the used ones (a few thousand of a million would
+              // be a flat line); the total in the title, as a line only
+              // when it is near.
+              title: `Inodes used${inodeTotal ? ` (of ${count(inodeTotal)})` : ""}`,
+              format: count,
+              series: inodes,
+              marks:
+                inodeTotal && Math.max(...inodes.flatMap((s) => s.points.map((p) => p[1]))) >= 0.2 * inodeTotal
+                  ? [{ value: inodeTotal, label: "inodes", cls: "mark-limit" }]
+                  : [],
+              width: 420,
+            })
+          : null,
       );
     })
     .catch((err) => fill(box, el("p", { class: "error" }, err.message)));
   return box;
+}
+
+// count: a number short, like 1.2M or 3.4k.
+function count(v) {
+  return v >= 999500 ? `${+(v / 1e6).toFixed(1)}M` : v >= 1000 ? `${+(v / 1e3).toFixed(1)}k` : String(Math.round(v));
 }
 
 // lineChart draws series of [time ms, value] points as lines from 0 up,
