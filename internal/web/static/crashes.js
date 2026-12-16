@@ -113,7 +113,12 @@ async function viewCrashes(params) {
         ),
         searchBox(q, "Search pod, container, reason", (v) => update({ q: v })),
       ),
-      el("p", { class: "count" }, `${rows.length} crashes`, data.length >= 5000 ? " (the newest 5000)" : ""),
+      el(
+        "p",
+        { class: "count" },
+        `${rows.length} crashes`,
+        data.length >= 5000 ? " (of the newest 5000 of all namespaces)" : "",
+      ),
       rows.length || data.length
         ? renderTable(
             columns,

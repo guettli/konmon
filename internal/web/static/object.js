@@ -2399,15 +2399,26 @@ function logBox(o, open) {
 // are none or they are not shown. crash ("container:restart", from the
 // Crashes page) opens that one and scrolls to it.
 function crashLogBox(o, crash) {
+  const token = routing;
   const box = el("div", {});
   api(`/api/objects/${encodeURIComponent(o.uid)}/crashlogs`)
     .then((logs) => {
-      if (!logs.length) return;
+      if (token !== routing) return;
       const wanted = crash ? logs.findIndex((c) => `${c.container}:${c.restartCount}` === crash) : -1;
       const opened = wanted >= 0 ? wanted : 0;
+      // A link to one which is gone (pruned): say so, at the top.
+      const missing =
+        crash && wanted < 0
+          ? el("p", { class: "error" }, `No stored crash log of ${crash.replace(":", " restart ")} (pruned?).`)
+          : null;
+      if (!logs.length) {
+        if (missing) fill(box, el("h2", {}, "Crash logs"), missing);
+        return;
+      }
       fill(
         box,
         el("h2", {}, `Crash logs (${logs.length})`),
+        missing,
         el(
           "p",
           { class: "muted" },
@@ -2446,7 +2457,7 @@ function crashLogBox(o, crash) {
         const p = new URLSearchParams(location.hash.split("?")[1] || "");
         p.delete("crash");
         history.replaceState(null, "", location.hash.split("?")[0] + (p.size ? "?" + p : ""));
-        const target = box.querySelector("[data-crash]");
+        const target = missing ? box : box.querySelector("[data-crash]");
         const header = document.querySelector("header");
         const offset = getComputedStyle(header).position === "sticky" ? header.offsetHeight + 8 : 8;
         window.scrollTo({ top: window.scrollY + target.getBoundingClientRect().top - offset });

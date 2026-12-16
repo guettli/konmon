@@ -29,7 +29,7 @@ const helpPages = [
   [
     "crashes",
     "Crashes",
-    "The container instances which failed, with their stored last log lines (konmon run --store-crash-logs), also of deleted Pods.",
+    "Only with stored crash logs (konmon run --store-crash-logs): the container instances which failed, also of deleted Pods; the Pod page shows their last log lines.",
   ],
   [
     "events",
