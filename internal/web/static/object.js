@@ -582,7 +582,7 @@ async function viewObject(args, params) {
         : null,
     );
   };
-  const revBox = el("div", {});
+  const revBox = el("div", { "data-no-toc": "" });
   const showRevision = async (rv, base) => {
     fill(revBox, el("p", { class: "muted" }, "Loading…"));
     try {
@@ -672,7 +672,7 @@ async function viewObject(args, params) {
     el("label", {}, "As of", el("input", { type: "datetime-local", name: "t", title: "Local time" })),
     el("button", { type: "submit" }, "Show"),
   );
-  const toc = el("nav", { class: "toc", "aria-label": "Sections" });
+  const toc = el("div", { class: "toc", role: "navigation", "aria-label": "Sections" });
   show(
     el("h1", {}, `${o.kind} ${o.namespace ? o.namespace + "/" : ""}${o.name}`),
     toc,
@@ -797,7 +797,8 @@ function tableOfContents(toc) {
       observer.disconnect();
       return;
     }
-    const heads = [...page.querySelectorAll("h2")];
+    // Not the transient ones (a selected revision, "as of").
+    const heads = [...page.querySelectorAll("h2")].filter((h) => !h.closest("[data-no-toc]"));
     // The first text node: without counts loaded later or buttons.
     const names = heads.map((h) => (h.firstChild?.textContent || "").replace(/ \(.*$/, "").trim());
     if (names.join("|") === shown) return;
@@ -811,7 +812,13 @@ function tableOfContents(toc) {
             href: location.hash,
             onclick: (e) => {
               e.preventDefault();
-              h.scrollIntoView({ block: "start" });
+              // Below the sticky header, however high it wraps.
+              const header = document.querySelector("header");
+              const offset = getComputedStyle(header).position === "sticky" ? header.offsetHeight + 8 : 8;
+              window.scrollTo({ top: window.scrollY + h.getBoundingClientRect().top - offset });
+              // Tab continues in the section.
+              h.tabIndex = -1;
+              h.focus({ preventScroll: true });
             },
           },
           names[i],

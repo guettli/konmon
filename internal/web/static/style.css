@@ -539,7 +539,3 @@ kbd {
   font-size: 13px;
   margin: -4px 0 10px;
 }
-main h2 {
-  /* Below the sticky header when scrolled to. */
-  scroll-margin-top: 60px;
-}
