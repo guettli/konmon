@@ -567,6 +567,7 @@ type objectDetail struct {
 	Volume     *VolumeClaim      `json:"volume,omitempty"`
 	Service    *ServicePorts     `json:"service,omitempty"`
 	Containers []ContainerInfo   `json:"containers,omitempty"`
+	Pod        *PodInfo          `json:"pod,omitempty"`
 	// ConditionsNow: the conditions it has now (not pruned like the
 	// history in Conditions).
 	ConditionsNow []CurrentCondition `json:"conditionsNow,omitempty"`
@@ -608,6 +609,10 @@ func (s *Server) object(w http.ResponseWriter, r *http.Request) {
 		}
 		if d.Resource == "pods" {
 			d.Containers = podContainers(data)
+			if d.Pod, err = s.podInfo(ctx, data); err != nil {
+				s.fail(w, err)
+				return
+			}
 		}
 		now, err := s.Store.CurrentConditions(ctx, uid)
 		if err != nil {

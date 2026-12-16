@@ -792,6 +792,7 @@ async function viewObject(args, params) {
       o.deletedAt ? [el("dt", {}, "Deleted"), el("dd", { title: o.deletedAt }, ago(o.deletedAt))] : null,
     ),
     o.workload ? workloadLine(o.workload) : null,
+    o.pod ? podLine(o.pod) : null,
     o.job ? jobLine(o.job) : null,
     o.autoscaler ? autoscalerLine(o.autoscaler, o.namespace) : null,
     o.volume ? volumeLine(o.volume, o.resource) : null,
@@ -1359,5 +1360,30 @@ function volumeLine(v, resource) {
       v.resizing ? el("span", { class: "muted" }, " (resizing)") : "",
       v.reclaimPolicy ? ` · reclaim ${v.reclaimPolicy}` : "",
     ),
+  );
+}
+
+// podLine: a Pod in one line like kubectl get pod -o wide: phase (with the
+// reason of an evicted or failed one), Node (linked), IP, QoS, priority,
+// started.
+function podLine(p) {
+  const bad = p.phase === "Failed" || p.phase === "Unknown";
+  return el(
+    "div",
+    { class: "workload-line" },
+    el(
+      "p",
+      {},
+      el("span", { class: bad ? "level-WARN" : "" }, p.phase || "no phase", p.reason ? ` (${p.reason})` : ""),
+      p.terminating
+        ? el("span", { class: "level-WARN", title: p.terminating }, ` · terminating since ${ago(p.terminating)}`)
+        : "",
+      p.node ? [" on ", p.nodeUid ? objectLink(p.nodeUid, p.node) : p.node] : " · not scheduled",
+      p.ip ? ` · IP ${p.ip}` : "",
+      p.qosClass ? ` · QoS ${p.qosClass}` : "",
+      p.priority ? ` · priority ${p.priority}` : "",
+      p.started ? [" · started ", el("span", { title: p.started }, ago(p.started))] : "",
+    ),
+    p.message ? el("p", { class: bad ? "level-WARN" : "muted" }, p.message) : null,
   );
 }
