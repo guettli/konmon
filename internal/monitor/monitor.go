@@ -65,6 +65,8 @@ type Config struct {
 	// ObserveSecret is called like ObservePod with every Secret (its
 	// metadata: the watch never has the data). nil: none.
 	ObserveSecret func(obj *unstructured.Unstructured)
+	// ForgetSecret is called with the UID of each deleted Secret. nil: none.
+	ForgetSecret func(uid string)
 	// StoreRevisions decides for which resource types full revisions are kept.
 	StoreRevisions func(schema.GroupResource) bool
 	// HistoryWindow is how much condition history checks can see.
@@ -218,6 +220,9 @@ func (m *Monitor) Run(ctx context.Context, events <-chan any) error {
 			if u, ok := ev.(watch.Upsert); ok && m.cfg.ObserveSecret != nil && u.GVR.Group == "" && u.GVR.Resource == "secrets" &&
 				!m.excluded(u.Obj.GetNamespace()) {
 				m.cfg.ObserveSecret(u.Obj)
+			}
+			if d, ok := ev.(watch.Delete); ok && m.cfg.ForgetSecret != nil && d.GVR.Group == "" && d.GVR.Resource == "secrets" {
+				m.cfg.ForgetSecret(d.UID)
 			}
 			if u, ok := ev.(watch.Upsert); ok && !m.stored(u.GVR) {
 				// Only read by checks (e.g. Leases, which change all the

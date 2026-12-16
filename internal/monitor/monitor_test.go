@@ -828,10 +828,17 @@ func TestObservePodAlsoWhenNotStored(t *testing.T) {
 		defer mu.Unlock()
 		secrets = append(secrets, obj.GetNamespace()+"/"+obj.GetName())
 	}
+	var forgotten []string
+	m.cfg.ForgetSecret = func(uid string) {
+		mu.Lock()
+		defer mu.Unlock()
+		forgotten = append(forgotten, uid)
+	}
 	podsGVR := schema.GroupVersionResource{Version: "v1", Resource: "pods"}
 	secretsGVR := schema.GroupVersionResource{Version: "v1", Resource: "secrets"}
-	events := make(chan any, 5)
+	events := make(chan any, 6)
 	events <- watch.Upsert{GVR: secretsGVR, Obj: pod("shop", "db")}
+	events <- watch.Delete{GVR: secretsGVR, UID: "db"}
 	events <- watch.Upsert{GVR: secretsGVR, Obj: pod("ignored-x", "db")}
 	events <- watch.Upsert{GVR: podsGVR, Obj: pod("shop", "web")}
 	events <- watch.Upsert{GVR: podsGVR, Obj: pod("ignored-x", "other")}
@@ -853,5 +860,8 @@ func TestObservePodAlsoWhenNotStored(t *testing.T) {
 	}
 	if len(secrets) != 1 || secrets[0] != "shop/db" {
 		t.Errorf("observed Secrets %v, want [shop/db]", secrets)
+	}
+	if len(forgotten) != 1 || forgotten[0] != "db" {
+		t.Errorf("forgotten Secrets %v, want [db]", forgotten)
 	}
 }

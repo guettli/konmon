@@ -33,16 +33,18 @@ type SecretData struct {
 	Ciphertext []byte
 }
 
-// AddSecretData stores d; a version stored already is kept.
-func (tx *Tx) AddSecretData(d *SecretData) error {
-	_, err := tx.tx.ExecContext(tx.ctx, `
+// AddSecretData stores d, false if that version is stored already (it is
+// kept).
+func (tx *Tx) AddSecretData(d *SecretData) (bool, error) {
+	res, err := tx.tx.ExecContext(tx.ctx, `
 		INSERT INTO secret_data (uid, namespace, name, resource_version, observed_at, ciphertext)
 		VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (uid, resource_version) DO NOTHING`,
 		d.UID, d.Namespace, d.Name, d.ResourceVersion, ms(d.ObservedAt), d.Ciphertext)
 	if err != nil {
-		return fmt.Errorf("add secret data: %w", err)
+		return false, fmt.Errorf("add secret data: %w", err)
 	}
-	return nil
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 
 // SecretDataHistory returns the stored versions of the data of the Secret

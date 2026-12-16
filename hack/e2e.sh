@@ -210,7 +210,7 @@ echo "--- the data of Secrets is stored, encrypted (--secrets-age-recipient)"
 for i in $(seq 1 30); do
   metrics=$(kubectl --context "$ctx" get --raw "/api/v1/namespaces/konmon/pods/$pod:8080/proxy/metrics")
   if grep -Eq '^konmon_secret_versions_stored_total [1-9]' <<<"$metrics" &&
-    grep -q '^konmon_secret_data_forbidden 0$' <<<"$metrics"; then
+    grep -q '^konmon_secret_data_forbidden_namespaces 0$' <<<"$metrics"; then
     grep '^konmon_secret' <<<"$metrics"
     break
   fi

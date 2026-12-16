@@ -128,7 +128,9 @@ loopback `--listen`.
 
 ## Secrets, encrypted
 
-By default konmon stores only the metadata of Secrets: the database and its backups hold no credentials. With
+By default konmon stores only the metadata of Secrets, without the annotations which hold a copy of the data
+(`kubectl.kubernetes.io/last-applied-configuration` and the like): the database and its backups hold no
+credentials of Secrets. With
 `--secrets-age-recipient age1pq1...` (repeatable, or `--secrets-age-recipients-file` with one per line) konmon also
 stores their data, encrypted with [age](https://age-encryption.org) to these public keys, so that "which key of
 which Secret changed at 03:00?" has an answer later:
@@ -139,16 +141,22 @@ konmon secrets-keygen -o konmon-secrets.key  # on your laptop; prints the public
 konmon run --secrets-age-recipient age1pq1...
 ```
 
-- The watch stays metadata-only. When it sees a new version of a Secret, konmon reads that Secret once (`get` on
-  `secrets`; the ClusterRole of deploy/ has it), encrypts its type and data, stores the ciphertext and drops the
-  plaintext. A version whose data did not change (only labels or annotations) is not stored again. Reads are rate
-  limited (20 per second). Without the permission konmon logs a warning and stores no data
-  (`konmon_secret_data_forbidden 1`; if it may not even list Secrets: `konmon_skipped_resource_type{resource="secrets"}`).
+- The watch stays metadata-only (with the flag the metadata of all Secrets is stored, also if no check needs it).
+  When it sees a new version of a Secret, konmon reads that Secret once (`get` on `secrets`; the ClusterRole of
+  deploy/ has it), encrypts its type and data, stores the ciphertext and keeps no reference to the plaintext (until
+  Go's garbage collector reuses the memory it is in the process's heap, like every response konmon reads). A version
+  whose data did not change (only labels or annotations) is not stored again. Reads are rate limited (20 per second):
+  at each start konmon reads every Secret once, 10000 Secrets take about 8 minutes (and are 10000 entries in the API
+  server's audit log). A read or write which fails is tried again 30 s, 1 and 1.5 minutes later, then that version is
+  given up (`konmon_secret_reads_failed_total`; the next change, or the next start, stores it). Where konmon may not
+  read the Secrets of a namespace it logs a warning, stores none of them and tries again every 10 minutes
+  (`konmon_secret_data_forbidden_namespaces`); if it may not even list Secrets:
+  `konmon_skipped_resource_type{resource="secrets"}`.
 - Not read: Helm release Secrets (`sh.helm.release.v1.*`, large, and their values often hold the secrets of other
   Secrets) and service account token Secrets (tokens which do not expire).
 - Change detection without being able to decrypt: konmon keeps, in memory only, an HMAC of each Secret's data with
   a random key of the running process; never a plain hash (it would allow guessing weak passwords). After a restart
-  each Secret is stored once more.
+  each Secret is read once more; a version stored already is not stored again.
 - Only post-quantum keys (`konmon secrets-keygen`, or `age-keygen -pq` of age 1.3 or newer): the data is kept for long, and ciphertext recorded
   today could be decrypted by a quantum computer later if it were encrypted to a classic X25519 key.
 - Each row is padded (to a power of two, at least 512 bytes), so its size tells little about the data. The row's
@@ -161,8 +169,8 @@ ciphertext. konmon run has only the public keys: neither it nor its web UI (`--w
 the identity (the private key) can read every stored version, including old values which were rotated away: keep it
 off the cluster and protect it (`age-keygen` output can itself be encrypted with a passphrase: `age -p`). Whoever
 can write the database can add or replace rows (the recipients are public): the history proves nothing against
-such an attacker. konmon's service account can read all Secrets anyway (it watches everything); with this flag it
-also does. Showing the data in `konmon web` with the identity follows in a next version.
+such an attacker. The ClusterRole of deploy/ allows konmon to read all Secrets anyway (without the flag it chooses to
+read only their metadata); with the flag it reads their data. Showing the data in `konmon web` with the identity follows in a next version.
 
 ## Monitoring konmon
 
@@ -177,7 +185,7 @@ A broken konmon cannot report that it is broken. `/metrics` (on `--listen`, Prom
 | `konmon_build_info{version}` | always 1 |
 | `konmon_stale_resource_type_since_timestamp_seconds{resource}` | one series per watched type whose list and watch calls have failed for more than 2 minutes, or whose first list has not finished after 2 minutes; the value is the time of the first failed call (or of the start) |
 | `konmon_skipped_resource_type{resource,reason}` | one series per type konmon does not watch because listing it failed at discovery (`Forbidden`, `NotFound`, `MethodNotAllowed`); tried again at every discovery |
-| `konmon_secret_versions_stored_total`, `konmon_secret_reads_failed_total`, `konmon_secret_data_forbidden` | with [`--secrets-age-recipient`](#secrets-encrypted): versions of the data of Secrets stored, versions given up, and 1 if konmon may not read Secrets |
+| `konmon_secret_versions_stored_total`, `konmon_secret_reads_failed_total`, `konmon_secret_data_forbidden_namespaces` | with [`--secrets-age-recipient`](#secrets-encrypted): versions of the data of Secrets stored, versions given up, namespaces where konmon may not read Secrets |
 
 Alert when konmon makes less than a third of the evaluations it should. The rate over 15 minutes also catches a konmon which evaluates once after each liveness restart and then stalls (about 0.1), which a check of the last timestamp misses. Sum per cluster: each pod is its own series, and after a rollout the old pod's series covers the start of the window. Expect it to fire about 20 minutes after konmon stopped evaluating normally (the old rate has to leave the window, then `for`). An evaluation which takes longer than the interval makes the next tick wait, so a konmon which needs 2 × `--eval-interval` per evaluation reads 0.5 and does not fire:
 

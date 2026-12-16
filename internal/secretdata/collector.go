@@ -23,9 +23,17 @@ import (
 // DefaultRate: Secrets read per second at most.
 const DefaultRate = 20
 
-// maxAttempts: reads of a Secret which fail (not NotFound, not Forbidden)
-// before konmon gives up on that version.
-const maxAttempts = 3
+// maxAttempts: reads or writes of a Secret version which fail (not
+// NotFound, not Forbidden) before konmon gives up on that version; they
+// are tried again after retryAfter times the attempts.
+const maxAttempts = 4
+
+var (
+	retryAfter = 30 * time.Second
+	// forbiddenPause: how long the Secrets of a namespace where reading
+	// them is forbidden wait before the next try (RBAC may be fixed).
+	forbiddenPause = 10 * time.Minute
+)
 
 // Skipped reports whether the data of a Secret is never stored: Helm
 // release Secrets (large; their values often hold secrets of other
@@ -58,43 +66,30 @@ type Collector struct {
 	pending map[string]pending
 	// lastRV: the resourceVersion last read of each Secret: a repeated
 	// event of the same version is not read again.
-	lastRV   map[string]string
-	wake     chan struct{}
-	disabled bool
-	tracker  Tracker
-	// stored and failed count the versions stored and the reads or writes
-	// given up, for /metrics.
+	lastRV map[string]string
+	// forbidden: namespaces where konmon may not read Secrets, until when
+	// it does not try again.
+	forbidden map[string]time.Time
+	wake      chan struct{}
+	tracker   Tracker
+	// stored and failed count the versions stored and the versions given
+	// up, for /metrics.
 	stored, failed atomic.Int64
-}
-
-// WriteMetrics writes the metrics of the collector (Prometheus text).
-func (c *Collector) WriteMetrics(w io.Writer) {
-	c.mu.Lock()
-	forbidden := 0
-	if c.disabled {
-		forbidden = 1
-	}
-	c.mu.Unlock()
-	_, _ = fmt.Fprintf(w, "# HELP konmon_secret_versions_stored_total Versions of the data of Secrets stored, encrypted "+
-		"(--secrets-age-recipient), since the start.\n# TYPE konmon_secret_versions_stored_total counter\n"+
-		"konmon_secret_versions_stored_total %d\n"+
-		"# HELP konmon_secret_reads_failed_total Versions of Secrets whose data could not be read or stored, since the start.\n"+
-		"# TYPE konmon_secret_reads_failed_total counter\nkonmon_secret_reads_failed_total %d\n"+
-		"# HELP konmon_secret_data_forbidden 1 if konmon may not read Secrets (get secrets): their data is not stored.\n"+
-		"# TYPE konmon_secret_data_forbidden gauge\nkonmon_secret_data_forbidden %d\n",
-		c.stored.Load(), c.failed.Load(), forbidden)
 }
 
 type pending struct {
 	namespace, name, resourceVersion string
 	attempts                         int
+	// notBefore: not read before (a retry, a forbidden namespace).
+	notBefore time.Time
 }
 
 func (c *Collector) init() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.pending == nil {
-		c.pending, c.lastRV, c.wake = map[string]pending{}, map[string]string{}, make(chan struct{}, 1)
+		c.pending, c.lastRV, c.forbidden = map[string]pending{}, map[string]string{}, map[string]time.Time{}
+		c.wake = make(chan struct{}, 1)
 	}
 }
 
@@ -105,6 +100,36 @@ func (c *Collector) now() time.Time {
 	return time.Now()
 }
 
+func (c *Collector) log() *slog.Logger {
+	if c.Log != nil {
+		return c.Log
+	}
+	return slog.Default()
+}
+
+// WriteMetrics writes the metrics of the collector (Prometheus text).
+func (c *Collector) WriteMetrics(w io.Writer) {
+	c.init()
+	now := c.now()
+	c.mu.Lock()
+	forbidden := 0
+	for _, until := range c.forbidden {
+		if now.Before(until) {
+			forbidden++
+		}
+	}
+	c.mu.Unlock()
+	_, _ = fmt.Fprintf(w, "# HELP konmon_secret_versions_stored_total Versions of the data of Secrets stored, encrypted "+
+		"(--secrets-age-recipient), since the start.\n# TYPE konmon_secret_versions_stored_total counter\n"+
+		"konmon_secret_versions_stored_total %d\n"+
+		"# HELP konmon_secret_reads_failed_total Versions of Secrets whose data could not be read or stored, since the start.\n"+
+		"# TYPE konmon_secret_reads_failed_total counter\nkonmon_secret_reads_failed_total %d\n"+
+		"# HELP konmon_secret_data_forbidden_namespaces Namespaces where konmon may not read Secrets (get secrets): "+
+		"their data is not stored; tried again every 10 minutes.\n"+
+		"# TYPE konmon_secret_data_forbidden_namespaces gauge\nkonmon_secret_data_forbidden_namespaces %d\n",
+		c.stored.Load(), c.failed.Load(), forbidden)
+}
+
 // Observe notes a Secret (its metadata) to be read; it does not block.
 func (c *Collector) Observe(obj *unstructured.Unstructured) {
 	if Skipped(obj) {
@@ -113,31 +138,55 @@ func (c *Collector) Observe(obj *unstructured.Unstructured) {
 	c.init()
 	uid, rv := string(obj.GetUID()), obj.GetResourceVersion()
 	c.mu.Lock()
-	if c.disabled || c.lastRV[uid] == rv {
+	if c.lastRV[uid] == rv {
 		c.mu.Unlock()
 		return
 	}
-	c.pending[uid] = pending{namespace: obj.GetNamespace(), name: obj.GetName(), resourceVersion: rv}
+	// In a forbidden namespace it waits for the next try.
+	c.pending[uid] = pending{
+		namespace: obj.GetNamespace(), name: obj.GetName(), resourceVersion: rv,
+		notBefore: c.forbidden[obj.GetNamespace()],
+	}
 	c.mu.Unlock()
+	c.signal()
+}
+
+// Delete forgets a deleted Secret.
+func (c *Collector) Delete(uid string) {
+	c.init()
+	c.mu.Lock()
+	delete(c.pending, uid)
+	delete(c.lastRV, uid)
+	c.mu.Unlock()
+	c.tracker.Forget(uid)
+}
+
+func (c *Collector) signal() {
 	select {
 	case c.wake <- struct{}{}:
 	default:
 	}
 }
 
-// next takes a Secret to read.
-func (c *Collector) next() (string, pending, bool) {
+// next takes a Secret which is due; else when the next one is (zero if
+// none waits).
+func (c *Collector) next(now time.Time) (string, pending, time.Time, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	var due time.Time
 	for uid, p := range c.pending {
-		delete(c.pending, uid)
-		return uid, p, true
+		if !p.notBefore.After(now) {
+			delete(c.pending, uid)
+			return uid, p, time.Time{}, true
+		}
+		if due.IsZero() || p.notBefore.Before(due) {
+			due = p.notBefore
+		}
 	}
-	return "", pending{}, false
+	return "", pending{}, due, false
 }
 
-// Run reads the noted Secrets until ctx is done. Without permission to
-// read Secrets it warns once and stops: Secrets stay metadata-only.
+// Run reads the noted Secrets until ctx is done.
 func (c *Collector) Run(ctx context.Context) error {
 	c.init()
 	rate := c.Rate
@@ -147,12 +196,24 @@ func (c *Collector) Run(ctx context.Context) error {
 	tick := time.NewTicker(time.Duration(float64(time.Second) / rate))
 	defer tick.Stop()
 	for {
-		uid, p, ok := c.next()
+		uid, p, due, ok := c.next(c.now())
 		if !ok {
+			var later <-chan time.Time
+			var t *time.Timer
+			if !due.IsZero() {
+				t = time.NewTimer(due.Sub(c.now()))
+				later = t.C
+			}
 			select {
 			case <-ctx.Done():
-				return nil
 			case <-c.wake:
+			case <-later:
+			}
+			if t != nil {
+				t.Stop()
+			}
+			if ctx.Err() != nil {
+				return nil
 			}
 			continue
 		}
@@ -161,81 +222,101 @@ func (c *Collector) Run(ctx context.Context) error {
 			return nil
 		case <-tick.C:
 		}
-		if forbidden := c.read(ctx, uid, p); forbidden {
-			c.mu.Lock()
-			c.disabled, c.pending = true, map[string]pending{}
-			c.mu.Unlock()
-			return nil
-		}
+		c.read(ctx, uid, p)
 	}
 }
 
-// read reads, seals and stores one Secret; true if konmon may not read
-// Secrets.
-func (c *Collector) read(ctx context.Context, uid string, p pending) (forbidden bool) {
-	log := c.Log
-	if log == nil {
-		log = slog.Default()
-	}
+// read reads, seals and stores one Secret.
+func (c *Collector) read(ctx context.Context, uid string, p pending) {
 	s, err := c.Client.Secrets(p.namespace).Get(ctx, p.name, metav1.GetOptions{})
 	switch {
 	case apierrors.IsNotFound(err):
-		c.tracker.Forget(uid)
-		return false
+		c.Delete(uid)
+		return
 	case apierrors.IsForbidden(err):
-		log.Warn("--secrets-age-recipient: konmon may not read Secrets (get secrets): their data is not stored",
-			"namespace", p.namespace, "error", err)
-		return true
-	case err != nil:
-		if ctx.Err() == nil && p.attempts+1 < maxAttempts {
-			p.attempts++
-			c.retry(uid, p)
-		} else {
-			c.failed.Add(1)
-			log.Warn("reading a Secret failed, its data is not stored", "namespace", p.namespace, "name", p.name,
-				"error", err)
+		until := c.now().Add(forbiddenPause)
+		c.mu.Lock()
+		_, known := c.forbidden[p.namespace]
+		c.forbidden[p.namespace] = until
+		// The others of the namespace wait too.
+		for u, q := range c.pending {
+			if q.namespace == p.namespace {
+				q.notBefore = until
+				c.pending[u] = q
+			}
 		}
-		return false
+		p.notBefore = until
+		if _, ok := c.pending[uid]; !ok {
+			c.pending[uid] = p
+		}
+		c.mu.Unlock()
+		if !known {
+			c.log().Warn("--secrets-age-recipient: konmon may not read the Secrets of a namespace (get secrets): "+
+				"their data is not stored; trying again every 10 minutes", "namespace", p.namespace, "error", err)
+		}
+		return
+	case err != nil:
+		c.retry(ctx, uid, p, err)
+		return
 	}
+	c.mu.Lock()
+	delete(c.forbidden, p.namespace)
+	c.mu.Unlock()
 	// Another Secret of that name (deleted and created again): its own
 	// event follows.
 	if string(s.UID) != uid || skippedType(s.Type) {
-		return false
+		return
+	}
+	changed := c.tracker.Changed(uid, string(s.Type), s.Data)
+	if !changed {
+		c.mu.Lock()
+		c.lastRV[uid] = s.ResourceVersion
+		c.mu.Unlock()
+		return
+	}
+	sealed, err := Seal(&Plain{UID: uid, ResourceVersion: s.ResourceVersion, Type: string(s.Type), Data: s.Data},
+		c.Recipients)
+	// Not needed any more (the garbage collector frees it later).
+	s.Data, s.StringData = nil, nil
+	inserted := false
+	if err == nil {
+		err = c.Store.Update(ctx, func(tx *store.Tx) error {
+			var err error
+			inserted, err = tx.AddSecretData(&store.SecretData{
+				UID: uid, Namespace: s.Namespace, Name: s.Name, ResourceVersion: s.ResourceVersion,
+				ObservedAt: c.now(), Ciphertext: sealed,
+			})
+			return err
+		})
+	}
+	if err != nil {
+		// Not stored: read again later.
+		c.tracker.Forget(uid)
+		c.retry(ctx, uid, p, err)
+		return
 	}
 	c.mu.Lock()
 	c.lastRV[uid] = s.ResourceVersion
 	c.mu.Unlock()
-	if !c.tracker.Changed(uid, string(s.Type), s.Data) {
-		return false
-	}
-	sealed, err := Seal(&Plain{UID: uid, ResourceVersion: s.ResourceVersion, Type: string(s.Type), Data: s.Data},
-		c.Recipients)
-	// The data is not needed any more.
-	s.Data, s.StringData = nil, nil
-	if err == nil {
-		err = c.Store.Update(ctx, func(tx *store.Tx) error {
-			return tx.AddSecretData(&store.SecretData{
-				UID: uid, Namespace: s.Namespace, Name: s.Name, ResourceVersion: s.ResourceVersion,
-				ObservedAt: c.now(), Ciphertext: sealed,
-			})
-		})
-	}
-	if err == nil {
+	if inserted {
 		c.stored.Add(1)
-	} else {
-		c.failed.Add(1)
-		// Not stored: the next event reads it again.
-		c.tracker.Forget(uid)
-		c.mu.Lock()
-		delete(c.lastRV, uid)
-		c.mu.Unlock()
-		log.Warn("storing the data of a Secret failed", "namespace", s.Namespace, "name", s.Name, "error", err)
 	}
-	return false
 }
 
-// retry notes p again, unless a newer event noted the Secret meanwhile.
-func (c *Collector) retry(uid string, p pending) {
+// retry notes p again for a later try, unless a newer event noted the
+// Secret meanwhile; after maxAttempts it gives up on that version.
+func (c *Collector) retry(ctx context.Context, uid string, p pending, err error) {
+	p.attempts++
+	if ctx.Err() != nil {
+		return
+	}
+	if p.attempts >= maxAttempts {
+		c.failed.Add(1)
+		c.log().Warn("reading or storing the data of a Secret failed, this version is not stored", "namespace", p.namespace,
+			"name", p.name, "error", err)
+		return
+	}
+	p.notBefore = c.now().Add(time.Duration(p.attempts) * retryAfter)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if _, ok := c.pending[uid]; !ok {

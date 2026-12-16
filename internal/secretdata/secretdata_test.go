@@ -3,6 +3,7 @@ package secretdata
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -190,7 +191,7 @@ func TestCollector(t *testing.T) {
 	var metrics strings.Builder
 	c.WriteMetrics(&metrics)
 	if !strings.Contains(metrics.String(), "konmon_secret_versions_stored_total 2\n") ||
-		!strings.Contains(metrics.String(), "konmon_secret_data_forbidden 0\n") {
+		!strings.Contains(metrics.String(), "konmon_secret_data_forbidden_namespaces 0\n") {
 		t.Errorf("metrics:\n%s", metrics.String())
 	}
 	_ = st.Close()
@@ -207,39 +208,81 @@ func TestCollector(t *testing.T) {
 	}
 }
 
-func TestCollectorForbidden(t *testing.T) {
-	ctx := context.Background()
+func TestCollectorForbiddenAndRetry(t *testing.T) {
+	oldPause, oldRetry := forbiddenPause, retryAfter
+	forbiddenPause, retryAfter = 50*time.Millisecond, 20*time.Millisecond
+	t.Cleanup(func() { forbiddenPause, retryAfter = oldPause, oldRetry })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "konmon.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = st.Close() }()
-	client := fake.NewClientset()
-	client.PrependReactor("get", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) {
-		return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "secrets"}, "db", nil)
+	db := secret("db", corev1.SecretTypeOpaque, map[string][]byte{"password": []byte("x")}, nil)
+	other := secret("other", corev1.SecretTypeOpaque, map[string][]byte{"password": []byte("y")}, nil)
+	other.Namespace = "team"
+	client := fake.NewClientset(db, other)
+	// shop: forbidden at first (RBAC fixed later); team: a passing error.
+	var shopCalls, teamCalls atomic.Int32
+	client.PrependReactor("get", "secrets", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		switch a.GetNamespace() {
+		case "shop":
+			if shopCalls.Add(1) == 1 {
+				return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "secrets"}, "db", nil)
+			}
+		case "team":
+			if teamCalls.Add(1) == 1 {
+				return true, nil, apierrors.NewInternalError(errors.New("etcd hiccup"))
+			}
+		}
+		return false, nil, nil
 	})
 	c := &Collector{Client: client.CoreV1(), Store: st, Recipients: []age.Recipient{identity(t).Recipient()}, Rate: 1000}
-	c.Observe(meta(secret("db", corev1.SecretTypeOpaque, nil, nil)))
+	c.Observe(meta(db))
+	c.Observe(meta(other))
 	done := make(chan error)
 	go func() { done <- c.Run(ctx) }()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
+	for _, uid := range []string{"uid-db", "uid-other"} {
+		if rows := waitRows(t, st, uid, 1); len(rows) != 1 {
+			t.Errorf("%s: %d rows", uid, len(rows))
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("Run did not stop")
+	}
+	if shopCalls.Load() != 2 || teamCalls.Load() != 2 {
+		t.Errorf("reads: shop %d, team %d", shopCalls.Load(), teamCalls.Load())
 	}
 	var metrics strings.Builder
 	c.WriteMetrics(&metrics)
-	if !strings.Contains(metrics.String(), "konmon_secret_data_forbidden 1\n") {
+	if !strings.Contains(metrics.String(), "konmon_secret_data_forbidden_namespaces 0\n") ||
+		!strings.Contains(metrics.String(), "konmon_secret_versions_stored_total 2\n") {
 		t.Errorf("metrics:\n%s", metrics.String())
 	}
-	// Later Secrets are not noted any more.
-	c.Observe(meta(secret("other", corev1.SecretTypeOpaque, nil, nil)))
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if len(c.pending) != 0 {
-		t.Errorf("pending: %v", c.pending)
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	// After a restart: read again, not stored again, not counted.
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	defer cancel2()
+	again := &Collector{Client: client.CoreV1(), Store: st, Recipients: c.Recipients, Rate: 1000}
+	go func() { done <- again.Run(ctx2) }()
+	again.Observe(meta(db))
+	for deadline := time.Now().Add(5 * time.Second); shopCalls.Load() < 3 && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond)
+	cancel2()
+	<-done
+	metrics.Reset()
+	again.WriteMetrics(&metrics)
+	if rows := waitRows(t, st, "uid-db", 1); len(rows) != 1 || !strings.Contains(metrics.String(), "konmon_secret_versions_stored_total 0\n") {
+		t.Errorf("restart: %d rows, metrics:\n%s", len(rows), metrics.String())
+	}
+	// A deleted Secret is forgotten.
+	again.Delete("uid-db")
+	again.mu.Lock()
+	defer again.mu.Unlock()
+	if _, ok := again.lastRV["uid-db"]; ok {
+		t.Error("lastRV of a deleted Secret kept")
 	}
 }

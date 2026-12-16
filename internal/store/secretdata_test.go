@@ -25,7 +25,7 @@ func TestSecretDataPrune(t *testing.T) {
 				return err
 			}
 			for i, rv := range []string{"1", "2"} {
-				if err := tx.AddSecretData(&SecretData{
+				if _, err := tx.AddSecretData(&SecretData{
 					UID: uid, Namespace: "ns", Name: uid, ResourceVersion: rv,
 					ObservedAt: t0.Add(time.Duration(i) * time.Hour), Ciphertext: []byte("x"),
 				}); err != nil {

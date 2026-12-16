@@ -489,13 +489,14 @@ func run(ctx context.Context) error {
 	}
 	var secretData *secretdata.Collector
 	var observeSecret func(*unstructured.Unstructured)
+	var forgetSecret func(string)
 	if len(recipients) > 0 {
 		core, err := corev1client.NewForConfig(config)
 		if err != nil {
 			return err
 		}
 		secretData = &secretdata.Collector{Client: core, Store: st, Recipients: recipients, Log: log}
-		observeSecret = secretData.Observe
+		observeSecret, forgetSecret = secretData.Observe, secretData.Delete
 	}
 	mon := monitor.New(monitor.Config{
 		Checks:            engine,
@@ -503,7 +504,7 @@ func run(ctx context.Context) error {
 		Escalate:          ignore.escalated,
 		Namespaces:        runOpts.namespaces,
 		ExcludeNamespaces: runOpts.checks.excludeNamespaces,
-		StoreType:         storeType(engine),
+		StoreType:         storeTypeWith(engine, len(recipients) > 0),
 		HistoryWindow:     runOpts.historyWindow,
 		VolumeStats:       volumeStatsFunc(volumes, volHistory),
 		NodeDisks:         nodeDisksFunc(volumes),
@@ -520,6 +521,7 @@ func run(ctx context.Context) error {
 		Retention:      runOpts.retention,
 		ObservePod:     observePod,
 		ObserveSecret:  observeSecret,
+		ForgetSecret:   forgetSecret,
 		Log:            log,
 	}, st, watcher, notifier)
 
