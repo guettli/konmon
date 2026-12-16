@@ -4,12 +4,16 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"filippo.io/age"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
+	"github.com/guettli/konmon/internal/store"
 	"github.com/guettli/konmon/internal/watch"
 )
 
@@ -162,3 +166,96 @@ func (f fakeContainers) Err() error { return f.err }
 type fakeVolumes map[string]error
 
 func (f fakeVolumes) Failed() map[string]error { return f }
+
+func TestListenWebLoopbackOnly(t *testing.T) {
+	old := dbPath
+	t.Cleanup(func() { dbPath = old })
+	dbPath = filepath.Join(t.TempDir(), "konmon.db")
+	st, err := store.Open(t.Context(), dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	if _, _, err := listenWeb(t.Context(), "0.0.0.0:0"); err == nil || !strings.Contains(err.Error(), "loopback") {
+		t.Errorf("0.0.0.0: %v", err)
+	}
+	ln, web, err := listenWeb(t.Context(), "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = ln.Close()
+	_ = web.Close()
+}
+
+func TestSecretsRecipients(t *testing.T) {
+	id, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := id.Recipient().String()
+	if r, err := secretsRecipients(nil, ""); err != nil || r != nil {
+		t.Errorf("none: %v %v", r, err)
+	}
+	if r, err := secretsRecipients([]string{pub}, ""); err != nil || len(r) != 1 {
+		t.Errorf("one: %v %v", r, err)
+	}
+	file := filepath.Join(t.TempDir(), "recipients.txt")
+	if err := os.WriteFile(file, []byte("# team\n"+pub+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := secretsRecipients([]string{pub}, file); err != nil || len(r) != 2 {
+		t.Errorf("flag and file: %v %v", r, err)
+	}
+	// A private key given by mistake: refused, without echoing it.
+	classic, err := age.GenerateX25519Identity() //nolint:staticcheck // a classic key, refused
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{id.String(), "age1pq1nonsense", classic.Recipient().String()} {
+		_, err := secretsRecipients([]string{bad}, "")
+		if err == nil || strings.Contains(err.Error(), id.String()) {
+			t.Errorf("%.12s...: %v", bad, err)
+		}
+	}
+	if err := os.WriteFile(file, []byte(id.String()+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := secretsRecipients(nil, file); err == nil || strings.Contains(err.Error(), id.String()) {
+		t.Errorf("identity in the file: %v", err)
+	}
+}
+
+func TestSecretsKeygen(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "secrets.key")
+	secretsKeygenOut = file
+	t.Cleanup(func() { secretsKeygenOut = "" })
+	var out strings.Builder
+	secretsKeygenCmd.SetOut(&out)
+	if err := secretsKeygenCmd.RunE(secretsKeygenCmd, nil); err != nil {
+		t.Fatal(err)
+	}
+	pub := strings.TrimSpace(out.String())
+	if _, err := secretsRecipients([]string{pub}, ""); err != nil {
+		t.Errorf("public key %q: %v", pub, err)
+	}
+	if strings.Contains(out.String(), "AGE-SECRET-KEY") {
+		t.Error("private key printed")
+	}
+	st, err := os.Stat(file)
+	if err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("file: %v %v", st, err)
+	}
+	f, err := os.Open(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	ids, err := age.ParseIdentities(f)
+	if err != nil || len(ids) != 1 {
+		t.Errorf("identities: %v %v", ids, err)
+	}
+	// Not overwritten.
+	if err := secretsKeygenCmd.RunE(secretsKeygenCmd, nil); err == nil {
+		t.Error("overwrote the key")
+	}
+}

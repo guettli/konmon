@@ -89,7 +89,7 @@ type entry struct {
 //
 // A finding about the whole Pod (no container, e.g. a failed Job Pod from
 // the conditions check) gets the logs of the container which failed, see
-// pickContainer. An error is not hidden: it is logged and becomes the annotation,
+// PickContainer. An error is not hidden: it is logged and becomes the annotation,
 // "konmon: could not fetch logs: <error>".
 func (p *Fetcher) Logs(ctx context.Context, f *checks.Finding, now time.Time) (logs string, ok bool) {
 	if f.GVR.Group != "" || f.GVR.Resource != "pods" || f.Name == "" {
@@ -108,7 +108,7 @@ func (p *Fetcher) Logs(ctx context.Context, f *checks.Finding, now time.Time) (l
 	}
 	container := f.Container
 	if container == "" {
-		container = pickContainer(pod)
+		container = PickContainer(pod)
 		if container == "" {
 			return "", false
 		}
@@ -200,20 +200,24 @@ func (p *Fetcher) pod(ctx context.Context, namespace, name string) (*corev1.Pod,
 // fetch returns the logs; cut: only the end was kept.
 func (p *Fetcher) fetch(ctx context.Context, namespace, pod, container string, previous bool) (logs string, cut bool, err error) {
 	lines := int64(p.lines())
-	stream, err := p.Client.Pods(namespace).GetLogs(pod, &corev1.PodLogOptions{
-		Container: container,
-		Previous:  previous,
-		TailLines: &lines,
-	}).Stream(ctx)
+	return Tail(ctx, p.Client, namespace, pod, &corev1.PodLogOptions{Container: container, Previous: previous, TailLines: &lines}, p.maxBytes())
+}
+
+// Tail returns the logs of a container which opts select (TailLines: the
+// last lines), at least the last maxBytes of them; cut: only the end was
+// kept (pass logs and cut to Truncate).
+func Tail(ctx context.Context, client corev1client.PodsGetter, namespace, pod string, opts *corev1.PodLogOptions, maxBytes int,
+) (logs string, cut bool, err error) {
+	stream, err := client.Pods(namespace).GetLogs(pod, opts).Stream(ctx)
 	if err != nil {
-		return "", false, fmt.Errorf("logs of %s/%s container %s (previous=%t): %w", namespace, pod, container, previous, err)
+		return "", false, fmt.Errorf("logs of %s/%s container %s (previous=%t): %w", namespace, pod, opts.Container, opts.Previous, err)
 	}
 	defer func() { _ = stream.Close() }()
 	// tailLines bounds the size, but one line can be huge: keep only the
 	// end while reading.
-	t := &tail{max: p.maxBytes()}
+	t := &tail{max: maxBytes}
 	if _, err := io.Copy(t, stream); err != nil {
-		return "", false, fmt.Errorf("read logs of %s/%s container %s: %w", namespace, pod, container, err)
+		return "", false, fmt.Errorf("read logs of %s/%s container %s: %w", namespace, pod, opts.Container, err)
 	}
 	return string(t.buf), t.truncated, nil
 }
@@ -255,11 +259,11 @@ func Truncate(logs string, maxBytes int, cut bool) string {
 	return strings.ToValidUTF8(logs, "�")
 }
 
-// pickContainer chooses the container of a finding about the whole Pod: the
+// PickContainer chooses the container of a finding about the whole Pod: the
 // first container (init containers first, they run first) whose current or
 // previous instance terminated with a non-zero exit code; if none failed and
 // the Pod has a single container, that one. "" if there is no clear choice.
-func pickContainer(pod *corev1.Pod) string {
+func PickContainer(pod *corev1.Pod) string {
 	for _, list := range [][]corev1.ContainerStatus{pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses} {
 		for i := range list {
 			if failed(list[i].State.Terminated) || failed(list[i].LastTerminationState.Terminated) {

@@ -256,6 +256,13 @@ declare module "konmon" {
     /** Whether a resource type is available (e.g. an optional CRD). */
     has(resource: string): boolean;
     /**
+     * Whether konmon looks into the objects of a namespace: false for one
+     * left out with --namespace or --exclude-namespace. Listing such a
+     * namespace finds nothing, so a check which reads other namespaces
+     * than the one of its object asks first.
+     */
+    coversNamespace(namespace: string): boolean;
+    /**
      * The resource types of the cluster the check may read, sorted, as
      * "resource.group" ("pods" for the core group): e.g. to tell which
      * operators are installed. Includes types whose objects are not synced
@@ -301,13 +308,13 @@ declare module "konmon" {
     /**
      * The pod template of a Pod or a workload (resource is
      * ctx.resource.resource: pods, deployments, statefulsets, daemonsets,
-     * replicasets, replicationcontrollers, jobs, cronjobs), with the label
-     * selectors of its pod affinity, pod
-     * anti-affinity and topology spread constraints which select Pods of
-     * its own namespace; null for other objects. Selectors of other
-     * namespaces (namespaces, namespaceSelector), with labels a controller
-     * adds (pod-template-hash, job-name, ...), empty or invalid ones are
-     * left out. The rules are those of kubenorm (package podselector).
+     * replicasets, replicationcontrollers, jobs, cronjobs, rollouts of
+     * Argo Rollouts), with the label selectors of its pod affinity, pod
+     * anti-affinity and topology spread constraints, and the namespaces
+     * they select; null for other objects. Selectors with labels a
+     * controller adds (pod-template-hash, job-name, ...), empty or invalid
+     * ones are left out. The rules are those of kubenorm (package
+     * podselector).
      */
     podSelectors(obj: KubeObject, resource: string): PodSelectors | null;
     /**
@@ -393,12 +400,28 @@ declare module "konmon" {
     /** Path of the pod template in the object: "" for a Pod, "spec.template", ... */
     readonly path: string;
     readonly labels: Readonly<Record<string, string>>;
+    /**
+     * The label sets its Pods can have: labels, and for an Argo Rollout
+     * also labels with those of its canary, stable, active or preview
+     * metadata.
+     */
+    readonly labelSets: readonly Readonly<Record<string, string>>[];
     readonly selectors: readonly {
       /** e.g. "spec.template.spec.topologySpreadConstraints[0].labelSelector" */
       readonly path: string;
       readonly labelSelector: LabelSelector;
       /** The selector as text: "app=web,tier in (a,b)". */
       readonly selector: string;
+      /**
+       * The namespaces of the selected Pods: the term's namespaces, or the
+       * one of the object if it has neither namespaces nor a
+       * namespaceSelector.
+       */
+      readonly namespaces: readonly string[];
+      /** Selects further namespaces by their labels ({} all); null if not set. */
+      readonly namespaceSelector: LabelSelector | null;
+      /** Whether it selects only Pods of the object's own namespace. */
+      readonly ownNamespaceOnly: boolean;
     }[];
   }
 

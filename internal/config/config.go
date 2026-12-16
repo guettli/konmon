@@ -66,6 +66,21 @@ type IgnoreRule struct {
 	until   time.Time      `yaml:"-"` // exclusive end
 }
 
+// GlobQuote escapes the glob characters of a value, so a rule matches it
+// exactly (a key of an own check may contain "*" or "[").
+func GlobQuote(s string) string {
+	return globSpecial.ReplaceAllString(s, `\$0`)
+}
+
+var globSpecial = regexp.MustCompile(`[*?\[\\]`)
+
+// ConditionMessage is a message rule which matches the findings of the
+// conditions check with this condition status and reason: their message
+// starts with it.
+func ConditionMessage(condition, status, reason string) string {
+	return "^" + regexp.QuoteMeta(fmt.Sprintf("Condition %s=%s %s ", condition, status, reason))
+}
+
 // Load reads and merges config files. No paths: an empty config.
 func Load(paths []string) (*Config, error) {
 	cfg := &Config{}

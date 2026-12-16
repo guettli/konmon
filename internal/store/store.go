@@ -12,11 +12,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	_ "modernc.org/sqlite" // database/sql driver "sqlite"
 
@@ -143,6 +146,12 @@ CREATE TABLE IF NOT EXISTS volume_usage (
 CREATE INDEX IF NOT EXISTS volume_usage_by_bucket ON volume_usage(bucket);
 `
 
+// objectsByNamespaceSQL indexes the objects by namespace and the deleted
+// ones by time, for 'konmon web'.
+// Added without a schema version bump, like usage.
+const objectsByNamespaceSQL = `CREATE INDEX IF NOT EXISTS objects_by_namespace ON objects(namespace, name);
+CREATE INDEX IF NOT EXISTS objects_by_deleted ON objects(deleted_at) WHERE deleted_at IS NOT NULL;`
+
 // nodeBootsSQL is the node_boots table: every boot ID (status.nodeInfo.bootID)
 // konmon saw of a Node (by uid), when it saw it first, and whether it was a
 // reboot (the Node had another boot ID before; not for the first boot
@@ -230,6 +239,18 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	if _, err := db.ExecContext(ctx, nodeBootsSQL); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("%s: create node_boots table: %w", path, err)
+	}
+	if err := createCrashLogs(ctx, db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("%s: create crash_logs table: %w", path, err)
+	}
+	if _, err := db.ExecContext(ctx, secretDataSQL); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("%s: create secret_data table: %w", path, err)
+	}
+	if _, err := db.ExecContext(ctx, objectsByNamespaceSQL); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("%s: create index of objects by namespace: %w", path, err)
 	}
 	if err := s.purgeCredentials(ctx); err != nil {
 		_ = db.Close()
@@ -355,6 +376,18 @@ func (s *Store) purgeCredentials(ctx context.Context) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// OpenLive opens the database of a running konmon run read-only, with at
+// most maxConns connections. Unlike OpenExisting it never falls back to
+// immutable, which would read a changing file without locks.
+func OpenLive(ctx context.Context, path string, maxConns int) (*Store, error) {
+	s, err := openReadOnly(ctx, path, "mode=ro")
+	if err != nil {
+		return nil, err
+	}
+	s.db.SetMaxOpenConns(maxConns)
+	return s, nil
 }
 
 // Close closes the database.
@@ -753,6 +786,8 @@ func (tx *Tx) Prune(before time.Time) (int64, error) {
 		"DELETE FROM usage WHERE bucket < ?",
 		"DELETE FROM volume_usage WHERE bucket < ?",
 		"DELETE FROM node_boots WHERE first_seen < ?",
+		"DELETE FROM crash_logs WHERE fetched_at < ?",
+		pruneSealedSQL,
 	} {
 		res, err := tx.tx.ExecContext(tx.ctx, q, ms(before))
 		if err != nil {
@@ -826,20 +861,7 @@ func (s *Store) FindObjects(ctx context.Context, resource, group, namespace, nam
 	if err != nil {
 		return nil, fmt.Errorf("find objects: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
-	var result []ObjectRow
-	for rows.Next() {
-		var r ObjectRow
-		var first, updated int64
-		var deleted sql.NullInt64
-		if err := rows.Scan(&r.UID, &r.GVR.Group, &r.GVR.Version, &r.GVR.Resource, &r.Kind, &r.Namespace, &r.Name,
-			&first, &updated, &deleted); err != nil {
-			return nil, err
-		}
-		r.FirstSeen, r.UpdatedAt, r.DeletedAt = fromMS(first), fromMS(updated), fromNullMS(deleted)
-		result = append(result, r)
-	}
-	return result, rows.Err()
+	return scanObjectRows(rows)
 }
 
 // ConditionHistorySince returns the condition changes of all objects after
@@ -896,6 +918,26 @@ type HistoryRow struct {
 }
 
 // ConditionHistory returns the condition changes of one object after since.
+// CurrentConditions returns the conditions an object has now (the
+// conditions table: not pruned like the history).
+func (s *Store) CurrentConditions(ctx context.Context, uid string) ([]Condition, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT type, status, reason, message, last_transition_time
+		FROM conditions WHERE uid = ? ORDER BY type`, uid)
+	if err != nil {
+		return nil, fmt.Errorf("read conditions of %s: %w", uid, err)
+	}
+	defer func() { _ = rows.Close() }()
+	var result []Condition
+	for rows.Next() {
+		var c Condition
+		if err := rows.Scan(&c.Type, &c.Status, &c.Reason, &c.Message, &c.LastTransitionTime); err != nil {
+			return nil, err
+		}
+		result = append(result, c)
+	}
+	return result, rows.Err()
+}
+
 func (s *Store) ConditionHistory(ctx context.Context, uid string, since time.Time) ([]HistoryRow, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT observed_at, change, type, status, reason, message, last_transition_time
@@ -928,10 +970,26 @@ type Revision struct {
 func (s *Store) Revisions(ctx context.Context, uid string, since time.Time) ([]Revision, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT resource_version, observed_at, object_gz FROM revisions
-		WHERE uid = ? AND observed_at >= ? ORDER BY observed_at`, uid, ms(since))
+		WHERE uid = ? AND observed_at >= ? ORDER BY observed_at, rowid`, uid, ms(since))
 	if err != nil {
 		return nil, fmt.Errorf("read revisions of %s: %w", uid, err)
 	}
+	return scanRevisions(rows, uid)
+}
+
+// LatestRevisions returns the newest limit revisions of one object with
+// their content, newest first.
+func (s *Store) LatestRevisions(ctx context.Context, uid string, limit int) ([]Revision, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT resource_version, observed_at, object_gz FROM revisions
+		WHERE uid = ? ORDER BY observed_at DESC, rowid DESC LIMIT ?`, uid, limit)
+	if err != nil {
+		return nil, fmt.Errorf("read revisions of %s: %w", uid, err)
+	}
+	return scanRevisions(rows, uid)
+}
+
+func scanRevisions(rows *sql.Rows, uid string) ([]Revision, error) {
 	defer func() { _ = rows.Close() }()
 	var result []Revision
 	for rows.Next() {
@@ -942,6 +1000,7 @@ func (s *Store) Revisions(ctx context.Context, uid string, since time.Time) ([]R
 			return nil, err
 		}
 		r.ObservedAt = fromMS(observed)
+		var err error
 		if r.Object, err = gunzipBytes(gz); err != nil {
 			return nil, fmt.Errorf("decompress revision %s of %s: %w", r.ResourceVersion, uid, err)
 		}
@@ -1073,8 +1132,18 @@ func nullUint(v *uint64) any {
 // VolumeUsage returns the samples of the volumes since then, oldest first.
 // A database without the table (written by an older konmon) has none.
 func (s *Store) VolumeUsage(ctx context.Context, since time.Time) ([]VolumeSample, error) {
+	return s.volumeUsage(ctx, "bucket >= ?", ms(since))
+}
+
+// VolumeUsageOf is VolumeUsage of one PVC (by its primary key).
+func (s *Store) VolumeUsageOf(ctx context.Context, namespace, pvc string, since time.Time) ([]VolumeSample, error) {
+	return s.volumeUsage(ctx, "namespace = ? AND pvc = ? AND bucket >= ?", namespace, pvc, ms(since))
+}
+
+func (s *Store) volumeUsage(ctx context.Context, cond string, args ...any) ([]VolumeSample, error) {
+	//nolint:gosec // cond is a constant of the callers, the values are bound
 	rows, err := s.db.QueryContext(ctx, `SELECT bucket, namespace, pvc, uid, at, node, used_bytes, available_bytes, capacity_bytes,
-		inodes, inodes_used, inodes_free FROM volume_usage WHERE bucket >= ? ORDER BY bucket`, ms(since))
+		inodes, inodes_used, inodes_free FROM volume_usage WHERE `+cond+` ORDER BY bucket`, args...)
 	if err != nil {
 		if strings.Contains(err.Error(), "no such table") {
 			return nil, nil
@@ -1127,17 +1196,8 @@ func (s *Store) NewestVolumeSample(ctx context.Context) (time.Time, error) {
 
 // ObjectJSON returns the stored JSON of the live object, or nil.
 func (s *Store) ObjectJSON(ctx context.Context, gr schema.GroupResource, namespace, name string) ([]byte, error) {
-	var raw string
-	err := s.db.QueryRowContext(ctx, `SELECT object FROM objects
-		WHERE resource = ? AND namespace = ? AND name = ? AND api_group = ? AND deleted_at IS NULL
-		ORDER BY updated_at DESC LIMIT 1`, gr.Resource, namespace, name, gr.Group).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("read object: %w", err)
-	}
-	return []byte(raw), nil
+	_, data, err := s.LiveObject(ctx, gr, namespace, name)
+	return data, err
 }
 
 // decodeFinding decodes a stored finding. A finding stored before konmon
@@ -1203,4 +1263,890 @@ func (s *Store) NodeBoots(ctx context.Context) (map[string][]NodeBoot, error) {
 		result[b.NodeUID] = append(result[b.NodeUID], b)
 	}
 	return result, rows.Err()
+}
+
+// FindingsSince returns the findings which are open, or were open at or
+// after since (resolved since then), ordered by first_seen.
+// FindingsOpenedSince returns the findings first seen at or after since,
+// open or resolved.
+func (s *Store) FindingsOpenedSince(ctx context.Context, since time.Time) ([]FindingRow, error) {
+	rows, err := s.db.QueryContext(ctx, findingSelect+" WHERE first_seen >= ? ORDER BY first_seen, id", ms(since))
+	if err != nil {
+		return nil, fmt.Errorf("read findings: %w", err)
+	}
+	return scanFindings(rows)
+}
+
+func (s *Store) FindingsSince(ctx context.Context, since time.Time) ([]FindingRow, error) {
+	rows, err := s.db.QueryContext(ctx, findingSelect+
+		" WHERE resolved_at IS NULL OR resolved_at >= ? ORDER BY first_seen, id", ms(since))
+	if err != nil {
+		return nil, fmt.Errorf("read findings: %w", err)
+	}
+	return scanFindings(rows)
+}
+
+// Oldest returns when konmon first saw an object: the start of the data
+// (zero for an empty database).
+func (s *Store) Oldest(ctx context.Context) (time.Time, error) {
+	var v sql.NullInt64
+	if err := s.db.QueryRowContext(ctx, "SELECT min(first_seen) FROM objects").Scan(&v); err != nil {
+		return time.Time{}, fmt.Errorf("read the oldest object: %w", err)
+	}
+	return fromNullMS(v), nil
+}
+
+// ObjectQuery selects stored objects, see ListObjects. Empty fields match
+// everything.
+type ObjectQuery struct {
+	Group, Resource, Namespace string
+	// Search: each word is a substring of the name, namespace or kind
+	// (case-insensitive).
+	Search string
+	// Deleted also returns deleted objects.
+	Deleted bool
+	// Labels: only objects whose labels match; nil: all.
+	Labels labels.Selector
+	// Contains: only objects whose stored JSON contains the text (case
+	// sensitive): a name, an image, an IP. It reads the JSON of every
+	// candidate.
+	Contains string
+	// Sort is one of name, namespace, resource, first_seen, updated_at,
+	// deleted_at, or match (with Search: the name equal to its last word
+	// first, then names starting with it, then short names); "" sorts by
+	// resource, namespace and name.
+	Sort string
+	Desc bool
+	// Limit is the maximum number of rows; 0 means 1000.
+	Limit int
+}
+
+// MaxObjectCount caps the count of ListObjects: counting more would scan
+// the whole table for each keystroke of a search.
+const MaxObjectCount = 100000
+
+var objectSorts = map[string]string{
+	"name":       "name",
+	"namespace":  "namespace",
+	"resource":   "resource",
+	"first_seen": "first_seen",
+	"updated_at": "updated_at",
+	"deleted_at": "deleted_at",
+}
+
+// ListObjects returns the stored objects without content, and the number
+// of matching objects (which may be more than the rows returned; at most
+// MaxObjectCount+1).
+func (s *Store) ListObjects(ctx context.Context, q ObjectQuery) ([]ObjectRow, int, error) {
+	where := []string{"1=1"}
+	var args []any
+	if q.Group != "" || q.Resource != "" {
+		where = append(where, "api_group = ? AND resource = ?")
+		args = append(args, q.Group, q.Resource)
+	}
+	if q.Namespace != "" {
+		where = append(where, "namespace = ?")
+		args = append(args, q.Namespace)
+	}
+	for _, word := range strings.Fields(strings.ToLower(q.Search)) {
+		where = append(where, `(instr(lower(name), ?) > 0 OR instr(lower(namespace), ?) > 0 OR instr(lower(kind), ?) > 0)`)
+		args = append(args, word, word, word)
+	}
+	if !q.Deleted {
+		where = append(where, "deleted_at IS NULL")
+	}
+	if q.Contains != "" {
+		// The JSON is stored as json.Marshal writes it: <, >, &, " and \
+		// are escaped there.
+		escaped, err := json.Marshal(q.Contains)
+		if err != nil {
+			return nil, 0, fmt.Errorf("contains: %w", err)
+		}
+		where = append(where, "(instr(object, ?) > 0 OR instr(object, ?) > 0)")
+		args = append(args, q.Contains, string(escaped[1:len(escaped)-1]))
+	}
+	cond := strings.Join(where, " AND ")
+	if q.Labels != nil && !q.Labels.Empty() {
+		return s.listObjectsByLabels(ctx, q, cond, args)
+	}
+	var total int
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM (SELECT 1 FROM objects WHERE "+cond+" LIMIT ?)",
+		append(slices.Clone(args), MaxObjectCount+1)...).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("count objects: %w", err)
+	}
+	limit := q.Limit
+	if limit <= 0 {
+		limit = 1000
+	}
+	order := "api_group, resource, namespace, name"
+	if col, ok := objectSorts[q.Sort]; ok {
+		dir := "ASC"
+		if q.Desc {
+			dir = "DESC"
+		}
+		order = col + " " + dir + ", namespace, name, uid"
+	}
+	var orderArgs []any
+	if words := strings.Fields(strings.ToLower(q.Search)); q.Sort == "match" && len(words) > 0 {
+		last := words[len(words)-1]
+		order = "lower(name) = ? DESC, instr(lower(name), ?) = 1 DESC, length(name), name, namespace, uid"
+		orderArgs = []any{last, last}
+	}
+	args = append(args, orderArgs...)
+	//nolint:gosec // cond and order are made of constant fragments, the values are bound
+	rows, err := s.db.QueryContext(ctx, `SELECT uid, api_group, api_version, resource, kind, namespace, name, first_seen, updated_at, deleted_at
+		FROM objects WHERE `+cond+` ORDER BY `+order+` LIMIT ?`, append(args, limit)...)
+	if err != nil {
+		return nil, 0, fmt.Errorf("list objects: %w", err)
+	}
+	result, err := scanObjectRows(rows)
+	return result, total, err
+}
+
+// listObjectsByLabels is ListObjects with a label selector: it reads the
+// labels of every candidate and filters them here.
+func (s *Store) listObjectsByLabels(ctx context.Context, q ObjectQuery, cond string, args []any) ([]ObjectRow, int, error) {
+	limit := q.Limit
+	if limit <= 0 {
+		limit = 1000
+	}
+	order := "api_group, resource, namespace, name"
+	if col, ok := objectSorts[q.Sort]; ok {
+		dir := "ASC"
+		if q.Desc {
+			dir = "DESC"
+		}
+		order = col + " " + dir + ", namespace, name, uid"
+	}
+	//nolint:gosec // cond and order are made of constant fragments, the values are bound
+	rows, err := s.db.QueryContext(ctx, `SELECT uid, api_group, api_version, resource, kind, namespace, name, first_seen, updated_at, deleted_at,
+		coalesce(json_extract(object, '$.metadata.labels'), '{}')
+		FROM objects WHERE `+cond+` ORDER BY `+order, args...)
+	if err != nil {
+		return nil, 0, fmt.Errorf("list objects: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var result []ObjectRow
+	total := 0
+	for rows.Next() {
+		var r ObjectRow
+		var first, updated int64
+		var deleted sql.NullInt64
+		var rawLabels string
+		if err := rows.Scan(&r.UID, &r.GVR.Group, &r.GVR.Version, &r.GVR.Resource, &r.Kind, &r.Namespace, &r.Name,
+			&first, &updated, &deleted, &rawLabels); err != nil {
+			return nil, 0, err
+		}
+		var set map[string]string
+		if json.Unmarshal([]byte(rawLabels), &set) != nil || !q.Labels.Matches(labels.Set(set)) {
+			continue
+		}
+		total++
+		if total > MaxObjectCount {
+			break
+		}
+		if len(result) < limit {
+			r.FirstSeen, r.UpdatedAt, r.DeletedAt = fromMS(first), fromMS(updated), fromNullMS(deleted)
+			result = append(result, r)
+		}
+	}
+	return result, total, rows.Err()
+}
+
+func scanObjectRows(rows *sql.Rows) ([]ObjectRow, error) {
+	defer func() { _ = rows.Close() }()
+	var result []ObjectRow
+	for rows.Next() {
+		var r ObjectRow
+		var first, updated int64
+		var deleted sql.NullInt64
+		if err := rows.Scan(&r.UID, &r.GVR.Group, &r.GVR.Version, &r.GVR.Resource, &r.Kind, &r.Namespace, &r.Name,
+			&first, &updated, &deleted); err != nil {
+			return nil, err
+		}
+		r.FirstSeen, r.UpdatedAt, r.DeletedAt = fromMS(first), fromMS(updated), fromNullMS(deleted)
+		result = append(result, r)
+	}
+	return result, rows.Err()
+}
+
+// ObjectByUID returns a stored object with its JSON; sql.ErrNoRows if there
+// is none.
+func (s *Store) ObjectByUID(ctx context.Context, uid string) (ObjectRow, []byte, error) {
+	row := s.db.QueryRowContext(ctx, `SELECT uid, api_group, api_version, resource, kind, namespace, name, first_seen, updated_at, deleted_at, object
+		FROM objects WHERE uid = ?`, uid)
+	var r ObjectRow
+	var first, updated int64
+	var deleted sql.NullInt64
+	var data []byte
+	if err := row.Scan(&r.UID, &r.GVR.Group, &r.GVR.Version, &r.GVR.Resource, &r.Kind, &r.Namespace, &r.Name,
+		&first, &updated, &deleted, &data); err != nil {
+		return ObjectRow{}, nil, err
+	}
+	r.FirstSeen, r.UpdatedAt, r.DeletedAt = fromMS(first), fromMS(updated), fromNullMS(deleted)
+	return r, data, nil
+}
+
+// ResourceCount is the number of stored objects of a type.
+type ResourceCount struct {
+	Group, Resource, Kind string
+	Objects, Deleted      int
+}
+
+// ResourceCounts returns the number of objects and deleted objects of each
+// stored type, ordered by group and resource.
+func (s *Store) ResourceCounts(ctx context.Context) ([]ResourceCount, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT api_group, resource, max(kind),
+		sum(deleted_at IS NULL), sum(deleted_at IS NOT NULL)
+		FROM objects GROUP BY api_group, resource ORDER BY api_group, resource`)
+	if err != nil {
+		return nil, fmt.Errorf("count objects: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var result []ResourceCount
+	for rows.Next() {
+		var c ResourceCount
+		if err := rows.Scan(&c.Group, &c.Resource, &c.Kind, &c.Objects, &c.Deleted); err != nil {
+			return nil, err
+		}
+		result = append(result, c)
+	}
+	return result, rows.Err()
+}
+
+// RevisionTimes returns the resource versions and times of the newest
+// limit stored revisions of an object, newest first, without their content,
+// and the number of all its revisions.
+func (s *Store) RevisionTimes(ctx context.Context, uid string, limit int) ([]Revision, int, error) {
+	var total int
+	if err := s.db.QueryRowContext(ctx, "SELECT count(*) FROM revisions WHERE uid = ?", uid).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("count revisions of %s: %w", uid, err)
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT resource_version, observed_at FROM revisions
+		WHERE uid = ? ORDER BY observed_at DESC, rowid DESC LIMIT ?`, uid, limit)
+	if err != nil {
+		return nil, 0, fmt.Errorf("read revisions of %s: %w", uid, err)
+	}
+	defer func() { _ = rows.Close() }()
+	var result []Revision
+	for rows.Next() {
+		var r Revision
+		var observed int64
+		if err := rows.Scan(&r.ResourceVersion, &observed); err != nil {
+			return nil, 0, err
+		}
+		r.ObservedAt = fromMS(observed)
+		result = append(result, r)
+	}
+	return result, total, rows.Err()
+}
+
+// RevisionWithPrevious returns the stored revision of an object with the
+// resource version, and the one stored before it (nil for the first).
+// sql.ErrNoRows if there is no such revision.
+func (s *Store) RevisionWithPrevious(ctx context.Context, uid, resourceVersion string) (*Revision, *Revision, error) {
+	rowid, err := s.RevisionRowID(ctx, uid, resourceVersion)
+	if err != nil {
+		return nil, nil, err
+	}
+	return s.RevisionPair(ctx, uid, rowid)
+}
+
+// RevisionAt returns the revision of an object with the rowid;
+// sql.ErrNoRows if there is none.
+func (s *Store) RevisionAt(ctx context.Context, uid string, rowid int64) (*Revision, error) {
+	var r Revision
+	var observed int64
+	var gz []byte
+	err := s.db.QueryRowContext(ctx, `SELECT resource_version, observed_at, object_gz FROM revisions
+		WHERE uid = ? AND rowid = ?`, uid, rowid).Scan(&r.ResourceVersion, &observed, &gz)
+	if err != nil {
+		return nil, err
+	}
+	r.ObservedAt = fromMS(observed)
+	if r.Object, err = gunzipBytes(gz); err != nil {
+		return nil, fmt.Errorf("decompress revision %s of %s: %w", r.ResourceVersion, uid, err)
+	}
+	return &r, nil
+}
+
+// PreviousRevision returns the revision of an object stored before the
+// one at cursor, with its rowid; nil if there is none.
+func (s *Store) PreviousRevision(ctx context.Context, uid string, c Cursor) (*Revision, int64, error) {
+	var r Revision
+	var observed, rowid int64
+	var gz []byte
+	err := s.db.QueryRowContext(ctx, `SELECT rowid, resource_version, observed_at, object_gz FROM revisions
+		WHERE uid = ? AND observed_at <= ? AND NOT (observed_at = ? AND rowid >= ?)
+		ORDER BY observed_at DESC, rowid DESC LIMIT 1`, uid, ms(c.At), ms(c.At), c.RowID).Scan(&rowid, &r.ResourceVersion, &observed, &gz)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, 0, nil
+	}
+	if err != nil {
+		return nil, 0, fmt.Errorf("read revision before %d of %s: %w", c.RowID, uid, err)
+	}
+	r.ObservedAt = fromMS(observed)
+	if r.Object, err = gunzipBytes(gz); err != nil {
+		return nil, 0, fmt.Errorf("decompress revision %s of %s: %w", r.ResourceVersion, uid, err)
+	}
+	return &r, rowid, nil
+}
+
+// RevisionPair returns the revision of an object with the rowid (see
+// Change.Cursor), and the one stored before it (nil for the first).
+// sql.ErrNoRows if there is no such revision.
+func (s *Store) RevisionPair(ctx context.Context, uid string, rowid int64) (*Revision, *Revision, error) {
+	var cur Revision
+	var observed int64
+	var gz []byte
+	err := s.db.QueryRowContext(ctx, `SELECT resource_version, observed_at, object_gz FROM revisions
+		WHERE uid = ? AND rowid = ?`, uid, rowid).Scan(&cur.ResourceVersion, &observed, &gz)
+	if err != nil {
+		return nil, nil, err
+	}
+	cur.ObservedAt = fromMS(observed)
+	if cur.Object, err = gunzipBytes(gz); err != nil {
+		return nil, nil, fmt.Errorf("decompress revision %s of %s: %w", cur.ResourceVersion, uid, err)
+	}
+	var prev Revision
+	err = s.db.QueryRowContext(ctx, `SELECT resource_version, observed_at, object_gz FROM revisions
+		WHERE uid = ? AND observed_at <= ? AND NOT (observed_at = ? AND rowid >= ?)
+		ORDER BY observed_at DESC, rowid DESC LIMIT 1`, uid, observed, observed, rowid).Scan(&prev.ResourceVersion, &observed, &gz)
+	if errors.Is(err, sql.ErrNoRows) {
+		return &cur, nil, nil
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("read revision before %s of %s: %w", cur.ResourceVersion, uid, err)
+	}
+	prev.ObservedAt = fromMS(observed)
+	if prev.Object, err = gunzipBytes(gz); err != nil {
+		return nil, nil, fmt.Errorf("decompress revision %s of %s: %w", prev.ResourceVersion, uid, err)
+	}
+	return &cur, &prev, nil
+}
+
+// ChangeQuery selects stored revisions, see Changes. Empty fields match
+// everything.
+type ChangeQuery struct {
+	Group, Resource, Namespace string
+	// ClusterScoped: with Namespace, also the cluster-scoped objects.
+	ClusterScoped bool
+	// Search: each word is a substring of the name, namespace or kind.
+	Search string
+	// Since and Until bound observed_at (Until exclusive; zero: none).
+	Since, Until time.Time
+	// Before continues a listing: only revisions before this cursor
+	// (observed_at, rowid); zero: from the newest.
+	Before Cursor
+	Limit  int
+}
+
+// Cursor is the position of a revision in Changes.
+type Cursor struct {
+	At    time.Time
+	RowID int64
+}
+
+// Change is a stored revision with its object.
+type Change struct {
+	ObjectRow
+	ResourceVersion string
+	ObservedAt      time.Time
+	Cursor          Cursor
+	// First: stored when konmon first saw the object (not a change). After
+	// pruning, the oldest kept revision of an object is not First.
+	First bool
+	// objectGz: the revision, compressed; see Object.
+	objectGz []byte
+}
+
+// Object returns the JSON of the revision.
+func (c *Change) Object() ([]byte, error) {
+	return gunzipBytes(c.objectGz)
+}
+
+// Changes returns stored revisions, newest first, joined with their
+// objects.
+// changesQuery returns the SQL of Changes.
+func changesQuery(q ChangeQuery) (string, []any) {
+	where := []string{"r.observed_at >= ?"}
+	args := []any{ms(q.Since)}
+	if !q.Until.IsZero() {
+		where = append(where, "r.observed_at < ?")
+		args = append(args, ms(q.Until))
+	}
+	if !q.Before.At.IsZero() {
+		// A range on observed_at, which the index can use (an OR cannot).
+		where = append(where, "r.observed_at <= ? AND NOT (r.observed_at = ? AND r.rowid >= ?)")
+		args = append(args, ms(q.Before.At), ms(q.Before.At), q.Before.RowID)
+	}
+	if q.Group != "" || q.Resource != "" {
+		where = append(where, "o.api_group = ? AND o.resource = ?")
+		args = append(args, q.Group, q.Resource)
+	}
+	switch {
+	case q.Namespace != "" && q.ClusterScoped:
+		where = append(where, "o.namespace IN (?, '')")
+		args = append(args, q.Namespace)
+	case q.Namespace != "":
+		where = append(where, "o.namespace = ?")
+		args = append(args, q.Namespace)
+	}
+	for _, word := range strings.Fields(strings.ToLower(q.Search)) {
+		where = append(where, `(instr(lower(o.name), ?) > 0 OR instr(lower(o.namespace), ?) > 0 OR instr(lower(o.kind), ?) > 0)`)
+		args = append(args, word, word, word)
+	}
+	limit := q.Limit
+	if limit <= 0 {
+		limit = 200
+	}
+	return `SELECT r.rowid, r.resource_version, r.observed_at, r.object_gz,
+		o.uid, o.api_group, o.api_version, o.resource, o.kind, o.namespace, o.name, o.first_seen, o.updated_at, o.deleted_at,
+		r.observed_at <= o.first_seen
+		FROM revisions r JOIN objects o ON o.uid = r.uid
+		WHERE ` + strings.Join(where, " AND ") + `
+		ORDER BY r.observed_at DESC, r.rowid DESC LIMIT ?`, append(args, limit)
+}
+
+func (s *Store) Changes(ctx context.Context, q ChangeQuery) ([]Change, error) {
+	query, args := changesQuery(q)
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("read changes: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var result []Change
+	for rows.Next() {
+		var c Change
+		var observed, first, updated int64
+		var deleted sql.NullInt64
+		if err := rows.Scan(&c.Cursor.RowID, &c.ResourceVersion, &observed, &c.objectGz,
+			&c.UID, &c.GVR.Group, &c.GVR.Version, &c.GVR.Resource, &c.Kind, &c.Namespace, &c.Name, &first, &updated, &deleted,
+			&c.First); err != nil {
+			return nil, err
+		}
+		c.ObservedAt = fromMS(observed)
+		c.Cursor.At = c.ObservedAt
+		c.FirstSeen, c.UpdatedAt, c.DeletedAt = fromMS(first), fromMS(updated), fromNullMS(deleted)
+		result = append(result, c)
+	}
+	return result, rows.Err()
+}
+
+// LiveObject returns the object with this name which is not deleted, with
+// its JSON; nil if there is none.
+func (s *Store) LiveObject(ctx context.Context, gr schema.GroupResource, namespace, name string) (*ObjectRow, []byte, error) {
+	row := s.db.QueryRowContext(ctx, `SELECT uid, api_group, api_version, resource, kind, namespace, name, first_seen, updated_at, deleted_at, object
+		FROM objects WHERE resource = ? AND namespace = ? AND name = ? AND api_group = ? AND deleted_at IS NULL
+		ORDER BY updated_at DESC LIMIT 1`, gr.Resource, namespace, name, gr.Group)
+	var r ObjectRow
+	var first, updated int64
+	var deleted sql.NullInt64
+	var data []byte
+	err := row.Scan(&r.UID, &r.GVR.Group, &r.GVR.Version, &r.GVR.Resource, &r.Kind, &r.Namespace, &r.Name,
+		&first, &updated, &deleted, &data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("read object: %w", err)
+	}
+	r.FirstSeen, r.UpdatedAt, r.DeletedAt = fromMS(first), fromMS(updated), fromNullMS(deleted)
+	return &r, data, nil
+}
+
+// AnyLive reports whether an object of a type is stored which is not
+// deleted.
+func (s *Store) AnyLive(ctx context.Context, gr schema.GroupResource) (bool, error) {
+	var exists bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM objects WHERE resource = ? AND api_group = ? AND deleted_at IS NULL)`,
+		gr.Resource, gr.Group).Scan(&exists)
+	if err != nil {
+		return false, fmt.Errorf("read %s: %w", gr, err)
+	}
+	return exists, nil
+}
+
+// CountLive is the number of stored objects of a type which are not
+// deleted (index objects_by_group_resource).
+func (s *Store) CountLive(ctx context.Context, gr schema.GroupResource) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM objects WHERE api_group = ? AND resource = ? AND deleted_at IS NULL`,
+		gr.Group, gr.Resource).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("count %s: %w", gr, err)
+	}
+	return n, nil
+}
+
+// LiveObjectsOf calls fn for every object of a type which is not deleted,
+// with its JSON.
+func (s *Store) LiveObjectsOf(ctx context.Context, gr schema.GroupResource, fn func(row ObjectRow, object []byte) error) error {
+	return s.liveObjects(ctx, gr, "", fn)
+}
+
+// LiveObjectsIn is LiveObjectsOf for one namespace (index objects_by_name).
+func (s *Store) LiveObjectsIn(ctx context.Context, gr schema.GroupResource, namespace string, fn func(row ObjectRow, object []byte) error) error {
+	return s.liveObjects(ctx, gr, namespace, fn)
+}
+
+func (s *Store) liveObjects(ctx context.Context, gr schema.GroupResource, namespace string, fn func(row ObjectRow, object []byte) error) error {
+	query := `SELECT uid, api_group, api_version, resource, kind, namespace, name, first_seen, updated_at, object
+		FROM objects WHERE api_group = ? AND resource = ? AND deleted_at IS NULL`
+	args := []any{gr.Group, gr.Resource}
+	if namespace != "" {
+		query += " AND namespace = ?"
+		args = append(args, namespace)
+	}
+	rows, err := s.db.QueryContext(ctx, query+" ORDER BY namespace, name", args...)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", gr, err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var r ObjectRow
+		var first, updated int64
+		var data []byte
+		if err := rows.Scan(&r.UID, &r.GVR.Group, &r.GVR.Version, &r.GVR.Resource, &r.Kind, &r.Namespace, &r.Name, &first, &updated, &data); err != nil {
+			return err
+		}
+		r.FirstSeen, r.UpdatedAt = fromMS(first), fromMS(updated)
+		if err := fn(r, data); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+// FindingByID returns a stored finding; sql.ErrNoRows if there is none.
+func (s *Store) FindingByID(ctx context.Context, id int64) (FindingRow, error) {
+	rows, err := s.db.QueryContext(ctx, findingSelect+" WHERE id = ?", id)
+	if err != nil {
+		return FindingRow{}, fmt.Errorf("read finding %d: %w", id, err)
+	}
+	found, err := scanFindings(rows)
+	if err != nil {
+		return FindingRow{}, err
+	}
+	if len(found) == 0 {
+		return FindingRow{}, sql.ErrNoRows
+	}
+	return found[0], nil
+}
+
+// OwnedBy returns up to limit objects (with deleted: also deleted ones)
+// with an ownerReference to uid, the owner in namespace ("" if
+// cluster-scoped). It reads the JSON of all objects: slow on big
+// databases, for a click, not for a list.
+func (s *Store) OwnedBy(ctx context.Context, uid, namespace string, deleted bool, limit int) ([]ObjectRow, error) {
+	// The dependents of a namespaced owner are in its namespace.
+	cond, args := "", []any{uid, uid}
+	if !deleted {
+		cond = " AND deleted_at IS NULL"
+	}
+	if namespace != "" {
+		cond, args = cond+" AND namespace = ?", append(args, namespace)
+	}
+	//nolint:gosec // cond is a constant fragment, the values are bound
+	rows, err := s.db.QueryContext(ctx, `SELECT uid, api_group, api_version, resource, kind, namespace, name, first_seen, updated_at, deleted_at
+		FROM objects o WHERE instr(object, ?) > 0
+		AND EXISTS (SELECT 1 FROM json_each(o.object, '$.metadata.ownerReferences') j WHERE json_extract(j.value, '$.uid') = ?)`+cond+`
+		ORDER BY api_group, resource, namespace, name LIMIT ?`, append(args, limit)...)
+	if err != nil {
+		return nil, fmt.Errorf("read objects owned by %s: %w", uid, err)
+	}
+	return scanObjectRows(rows)
+}
+
+// NamespaceCount is what the database knows of a namespace.
+type NamespaceCount struct {
+	Namespace string
+	Objects   int
+	// Changes: revisions since the time asked for which are changes (not
+	// stored when konmon first saw the object).
+	Changes int
+}
+
+// NamespaceCounts returns the objects (not deleted) and the changes since
+// since per namespace ("" for cluster-scoped objects).
+func (s *Store) NamespaceCounts(ctx context.Context, since time.Time) (map[string]*NamespaceCount, error) {
+	result := map[string]*NamespaceCount{}
+	get := func(ns string) *NamespaceCount {
+		c, ok := result[ns]
+		if !ok {
+			c = &NamespaceCount{Namespace: ns}
+			result[ns] = c
+		}
+		return c
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT namespace, count(*) FROM objects WHERE deleted_at IS NULL GROUP BY namespace`)
+	if err != nil {
+		return nil, fmt.Errorf("count objects: %w", err)
+	}
+	for rows.Next() {
+		var ns string
+		var n int
+		if err := rows.Scan(&ns, &n); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		get(ns).Objects = n
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	rows, err = s.db.QueryContext(ctx, `SELECT o.namespace, count(*) FROM revisions r JOIN objects o ON o.uid = r.uid
+		WHERE r.observed_at >= ? AND r.observed_at > o.first_seen GROUP BY o.namespace`, ms(since))
+	if err != nil {
+		return nil, fmt.Errorf("count changes: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var ns string
+		var n int
+		if err := rows.Scan(&ns, &n); err != nil {
+			return nil, err
+		}
+		get(ns).Changes = n
+	}
+	return result, rows.Err()
+}
+
+// Event is something that happened to an object, for the cluster
+// timeline: a condition change, a finding opened or resolved, a deletion.
+type Event struct {
+	At   time.Time
+	Kind string // condition, opened, resolved, deleted
+	ObjectRef
+	// Condition: the change (Kind condition).
+	Condition *HistoryRow
+	// Finding (Kind opened or resolved).
+	Finding *FindingRow
+}
+
+// Events returns what happened in [from, until) (until zero: now), newest
+// first, at most limit of each kind; namespace "" means all. Without
+// initial, the conditions an object had when konmon first saw it are left
+// out: they are no change.
+func (s *Store) Events(ctx context.Context, from, until time.Time, namespace string, initial bool, limit int) ([]Event, error) {
+	end := int64(math.MaxInt64)
+	if !until.IsZero() {
+		end = ms(until)
+	}
+	nsCond, nsArgs := "", []any{}
+	if namespace != "" {
+		nsCond, nsArgs = " AND o.namespace = ?", []any{namespace}
+	}
+	var result []Event
+	initialCond := ""
+	if !initial {
+		initialCond = " AND h.observed_at > o.first_seen"
+	}
+	// Condition changes.
+	args := append([]any{ms(from), end}, nsArgs...)
+	//nolint:gosec // nsCond and initialCond are constant fragments, the values are bound
+	rows, err := s.db.QueryContext(ctx, `SELECT h.observed_at, h.change, h.type, h.status, h.reason, h.message, h.last_transition_time,
+		o.uid, o.api_group, o.api_version, o.resource, o.kind, o.namespace, o.name
+		FROM condition_history h JOIN objects o ON o.uid = h.uid
+		WHERE h.observed_at >= ? AND h.observed_at < ?`+nsCond+initialCond+`
+		ORDER BY h.observed_at DESC, h.id DESC LIMIT ?`, append(args, limit)...)
+	if err != nil {
+		return nil, fmt.Errorf("read condition history: %w", err)
+	}
+	for rows.Next() {
+		var h HistoryRow
+		var e Event
+		var observed int64
+		if err := rows.Scan(&observed, &h.Change, &h.Type, &h.Status, &h.Reason, &h.Message, &h.LastTransitionTime,
+			&e.UID, &e.GVR.Group, &e.GVR.Version, &e.GVR.Resource, &e.Kind, &e.Namespace, &e.Name); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		h.ObservedAt = fromMS(observed)
+		e.At, e.Condition = h.ObservedAt, &h
+		e.ObjectRef.Kind = e.Kind
+		e.Kind = "condition"
+		result = append(result, e)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	// Findings opened or resolved.
+	findingNS := ""
+	if namespace != "" {
+		findingNS = " AND json_extract(finding, '$.namespace') = ?"
+	}
+	for _, kind := range []string{"opened", "resolved"} {
+		col := "first_seen"
+		if kind == "resolved" {
+			col = "resolved_at"
+		}
+		rows, err := s.db.QueryContext(ctx, findingSelect+" WHERE "+col+" >= ? AND "+col+" < ?"+findingNS+
+			" ORDER BY "+col+" DESC, id DESC LIMIT ?", append(append([]any{ms(from), end}, nsArgs...), limit)...)
+		if err != nil {
+			return nil, fmt.Errorf("read findings: %w", err)
+		}
+		found, err := scanFindings(rows)
+		if err != nil {
+			return nil, err
+		}
+		for i := range found {
+			f := &found[i]
+			at := f.FirstSeen
+			if kind == "resolved" {
+				at = f.ResolvedAt
+			}
+			result = append(result, Event{At: at, Kind: kind, Finding: f, ObjectRef: ObjectRef{
+				GVR: f.Finding.GVR, Kind: f.Finding.Kind, Namespace: f.Finding.Namespace, Name: f.Finding.Name, UID: f.Finding.UID,
+			}})
+		}
+	}
+	// Deletions.
+	//nolint:gosec // nsCond is a constant fragment, the values are bound
+	rows, err = s.db.QueryContext(ctx, `SELECT o.deleted_at, o.uid, o.api_group, o.api_version, o.resource, o.kind, o.namespace, o.name
+		FROM objects o WHERE o.deleted_at >= ? AND o.deleted_at < ?`+nsCond+` ORDER BY o.deleted_at DESC LIMIT ?`, append(args, limit)...)
+	if err != nil {
+		return nil, fmt.Errorf("read deletions: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var e Event
+		var at int64
+		if err := rows.Scan(&at, &e.UID, &e.GVR.Group, &e.GVR.Version, &e.GVR.Resource, &e.ObjectRef.Kind, &e.Namespace, &e.Name); err != nil {
+			return nil, err
+		}
+		e.At, e.Kind = fromMS(at), "deleted"
+		result = append(result, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	slices.SortStableFunc(result, func(a, b Event) int { return b.At.Compare(a.At) })
+	return result, nil
+}
+
+// OpenedBetween returns how often each finding (by key) was opened in
+// [since, until]: a finding which comes and goes flaps.
+func (s *Store) OpenedBetween(ctx context.Context, since, until time.Time) (map[string]int, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT key, count(*) FROM findings WHERE first_seen >= ? AND first_seen <= ? GROUP BY key`, ms(since), ms(until))
+	if err != nil {
+		return nil, fmt.Errorf("count openings: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	result := map[string]int{}
+	for rows.Next() {
+		var key string
+		var n int
+		if err := rows.Scan(&key, &n); err != nil {
+			return nil, err
+		}
+		result[key] = n
+	}
+	return result, rows.Err()
+}
+
+// OpeningHours returns per finding key how often it was opened (first
+// seen) between since and until, and the starts of the hours it was opened
+// in, oldest first: grouped in SQL, a key flapping every minute is 168
+// hours, not 10k rows.
+func (s *Store) OpeningHours(ctx context.Context, since, until time.Time) (map[string]int, map[string][]time.Time, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT key, first_seen / 3600000, count(*) FROM findings
+		WHERE first_seen >= ? AND first_seen <= ? GROUP BY key, first_seen / 3600000 ORDER BY 2`, ms(since), ms(until))
+	if err != nil {
+		return nil, nil, fmt.Errorf("read openings: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	counts, hours := map[string]int{}, map[string][]time.Time{}
+	for rows.Next() {
+		var key string
+		var hour int64
+		var n int
+		if err := rows.Scan(&key, &hour, &n); err != nil {
+			return nil, nil, err
+		}
+		counts[key] += n
+		hours[key] = append(hours[key], fromMS(hour*3600000))
+	}
+	return counts, hours, rows.Err()
+}
+
+// RevisionBefore returns the rowid of the newest revision of an object
+// observed at or before t; sql.ErrNoRows if there is none.
+func (s *Store) RevisionBefore(ctx context.Context, uid string, t time.Time) (int64, error) {
+	var rowid int64
+	err := s.db.QueryRowContext(ctx, `SELECT rowid FROM revisions WHERE uid = ? AND observed_at <= ?
+		ORDER BY observed_at DESC, rowid DESC LIMIT 1`, uid, ms(t)).Scan(&rowid)
+	return rowid, err
+}
+
+// RevisionRowID returns the rowid of the newest revision of an object with
+// the resource version; sql.ErrNoRows if there is none.
+func (s *Store) RevisionRowID(ctx context.Context, uid, resourceVersion string) (int64, error) {
+	var rowid int64
+	err := s.db.QueryRowContext(ctx, `SELECT rowid FROM revisions WHERE uid = ? AND resource_version = ?
+		ORDER BY observed_at DESC, rowid DESC LIMIT 1`, uid, resourceVersion).Scan(&rowid)
+	return rowid, err
+}
+
+// LastWrite returns when konmon run last stored a change of an object or a
+// condition (zero for an empty database): if it is old, konmon run is not
+// running, or the cluster is very quiet.
+func (s *Store) LastWrite(ctx context.Context) (time.Time, error) {
+	var a, b sql.NullInt64
+	if err := s.db.QueryRowContext(ctx, `SELECT (SELECT max(observed_at) FROM revisions), (SELECT max(observed_at) FROM condition_history)`).Scan(&a, &b); err != nil {
+		return time.Time{}, fmt.Errorf("read the last write: %w", err)
+	}
+	t := fromNullMS(a)
+	if u := fromNullMS(b); u.After(t) {
+		t = u
+	}
+	return t, nil
+}
+
+// CountChanges returns the number of stored changes since then (not the
+// revisions stored when konmon first saw an object).
+func (s *Store) CountChanges(ctx context.Context, since time.Time) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM revisions r JOIN objects o ON o.uid = r.uid
+		WHERE r.observed_at >= ? AND r.observed_at > o.first_seen`, ms(since)).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("count changes: %w", err)
+	}
+	return n, nil
+}
+
+// TableCoverage is what a table of the database holds: from when to when,
+// how many rows.
+type TableCoverage struct {
+	Table          string
+	Oldest, Newest time.Time
+	Rows           int
+}
+
+// Coverage returns the time range and number of rows of the tables which
+// konmon run records over time.
+func (s *Store) Coverage(ctx context.Context) ([]TableCoverage, error) {
+	queries := []struct{ table, query string }{
+		{"objects", "SELECT min(first_seen), max(updated_at), count(*) FROM objects"},
+		{"revisions", "SELECT min(observed_at), max(observed_at), count(*) FROM revisions"},
+		{"condition_history", "SELECT min(observed_at), max(observed_at), count(*) FROM condition_history"},
+		{"findings", "SELECT min(first_seen), max(last_seen), count(*) FROM findings"},
+		{"usage", "SELECT min(bucket), max(bucket), (SELECT count(*) FROM (SELECT DISTINCT bucket FROM usage)) FROM usage"},
+		{"volume_usage", "SELECT min(bucket), max(bucket), (SELECT count(*) FROM (SELECT DISTINCT bucket FROM volume_usage)) FROM volume_usage"},
+		{"node_boots", "SELECT min(first_seen), max(first_seen), count(*) FROM node_boots"},
+	}
+	result := make([]TableCoverage, 0, len(queries))
+	for _, q := range queries {
+		var oldest, newest sql.NullInt64
+		c := TableCoverage{Table: q.table}
+		if err := s.db.QueryRowContext(ctx, q.query).Scan(&oldest, &newest, &c.Rows); err != nil {
+			if strings.Contains(err.Error(), "no such table") {
+				continue // an older database
+			}
+			return nil, fmt.Errorf("coverage of %s: %w", q.table, err)
+		}
+		c.Oldest, c.Newest = fromNullMS(oldest), fromNullMS(newest)
+		result = append(result, c)
+	}
+	return result, nil
 }

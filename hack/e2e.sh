@@ -21,6 +21,9 @@ kind load docker-image "$image" --name "$cluster"
 go build -o dist/konmon .
 
 echo "--- deploy konmon with deploy/, the image of this commit"
+# Secrets are stored encrypted to this key (the private key stays here).
+rm -f dist/e2e-secrets.key
+secrets_pub=$(./dist/konmon secrets-keygen -o dist/e2e-secrets.key)
 overlay=dist/e2e-overlay # kustomize wants a relative path to deploy/
 mkdir -p "$overlay"
 cat > "$overlay/kustomization.yaml" <<YAML
@@ -37,6 +40,8 @@ patches:
       - {op: add, path: /spec/template/spec/containers/0/args/-, value: --credentials-interval=15s}
       - {op: add, path: /spec/template/spec/containers/0/args/-, value: --check-param=csr-pending.olderThanSeconds=1}
       - {op: add, path: /spec/template/spec/containers/0/args/-, value: --check-param=helm-release-stuck.pendingSeconds=1}
+      - {op: add, path: /spec/template/spec/containers/0/args/-, value: --web-listen=127.0.0.1:8090}
+      - {op: add, path: /spec/template/spec/containers/0/args/-, value: --secrets-age-recipient=$secrets_pub}
 YAML
 kubectl --context "$ctx" kustomize "$overlay" | kubectl --context "$ctx" apply -f -
 kubectl --context "$ctx" -n konmon rollout status deploy/konmon --timeout=180s
@@ -201,4 +206,33 @@ for i in $(seq 1 30); do
   fi
   sleep 5
 done
+echo "--- the data of Secrets is stored, encrypted (--secrets-age-recipient)"
+for i in $(seq 1 30); do
+  metrics=$(kubectl --context "$ctx" get --raw "/api/v1/namespaces/konmon/pods/$pod:8080/proxy/metrics")
+  if grep -Eq '^konmon_secret_versions_stored_total [1-9]' <<<"$metrics" &&
+    grep -q '^konmon_secret_data_forbidden_namespaces 0$' <<<"$metrics"; then
+    grep '^konmon_secret' <<<"$metrics"
+    break
+  fi
+  if [ "$i" = 30 ]; then
+    echo "no Secret data stored:"
+    grep '^konmon_secret' <<<"$metrics" || true
+    kubectl --context "$ctx" -n konmon logs deploy/konmon | grep -i secret | tail -10
+    exit 1
+  fi
+  sleep 2
+done
+
+echo "--- the web UI (--web-listen) answers every endpoint on the recorded data"
+kubectl --context "$ctx" -n konmon port-forward deploy/konmon 18090:8090 >/dev/null 2>&1 &
+pf=$!
+trap 'kill $pf 2>/dev/null || true' EXIT
+for i in $(seq 1 30); do
+  curl -s -o /dev/null http://127.0.0.1:18090/api/summary && break
+  [ "$i" = 30 ] && { echo "the web UI did not answer through port-forward"; exit 1; }
+  sleep 1
+done
+hack/web-smoke.sh http://127.0.0.1:18090
+kill $pf 2>/dev/null || true
+
 echo "--- ok"

@@ -635,9 +635,9 @@ func (w *Watcher) kind(gvr schema.GroupVersionResource) string {
 // was applied, data of a Secret included.
 const lastApplied = "kubectl.kubernetes.io/last-applied-configuration"
 
-// copyAnnotations hold a full copy of the object as it was applied, data of
+// CopyAnnotations hold a full copy of the object as it was applied, data of
 // a Secret included.
-var copyAnnotations = []string{
+var CopyAnnotations = []string{
 	lastApplied,                       // kubectl apply
 	"objectset.rio.cattle.io/applied", // Fleet, Rancher (Wrangler apply)
 	"kapp.k14s.io/original",           // kapp
@@ -645,7 +645,7 @@ var copyAnnotations = []string{
 
 // StripToMetadata returns a copy of obj with only apiVersion, kind and
 // metadata, without managedFields and the annotations which hold a copy of
-// the object (copyAnnotations): what konmon knows of a MetadataOnly type.
+// the object (CopyAnnotations): what konmon knows of a MetadataOnly type.
 func StripToMetadata(obj *unstructured.Unstructured) *unstructured.Unstructured {
 	u := &unstructured.Unstructured{Object: map[string]any{}}
 	for _, k := range []string{"apiVersion", "kind", "metadata"} {
@@ -656,7 +656,7 @@ func StripToMetadata(obj *unstructured.Unstructured) *unstructured.Unstructured 
 	u.SetManagedFields(nil)
 	if a := u.GetAnnotations(); a != nil {
 		n := len(a)
-		for _, k := range copyAnnotations {
+		for _, k := range CopyAnnotations {
 			delete(a, k)
 		}
 		if len(a) != n {

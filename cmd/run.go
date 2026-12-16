@@ -1,11 +1,13 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -16,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"filippo.io/age"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"golang.org/x/sync/errgroup"
@@ -32,13 +35,16 @@ import (
 	"github.com/guettli/konmon/internal/alertmanager"
 	"github.com/guettli/konmon/internal/apihealth"
 	"github.com/guettli/konmon/internal/checks"
+	"github.com/guettli/konmon/internal/crashlogs"
 	"github.com/guettli/konmon/internal/credentials"
 	"github.com/guettli/konmon/internal/monitor"
 	"github.com/guettli/konmon/internal/podlogs"
+	"github.com/guettli/konmon/internal/secretdata"
 	"github.com/guettli/konmon/internal/store"
 	"github.com/guettli/konmon/internal/usage"
 	"github.com/guettli/konmon/internal/volumestats"
 	"github.com/guettli/konmon/internal/watch"
+	"github.com/guettli/konmon/internal/web"
 )
 
 var runOpts struct {
@@ -54,11 +60,19 @@ var runOpts struct {
 	discoveryInterval    time.Duration
 	retention            time.Duration
 	listen               string
+	webListen            string
+	webLogs              bool
 	alertmanagerURLs     []string
 	alertmanagerWatchdog bool
 	resendResolved       time.Duration
 	alertLogLines        int
 	alertLogBytes        int
+	storeCrashLogs       bool
+	crashLogLines        int
+	crashLogBytes        int
+	crashLogRate         float64
+	secretsRecipients    []string
+	secretsRecipientFile string
 	usageInterval        time.Duration
 	volumeStatsInterval  time.Duration
 	volumeStatsNodes     string
@@ -99,9 +113,22 @@ func init() {
 	f.DurationVar(&runOpts.discoveryInterval, "discovery-interval", 5*time.Minute, "Time between two discoveries of resource types (new CRDs).")
 	f.DurationVar(&runOpts.retention, "retention", 30*24*time.Hour, "How long to keep history (revisions, condition changes, resolved findings, deleted objects, Node reboots). 0 keeps everything.")
 	f.StringVar(&runOpts.listen, "listen", ":8080", "Address for /healthz (liveness), /readyz (readiness, startup) and /metrics. Empty disables it.")
+	f.BoolVar(&runOpts.webLogs, "web-logs", false, "The web UI of --web-listen also shows the logs of Pods, read with the permissions of konmon (get on pods/log): "+
+		"whoever can port-forward to konmon can read the logs of all Pods.")
+	f.StringVar(&runOpts.webListen, "web-listen", "", "Serve the web UI (like konmon web) on this loopback address, e.g. 127.0.0.1:8090: in a Pod reachable with kubectl port-forward only. Empty disables it.")
 	f.StringSliceVar(&runOpts.alertmanagerURLs, "alertmanager-url", nil, "Alertmanager base URL, e.g. http://alertmanager:9093. Can be given multiple times.")
 	f.BoolVar(&runOpts.alertmanagerWatchdog, "alertmanager-watchdog", false, "Send an always-firing KonmonWatchdog alert, for a dead man's switch.")
 	f.DurationVar(&runOpts.resendResolved, "resend-resolved", 15*time.Minute, "How long resolved alerts are re-sent to Alertmanager.")
+	f.BoolVar(&runOpts.storeCrashLogs, "store-crash-logs", false, "Store the last log lines of container instances which failed (non-zero exit code, OOMKilled), "+
+		"read once when konmon sees them end: they outlive the next restart and the Pod. The web UI shows them on the Pod page. "+
+		"Logs can contain secrets: they are then in the database. Needs get on pods/log.")
+	f.IntVar(&runOpts.crashLogLines, "crash-log-lines", crashlogs.DefaultLines, "Last log lines stored of a failed container instance (--store-crash-logs).")
+	f.IntVar(&runOpts.crashLogBytes, "crash-log-bytes", crashlogs.DefaultMaxBytes, "Maximum size of the stored logs of a failed container instance; longer logs are cut at the front.")
+	f.Float64Var(&runOpts.crashLogRate, "crash-log-rate", crashlogs.DefaultRate, "Reads of crash logs per second at most; a crash-looping container is read at most every 10 minutes.")
+	f.StringArrayVar(&runOpts.secretsRecipients, "secrets-age-recipient", nil, "Store the data of Secrets, encrypted with age to this "+
+		"post-quantum public key (age1pq1..., from age-keygen -pq; repeatable): once per change, read when the watch sees a new version. konmon run cannot decrypt it; "+
+		"konmon web shows it with the identity. Not of Helm release and service account token Secrets. Needs get on secrets.")
+	f.StringVar(&runOpts.secretsRecipientFile, "secrets-age-recipients-file", "", "Like --secrets-age-recipient: a file with one post-quantum public key (age1pq1...) per line.")
 	f.IntVar(&runOpts.alertLogLines, "alert-log-lines", podlogs.DefaultLines, "Last log lines of the container in the 'logs' annotation of a firing alert about a Pod container "+
 		"(of the previous instance if it restarted). Needs get on pods/log. 0 disables it.")
 	f.DurationVar(&runOpts.usageInterval, "usage-interval", time.Minute, "Time between two samples of container CPU and memory use from the metrics API "+
@@ -282,6 +309,13 @@ func run(ctx context.Context) error {
 			}
 		}
 	}
+	recipients, err := secretsRecipients(runOpts.secretsRecipients, runOpts.secretsRecipientFile)
+	if err != nil {
+		return err
+	}
+	if runOpts.crashLogLines <= 0 || runOpts.crashLogBytes <= 0 || runOpts.crashLogRate <= 0 {
+		return errors.New("--crash-log-lines, --crash-log-bytes and --crash-log-rate must be positive")
+	}
 	if runOpts.alertLogLines < 0 {
 		return errors.New("--alert-log-lines must not be negative")
 	}
@@ -322,12 +356,36 @@ func run(ctx context.Context) error {
 		return err
 	}
 	defer func() { _ = st.Close() }()
+	var webLn net.Listener
+	var webStore *store.Store
+	if runOpts.webLogs && runOpts.webListen == "" {
+		return errors.New("--web-logs needs --web-listen")
+	}
+	var webPods corev1client.PodsGetter
+	if runOpts.webLogs {
+		if webPods, err = corev1client.NewForConfig(config); err != nil {
+			return err
+		}
+	}
+	if runOpts.webListen != "" {
+		// Before the watches start: a wrong address fails at once.
+		if webLn, webStore, err = listenWeb(ctx, runOpts.webListen); err != nil {
+			return err
+		}
+		defer func() { _ = webStore.Close() }()
+		// Closed by Shutdown once served; this covers an error before.
+		defer func() { _ = webLn.Close() }()
+	}
 
-	// The usage collector attributes Pods to workloads from the watch cache, so
-	// Pods are watched while it runs even if no check needs them.
-	pods := schema.GroupResource{Resource: "pods"}
+	// The usage collector attributes Pods to workloads from the watch cache,
+	// and crash logs are taken from the watch of Pods, so Pods are watched
+	// while they run even if no check needs them.
+	// The data of Secrets is read when the watch (metadata only) sees a
+	// new version.
+	pods, secretsGR := schema.GroupResource{Resource: "pods"}, schema.GroupResource{Resource: "secrets"}
 	include := func(gr schema.GroupResource) bool {
-		return engine.Watch(gr) || (runOpts.usageInterval > 0 && gr == pods)
+		return engine.Watch(gr) || ((runOpts.usageInterval > 0 || runOpts.storeCrashLogs) && gr == pods) ||
+			(len(recipients) > 0 && gr == secretsGR)
 	}
 	events := make(chan any, 10000)
 	meta, err := metadata.NewForConfig(config)
@@ -416,13 +474,37 @@ func run(ctx context.Context) error {
 		}
 		notifier = am
 	}
+	var crashes *crashlogs.Collector
+	var observePod func(*unstructured.Unstructured)
+	if runOpts.storeCrashLogs {
+		core, err := corev1client.NewForConfig(config)
+		if err != nil {
+			return err
+		}
+		crashes = &crashlogs.Collector{
+			Client: core, Store: st, Lines: runOpts.crashLogLines, MaxBytes: runOpts.crashLogBytes, Rate: runOpts.crashLogRate,
+			MaxAge: runOpts.retention, Log: log,
+		}
+		observePod = crashes.Observe
+	}
+	var secretData *secretdata.Collector
+	var observeSecret func(*unstructured.Unstructured)
+	var forgetSecret func(string)
+	if len(recipients) > 0 {
+		core, err := corev1client.NewForConfig(config)
+		if err != nil {
+			return err
+		}
+		secretData = &secretdata.Collector{Client: core, Store: st, Recipients: recipients, Log: log}
+		observeSecret, forgetSecret = secretData.Observe, secretData.Delete
+	}
 	mon := monitor.New(monitor.Config{
 		Checks:            engine,
 		Ignore:            ignore.ignored,
 		Escalate:          ignore.escalated,
 		Namespaces:        runOpts.namespaces,
 		ExcludeNamespaces: runOpts.checks.excludeNamespaces,
-		StoreType:         storeType(engine),
+		StoreType:         storeTypeWith(engine, len(recipients) > 0),
 		HistoryWindow:     runOpts.historyWindow,
 		VolumeStats:       volumeStatsFunc(volumes, volHistory),
 		NodeDisks:         nodeDisksFunc(volumes),
@@ -437,6 +519,9 @@ func run(ctx context.Context) error {
 		EvalInterval:   runOpts.evalInterval,
 		ResendResolved: runOpts.resendResolved,
 		Retention:      runOpts.retention,
+		ObservePod:     observePod,
+		ObserveSecret:  observeSecret,
+		ForgetSecret:   forgetSecret,
 		Log:            log,
 	}, st, watcher, notifier)
 
@@ -451,6 +536,12 @@ func run(ctx context.Context) error {
 	g, ctx := errgroup.WithContext(ctx)
 	g.Go(func() error { return watcher.Run(ctx, runOpts.discoveryInterval) })
 	g.Go(func() error { return mon.Run(ctx, events) })
+	if crashes != nil {
+		g.Go(func() error { return crashes.Run(ctx) })
+	}
+	if secretData != nil {
+		g.Go(func() error { return secretData.Run(ctx) })
+	}
 	if runOpts.usageInterval > 0 {
 		lookup := func(namespace, name string) *unstructured.Unstructured {
 			if runNamespaceExcluded(namespace) {
@@ -492,7 +583,11 @@ func run(ctx context.Context) error {
 		if readyz != nil {
 			rf = readyz
 		}
-		srv := healthServer(runOpts.listen, mon, watcher, vf, cf, sf, rf, time.Now(), runOpts.evalInterval)
+		var extra []func(io.Writer)
+		if secretData != nil {
+			extra = append(extra, secretData.WriteMetrics)
+		}
+		srv := healthServer(runOpts.listen, mon, watcher, vf, cf, sf, rf, time.Now(), runOpts.evalInterval, extra...)
 		g.Go(func() error {
 			if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				return fmt.Errorf("listen %s: %w", runOpts.listen, err)
@@ -506,9 +601,52 @@ func run(ctx context.Context) error {
 			return srv.Shutdown(shutdownCtx)
 		})
 	}
+	if webLn != nil {
+		srv := &web.Server{
+			Store: webStore, Config: ignore.config, DB: dbPath, Version: buildVersion(), Log: log, MaxConcurrent: 2, Live: true,
+		}
+		srv.Pods = webPods
+		srv.CrashLogs = runOpts.webLogs
+		hs := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
+		log.Info("web UI", "url", "http://"+webLn.Addr().String())
+		g.Go(func() error {
+			if err := hs.Serve(webLn); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				return fmt.Errorf("web UI on %s: %w", runOpts.webListen, err)
+			}
+			return nil
+		})
+		g.Go(func() error {
+			<-ctx.Done()
+			shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			return hs.Shutdown(shutdownCtx)
+		})
+	}
 	err = g.Wait()
 	log.Info("stopped")
 	return err
+}
+
+// listenWeb listens for the web UI of konmon run: only on a loopback
+// address, since it has no authentication (in a Pod: kubectl
+// port-forward). It opens a second, read-only handle of the database with
+// few connections.
+func listenWeb(ctx context.Context, addr string) (net.Listener, *store.Store, error) {
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
+	if err != nil {
+		return nil, nil, fmt.Errorf("--web-listen: %w", err)
+	}
+	if !web.IsLoopbackAddr(ln.Addr()) {
+		_ = ln.Close()
+		return nil, nil, fmt.Errorf("--web-listen %s: only a loopback address (127.0.0.1, [::1]): the web UI has no authentication", addr)
+	}
+	// 2 for the requests the web UI limits (MaxConcurrent), 1 for a search.
+	st, err := store.OpenLive(ctx, dbPath, 3)
+	if err != nil {
+		_ = ln.Close()
+		return nil, nil, err
+	}
+	return ln, st, nil
 }
 
 // startupGrace is how long /healthz is OK before the first evaluation.
@@ -527,13 +665,13 @@ const startupGrace = 10 * time.Minute
 //   - /metrics: Prometheus metrics, to alert from outside when konmon does
 //     not evaluate (konmon cannot report that about itself).
 func healthServer(addr string, ev evaluations, types watchedTypes, volumes volumeFailures, containers, secrets, readyz errSource,
-	started time.Time, evalInterval time.Duration,
+	started time.Time, evalInterval time.Duration, extra ...func(io.Writer),
 ) *http.Server {
 	lastEvaluation := ev.LastEvaluation
 	mux := http.NewServeMux()
 	mux.HandleFunc("/metrics", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
-		writeMetrics(w, ev, types, volumes, containers, secrets, readyz, started, evalInterval)
+		writeMetrics(w, ev, types, volumes, containers, secrets, readyz, started, evalInterval, extra...)
 	})
 	mux.HandleFunc("/readyz", func(w http.ResponseWriter, _ *http.Request) {
 		last := lastEvaluation()
@@ -576,8 +714,13 @@ type errSource interface {
 // writeMetrics writes the metrics in the Prometheus text format. A handful
 // of gauges and one counter: no need for a client library.
 func writeMetrics(w io.Writer, ev evaluations, types watchedTypes, volumes volumeFailures, containers, secrets, readyz errSource,
-	started time.Time, evalInterval time.Duration,
+	started time.Time, evalInterval time.Duration, extra ...func(io.Writer),
 ) {
+	defer func() {
+		for _, e := range extra {
+			e(w)
+		}
+	}()
 	var lastSeconds float64
 	if last := ev.LastEvaluation(); !last.IsZero() {
 		lastSeconds = float64(last.UnixMilli()) / 1000
@@ -677,4 +820,40 @@ func probeResponse(w http.ResponseWriter, ok bool, last time.Time) {
 		return
 	}
 	_, _ = fmt.Fprintf(w, "ok, last evaluation: %s\n", formatTime(last))
+}
+
+// secretsRecipients parses --secrets-age-recipient and
+// --secrets-age-recipients-file: post-quantum age public keys (none: off).
+func secretsRecipients(keys []string, file string) ([]age.Recipient, error) {
+	var result []age.Recipient
+	for _, k := range keys {
+		if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(k)), "AGE-SECRET-KEY-") {
+			return nil, errors.New("--secrets-age-recipient: that is an identity (a private key): give its public key (age1..., age-keygen -y)")
+		}
+		k = strings.TrimSpace(k)
+		if !strings.HasPrefix(k, "age1pq1") {
+			return nil, errors.New("--secrets-age-recipient: a post-quantum public key (age1pq1..., age-keygen -pq) is needed: " +
+				"the data is kept for long, and X25519 keys (age1...) are not safe against future quantum computers")
+		}
+		r, err := age.ParseHybridRecipient(k)
+		if err != nil {
+			return nil, fmt.Errorf("--secrets-age-recipient: %w", err)
+		}
+		result = append(result, r)
+	}
+	if file != "" {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			return nil, fmt.Errorf("--secrets-age-recipients-file: %w", err)
+		}
+		if strings.Contains(strings.ToUpper(string(b)), "AGE-SECRET-KEY-") {
+			return nil, fmt.Errorf("--secrets-age-recipients-file %s: holds an identity (a private key): give public keys only (age-keygen -y)", file)
+		}
+		rs, err := age.ParsePostQuantumRecipients(bytes.NewReader(b))
+		if err != nil {
+			return nil, fmt.Errorf("--secrets-age-recipients-file %s: %w", file, err)
+		}
+		result = append(result, rs...)
+	}
+	return result, nil
 }

@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -309,12 +308,12 @@ func groupFindings(findings []*checks.Finding, hist *historyData, now time.Time)
 		g.findings = append(g.findings, f)
 	}
 	for _, g := range groups {
-		g.ev = hist.assess(g, now)
+		g.ev = assess(hist, g, now)
 	}
 	slices.SortFunc(groups, func(a, b *triageGroup) int {
 		return cmp.Or(
 			cmp.Compare(checks.SeverityRank(b.severity()), checks.SeverityRank(a.severity())), // critical first
-			cmp.Compare(verdictRank(a.ev.verdict), verdictRank(b.ev.verdict)),
+			cmp.Compare(verdictRank(a.ev.Verdict), verdictRank(b.ev.Verdict)),
 			cmp.Compare(len(b.findings), len(a.findings)),
 			cmp.Compare(a.title(), b.title()),
 		)
@@ -543,13 +542,13 @@ func (t *triageSession) askGroup(i, total int, g *triageGroup) (again bool, err 
 	}
 	t.printf("      %s\n      e.g. %s: %s\n", where, findingObject(g.findings[0]), g.findings[0].Message)
 	canTeach := g.check == "conditions" && g.condition != ""
-	if g.ev.verdict != "" {
+	if g.ev.Verdict != "" {
 		hint := map[string]string{
 			verdictFalsePositive: "if that is right for this type, teach the polarity (" + teachKey(g.status) + ")",
 			verdictInformational: "if it is not about health, teach it as informational (b)",
 			verdictReal:          "keep it (k)",
-		}[g.ev.verdict]
-		t.printf("      history: %s: %s. Suggestion: %s.\n", g.ev.verdict, g.ev.reason, hint)
+		}[g.ev.Verdict]
+		t.printf("      history: %s: %s. Suggestion: %s.\n", g.ev.Verdict, g.ev.Reason, hint)
 	}
 
 	rungs := t.ladder(g)
@@ -799,24 +798,16 @@ type rung struct {
 	count int // current findings it hides
 }
 
-// globQuote escapes the glob characters of a value, so a rule matches it
-// exactly (a key of an own check may contain "*" or "[").
-func globQuote(s string) string {
-	return globSpecial.ReplaceAllString(s, `\$0`)
-}
-
-var globSpecial = regexp.MustCompile(`[*?\[\\]`)
-
 // groupRule matches the findings of the group everywhere.
 func groupRule(g *triageGroup) config.IgnoreRule {
-	r := config.IgnoreRule{Check: globQuote(g.check), Resource: globQuote(g.resource), Condition: globQuote(g.condition)}
+	r := config.IgnoreRule{Check: config.GlobQuote(g.check), Resource: config.GlobQuote(g.resource), Condition: config.GlobQuote(g.condition)}
 	if g.check == checks.ErrorCheck {
 		// Only the failures of this check, never every failing check.
-		r.Key = globQuote(g.findings[0].Key)
+		r.Key = config.GlobQuote(g.findings[0].Key)
 	}
 	if g.check == "conditions" && g.condition != "" {
 		// The message of the conditions check starts with this.
-		r.Message = "^" + regexp.QuoteMeta(fmt.Sprintf("Condition %s=%s %s ", g.condition, g.status, g.reason))
+		r.Message = config.ConditionMessage(g.condition, g.status, g.reason)
 	}
 	return r
 }
@@ -850,16 +841,16 @@ func (t *triageSession) ladder(g *triageGroup) []rung {
 	}
 	if f.Check == checks.ErrorCheck {
 		// Never offer to hide every failing check with one key.
-		add("only failures of check "+f.Key, config.IgnoreRule{Check: f.Check, Key: globQuote(f.Key)})
+		add("only failures of check "+f.Key, config.IgnoreRule{Check: f.Check, Key: config.GlobQuote(f.Key)})
 		return rungs
 	}
 	add("only "+findingObject(f), config.IgnoreRule{
-		Check: globQuote(f.Check), Resource: globQuote(g.resource), Namespace: globQuote(f.Namespace),
-		Name: globQuote(f.Name), Key: globQuote(f.Key), Condition: globQuote(f.Condition), Container: globQuote(f.Container),
+		Check: config.GlobQuote(f.Check), Resource: config.GlobQuote(g.resource), Namespace: config.GlobQuote(f.Namespace),
+		Name: config.GlobQuote(f.Name), Key: config.GlobQuote(f.Key), Condition: config.GlobQuote(f.Condition), Container: config.GlobQuote(f.Container),
 	})
 	if f.Namespace != "" {
 		r := group
-		r.Namespace = globQuote(f.Namespace)
+		r.Namespace = config.GlobQuote(f.Namespace)
 		add("these findings in namespace "+f.Namespace, r)
 	}
 	add("these findings everywhere", group)
@@ -921,8 +912,8 @@ func (t *triageSession) baseline(until string) error {
 			continue
 		}
 		rule := &config.IgnoreRule{
-			Check: globQuote(f.Check), Resource: globQuote(findingResource(f)), Namespace: globQuote(f.Namespace),
-			Name: globQuote(f.Name), Key: globQuote(f.Key), Condition: globQuote(f.Condition), Container: globQuote(f.Container),
+			Check: config.GlobQuote(f.Check), Resource: config.GlobQuote(findingResource(f)), Namespace: config.GlobQuote(f.Namespace),
+			Name: config.GlobQuote(f.Name), Key: config.GlobQuote(f.Key), Condition: config.GlobQuote(f.Condition), Container: config.GlobQuote(f.Container),
 			Until: until, Comment: comment,
 		}
 		if err := t.editor.AddIgnore(rule); err != nil {

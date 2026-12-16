@@ -27,6 +27,8 @@ type Snapshot struct {
 	byOwner   map[string][]ownedItem
 	// partial types were only listed in these namespaces.
 	partial map[schema.GroupResource][]string
+	// skipNamespace: see SetSkippedNamespaces; nil if none is skipped.
+	skipNamespace func(string) bool
 	// pending types are watched, but their objects are not known yet.
 	pending map[schema.GroupResource]struct{}
 	// stale types: their list and watch calls fail since the time.
@@ -173,6 +175,19 @@ func (s *Snapshot) SetPartial(gr schema.GroupResource, namespaces []string) {
 		s.partial = map[schema.GroupResource][]string{}
 	}
 	s.partial[gr] = namespaces
+}
+
+// SetSkippedNamespaces marks the namespaces whose objects konmon does not
+// look into (--namespace, --exclude-namespace): they are not in the
+// snapshot, so listing them finds nothing.
+func (s *Snapshot) SetSkippedNamespaces(skip func(namespace string) bool) {
+	s.skipNamespace = skip
+}
+
+// CoversNamespace reports whether the objects of a namespace are looked
+// into: it is not skipped, see SetSkippedNamespaces.
+func (s *Snapshot) CoversNamespace(namespace string) bool {
+	return namespace == "" || s.skipNamespace == nil || !s.skipNamespace(namespace)
 }
 
 // covers returns an error if the objects of a type in a namespace are not

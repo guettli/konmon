@@ -334,6 +334,9 @@ func runChecks(ctx context.Context, o *checkOptions, only []string) (*checkRun, 
 	for gvr, namespaces := range listed.PerNamespace {
 		snap.SetPartial(gvr.GroupResource(), namespaces)
 	}
+	// Plain -n: only those namespaces are listed; with a glob all are,
+	// and the findings are filtered.
+	snap.SetSkippedNamespaces(skipNamespace(o.filter.plainNamespaces(), o.checks.excludeNamespaces))
 	// The kubelets are asked only if there is a PVC or Node to check: every
 	// summary holds the stats of all containers of the Node.
 	pvcs, nodes := schema.GroupResource{Resource: "persistentvolumeclaims"}, schema.GroupResource{Resource: "nodes"}

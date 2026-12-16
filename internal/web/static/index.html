@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>konmon</title>
+    <link rel="stylesheet" href="style.css" />
+    <script src="theme.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#/" id="skip">Skip to the page</a>
+    <header>
+      <a class="brand" href="#/overview">konmon</a>
+      <button type="button" id="menu" class="menu" aria-expanded="false" aria-controls="nav">☰ Menu</button>
+      <nav id="nav">
+        <span class="group">
+          <a href="#/overview" data-nav="overview">Overview</a>
+          <a href="#/findings" data-nav="findings">Findings</a>
+        </span>
+        <span class="group">
+          <a href="#/namespaces" data-nav="namespaces">Namespaces</a>
+          <a href="#/nodes" data-nav="nodes">Nodes</a>
+          <a href="#/pods" data-nav="pods">Pods</a>
+          <a href="#/images" data-nav="images">Images</a>
+          <a href="#/crashes" data-nav="crashes" id="nav-crashes" hidden>Crashes</a>
+        </span>
+        <span class="group">
+          <a href="#/events" data-nav="events">Events</a>
+          <a href="#/changes" data-nav="changes">Changes</a>
+        </span>
+        <span class="group">
+          <a href="#/resources" data-nav="resources">Resources</a>
+          <a href="#/volumes" data-nav="volumes">Volumes</a>
+        </span>
+        <span class="group">
+          <a href="#/objects" data-nav="objects">Objects</a>
+          <a href="#/types" data-nav="types">Types</a>
+        </span>
+      </nav>
+      <div class="gsearch" role="search">
+        <input
+          type="search"
+          id="gsearch"
+          placeholder="Find object…"
+          title="Find an object by name; Enter: full-text search over everything"
+          aria-label="Find an object by name, namespace or kind"
+          autocomplete="off"
+          aria-controls="gsearch-results"
+        />
+        <ul id="gsearch-results" class="gsearch-results" hidden></ul>
+      </div>
+      <span id="scope" class="scope" hidden></span>
+      <label
+        class="autorefresh"
+        title="Load the page again every 30 seconds (not on object pages, not for a time in the past)"
+        ><input type="checkbox" id="autorefresh" /> auto-refresh</label
+      >
+      <span id="summary" class="summary"></span>
+      <select id="theme" aria-label="Colours" title="Colours">
+        <option value="">system</option>
+        <option value="light">light</option>
+        <option value="dark">dark</option>
+      </select>
+      <a class="help-link" href="#/help" data-nav="help" title="Help (?)">?</a>
+    </header>
+    <div id="stale" class="stale" hidden></div>
+    <main id="main" tabindex="-1"><p class="muted">Loading…</p></main>
+    <script src="lib.js"></script>
+    <script src="findings.js"></script>
+    <script src="objects.js"></script>
+    <script src="changes.js"></script>
+    <script src="resources.js"></script>
+    <script src="volumes.js"></script>
+    <script src="namespaces.js"></script>
+    <script src="pods.js"></script>
+    <script src="events.js"></script>
+    <script src="images.js"></script>
+    <script src="crashes.js"></script>
+    <script src="search.js"></script>
+    <script src="nodes.js"></script>
+    <script src="overview.js"></script>
+    <script src="object.js"></script>
+    <script src="namespace.js"></script>
+    <script src="help.js"></script>
+    <script src="main.js"></script>
+  </body>
+</html>

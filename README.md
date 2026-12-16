@@ -10,7 +10,7 @@ It lists all resources once (every CRD included), prints what is unhealthy, and 
 
 konmon also watches **all** resources of a Kubernetes cluster (including every CRD), keeps a local copy with history in SQLite, runs **checks written in TypeScript or JavaScript** on every object, and sends alerts to Alertmanager.
 
-The 47 core checks (unhealthy `status.conditions` of any resource, crash-looping or unstartable containers, Services without endpoints, dangling references, full volumes, certificates and kubeconfig or Argo CD credentials which expire soon, and more; ported from [check-conditions](https://github.com/guettli/check-conditions), [k8sgpt](https://github.com/k8sgpt-ai/k8sgpt) and [Popeye](https://github.com/derailed/popeye)) are ordinary check files embedded in the binary. Your own checks work exactly the same way: no recompiling, and a check of yours with the name of a core check replaces it.
+The core checks (unhealthy `status.conditions` of any resource, crash-looping or unstartable containers, Services without endpoints, dangling references, full volumes, certificates and kubeconfig or Argo CD credentials which expire soon, and more; ported from [check-conditions](https://github.com/guettli/check-conditions), [k8sgpt](https://github.com/k8sgpt-ai/k8sgpt) and [Popeye](https://github.com/derailed/popeye)) are ordinary check files embedded in the binary. Your own checks work exactly the same way: no recompiling, and a check of yours with the name of a core check replaces it.
 
 Conditions have one big advantage over logs and events: they show the current state, and a warning disappears as soon as the desired state is reached. But `status.conditions` only shows *now*. konmon records every change, so you can answer "what was wrong at 03:00?" and "when did this machine become not ready?".
 
@@ -75,6 +75,11 @@ konmon triage --context prod
 # Monitor: keep the history and send alerts.
 konmon run --db konmon.db --config konmon.yaml --alertmanager-url http://alertmanager:9093
 
+# Browse it in the browser: findings, events, changes, workloads, nodes,
+# volumes, the history of every object (http://127.0.0.1:8090, read-only).
+# In a cluster: konmon run --web-listen=127.0.0.1:8090 and kubectl port-forward.
+konmon web --db konmon.db
+
 # What was wrong two hours ago? What happened to this object?
 konmon findings --db konmon.db --at 2h
 konmon history --db konmon.db -n kube-system pods/coredns-6799fbcd5-abcde
@@ -101,7 +106,7 @@ In a cluster: `kubectl apply -k 'github.com/guettli/konmon/deploy?ref=main'` to 
 
 ## Documentation
 
-- [Using konmon](docs/usage.md): `check`, `findings`, `history`, `drain-check`, `volumes`, `certs`, `suggest-requests`, the database
+- [Using konmon](docs/usage.md): `check`, `findings`, `history`, `web`, `drain-check`, `volumes`, `certs`, `suggest-requests`, the database
 - [Checks](docs/checks.md): the core checks, and how to write your own in TypeScript
 - [Ignoring findings](docs/config.md): the config file, teaching condition polarity, escalating findings which stay, `konmon triage`
 - [Running in a cluster](docs/deploy.md): manifests, flags, alerts, memory

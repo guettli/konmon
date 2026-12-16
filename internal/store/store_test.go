@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -578,5 +579,99 @@ func TestOpenWithoutTokensDoesNotVacuum(t *testing.T) {
 	defer func() { _ = s.Close() }()
 	if done := countRows(t, s, `SELECT count(*) FROM purges WHERE name = '`+purgeName+`'`); done != 1 {
 		t.Fatalf("purge not recorded: %d", done)
+	}
+}
+
+// TestChangesUsesTheTimeIndex: a page after the first (with a cursor) reads
+// a range of revisions_by_time; an OR in the condition made SQLite scan
+// from since on (1.7 s instead of 8 ms on 200k revisions).
+func TestChangesUsesTheTimeIndex(t *testing.T) {
+	s := openTestStore(t)
+	query, args := changesQuery(ChangeQuery{Since: t0, Before: Cursor{At: t0.Add(time.Hour), RowID: 7}, Limit: 10})
+	rows, err := s.db.QueryContext(context.Background(), "EXPLAIN QUERY PLAN "+query, args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var plan []string
+	for rows.Next() {
+		var id, parent, notused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(plan) == 0 || !strings.Contains(plan[0], "revisions_by_time (observed_at>? AND observed_at<?)") ||
+		slices.ContainsFunc(plan, func(p string) bool { return strings.Contains(p, "TEMP B-TREE") || strings.Contains(p, "MULTI-INDEX") }) {
+		t.Errorf("plan: %q", plan)
+	}
+}
+
+// TestListObjectsMatch: with Sort match the name itself comes first, then
+// names starting with the word, the shorter first, whatever the resource.
+func TestListObjectsMatch(t *testing.T) {
+	s := openTestStore(t)
+	deploy := schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}
+	update(t, s, func(tx *Tx) error {
+		for i, o := range []struct {
+			gvr  schema.GroupVersionResource
+			kind string
+			name string
+		}{
+			{podRef.GVR, "Pod", "a-nginx"},
+			{podRef.GVR, "Pod", "nginx-abc-123"},
+			{podRef.GVR, "Pod", "nginx-x"},
+			{deploy, "Deployment", "nginx"},
+		} {
+			ref := ObjectRef{GVR: o.gvr, Kind: o.kind, Namespace: "web", Name: o.name, UID: fmt.Sprint("m", i)}
+			if _, err := tx.UpsertObject(ref, "1", "h", []byte(`{}`), true, t0); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	rows, _, err := s.ListObjects(context.Background(), ObjectQuery{Search: "NGINX", Sort: "match", Limit: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, 0, len(rows))
+	for _, r := range rows {
+		names = append(names, r.Name)
+	}
+	if !slices.Equal(names, []string{"nginx", "nginx-x", "nginx-abc-123"}) {
+		t.Errorf("got %q", names)
+	}
+}
+
+func TestOpeningHours(t *testing.T) {
+	s := openTestStore(t)
+	f := checks.Finding{Check: "c", Severity: checks.SeverityWarning, GVR: podRef.GVR, Kind: "Pod", Namespace: "ns", Name: "p1", UID: "uid-1", Message: "m"}
+	// Opened, resolved, opened again.
+	for i, open := range []bool{true, false, true} {
+		var fs []checks.Finding
+		if open {
+			fs = []checks.Finding{f}
+		}
+		update(t, s, func(tx *Tx) error {
+			_, _, err := tx.SyncFindings(fs, nil, t0.Add(time.Duration(i)*time.Minute))
+			return err
+		})
+	}
+	counts, hours, err := s.OpeningHours(context.Background(), t0, t0.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(counts) != 1 || len(hours) != 1 {
+		t.Fatalf("got %v %v", counts, hours)
+	}
+	for key, n := range counts {
+		// Two openings in one hour: one hour.
+		if n != 2 || len(hours[key]) != 1 || !hours[key][0].Equal(t0.Truncate(time.Hour)) {
+			t.Errorf("%d %v", n, hours[key])
+		}
 	}
 }

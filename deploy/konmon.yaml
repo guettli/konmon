@@ -96,6 +96,8 @@ spec:
             - --config=/config/konmon.yaml
             # - --cluster-name=prod
             # - --alertmanager-url=http://alertmanager.monitoring.svc:9093
+            # The web UI, on loopback only: kubectl port-forward. See docs/deploy.md.
+            # - --web-listen=127.0.0.1:8090
           ports:
             - name: http
               containerPort: 8080
