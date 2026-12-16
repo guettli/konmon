@@ -244,6 +244,14 @@ pre .del {
   background: var(--del);
   display: block;
 }
+pre .add mark {
+  background: rgb(46 160 67 / 40%);
+  color: inherit;
+}
+pre .del mark {
+  background: rgb(248 81 73 / 40%);
+  color: inherit;
+}
 pre .hunk {
   color: var(--muted);
   display: block;

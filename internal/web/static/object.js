@@ -72,14 +72,58 @@ function timeline(o) {
 
 function diffPre(text) {
   const pre = el("pre", {});
-  for (const line of text.split("\n")) {
-    let cls = "";
-    if (line.startsWith("+") && !line.startsWith("+++")) cls = "add";
-    else if (line.startsWith("-") && !line.startsWith("---")) cls = "del";
-    else if (line.startsWith("@@")) cls = "hunk";
+  const lines = text.split("\n");
+  const kind = (l) =>
+    l.startsWith("+") && !l.startsWith("+++") ? "add" : l.startsWith("-") && !l.startsWith("---") ? "del" : "";
+  for (let i = 0; i < lines.length;) {
+    const line = lines[i];
+    // A run of removed lines followed by as many added ones: the pairs
+    // show which part of each line changed (an image tag in a long line).
+    if (kind(line) === "del") {
+      let d = i;
+      while (d < lines.length && kind(lines[d]) === "del") d++;
+      let a = d;
+      while (a < lines.length && kind(lines[a]) === "add") a++;
+      const n = d - i;
+      if (a - d === n) {
+        for (let k = 0; k < n; k++) pre.append(changedLine(lines[i + k], lines[d + k], "del"));
+        for (let k = 0; k < n; k++) pre.append(changedLine(lines[d + k], lines[i + k], "add"));
+        i = a;
+        continue;
+      }
+    }
+    const cls = kind(line) || (line.startsWith("@@") ? "hunk" : "");
     pre.append(cls ? el("span", { class: cls }, line) : document.createTextNode(line + "\n"));
+    i++;
   }
   return pre;
+}
+
+// changedLine shows line (of a diff, with its +/- sign) with the part
+// which differs from other marked: what is the same at the start and the
+// end is not.
+function changedLine(line, other, cls) {
+  const a = line.slice(1),
+    b = other.slice(1);
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  let end = 0;
+  while (end < a.length - start && end < b.length - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+  // Not in the middle of a character (an emoji is two code units).
+  const low = (s, i) => i > 0 && i < s.length && s.charCodeAt(i) >= 0xdc00 && s.charCodeAt(i) <= 0xdfff;
+  if (low(a, start)) start--;
+  if (low(a, a.length - end)) end--;
+  // Little in common besides the indentation: the whole line changed,
+  // no mark.
+  const indent = a.length - a.trimStart().length;
+  if (Math.max(0, start - indent) + end < 3) return el("span", { class: cls }, line);
+  return el(
+    "span",
+    { class: cls },
+    line[0] + a.slice(0, start),
+    a.length - end > start ? el("mark", {}, a.slice(start, a.length - end)) : "",
+    a.slice(a.length - end),
+  );
 }
 
 const kindOfResource = Object.fromEntries(Object.entries(workloadResource).map(([k, v]) => [v, k]));
