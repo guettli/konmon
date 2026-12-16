@@ -765,6 +765,7 @@ async function viewObject(args, params) {
     ),
     o.workload ? workloadLine(o.workload) : null,
     o.containers?.length ? [el("h2", {}, `Containers (${o.containers.length})`), containerTable(o.containers)] : null,
+    !o.deletedAt && o.conditions.length ? [el("h2", {}, "Conditions now"), conditionsNow(o.conditions)] : null,
     nodeBox ? [el("h2", {}, "Node"), nodeBox] : null,
     podsBox,
     o.resource === "persistentvolumeclaims" && !o.deletedAt
@@ -1088,6 +1089,59 @@ function containerTable(containers) {
       { key: "memory", label: "Memory", value: (c) => res(c.memoryRequest, c.memoryLimit) },
     ],
     containers,
+    "",
+  );
+}
+
+// conditionPolarity: the status a condition type has when all is well;
+// types not listed are shown without judgement.
+const conditionPolarity = {
+  Ready: "True",
+  Available: "True",
+  Progressing: "True",
+  Initialized: "True",
+  ContainersReady: "True",
+  PodScheduled: "True",
+  PodReadyToStartContainers: "True",
+  MemoryPressure: "False",
+  DiskPressure: "False",
+  PIDPressure: "False",
+  NetworkUnavailable: "False",
+  ReplicaFailure: "False",
+  Failed: "False",
+};
+
+// conditionsNow: the newest state of each condition type from the
+// recorded changes (a removed one left out), those which are not as they
+// should be first.
+function conditionsNow(changes) {
+  const latest = new Map();
+  for (const c of [...changes].sort((a, b) => Date.parse(a.observedAt) - Date.parse(b.observedAt))) {
+    if (c.change === "removed") latest.delete(c.type);
+    else latest.set(c.type, c);
+  }
+  const bad = (c) => conditionPolarity[c.type] !== undefined && c.status !== conditionPolarity[c.type];
+  const rows = [...latest.values()].map((c) => ({ ...c, _bad: bad(c) ? 1 : 0, _class: bad(c) ? "problem" : "" }));
+  rows.sort((a, b) => b._bad - a._bad || a.type.localeCompare(b.type));
+  return localTable(
+    [
+      { key: "type", label: "Condition", value: (c) => c.type, cls: "nowrap" },
+      {
+        key: "status",
+        label: "Status",
+        value: (c) => c.status,
+        cell: (c) => el("td", { class: c._bad ? "level-WARN" : "" }, c.status),
+      },
+      { key: "reason", label: "Reason", value: (c) => c.reason || "", cls: "nowrap" },
+      { key: "message", label: "Message", value: (c) => c.message || "", cls: "msg" },
+      {
+        key: "since",
+        label: "Since",
+        value: (c) => c.lastTransitionTime || c.observedAt,
+        cell: (c) => timeCell(c.lastTransitionTime || c.observedAt),
+      },
+    ],
+    rows,
     "",
   );
 }
