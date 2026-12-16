@@ -1868,34 +1868,39 @@ function apiServiceLine(a) {
 }
 
 // statefulVolumes: the PVCs of a StatefulSet, <template>-<name>-<ordinal>,
-// with the usage of their volumes; those of ordinals without a Pod (left
+// with the usage of their volumes; those whose Pod is not stored (left
 // after a scale-down) marked: they still cost storage.
 function statefulVolumes(o) {
-  const c = o.claims;
   const box = el("div", {}, el("p", { class: "muted" }, "Loading…"));
-  const prefixes = c.templates.map((t) => `${t}-${o.name}-`);
-  api("/api/volumes")
-    .then((data) => {
-      const rows = [];
-      for (const v of data.volumes) {
-        if (v.namespace !== o.namespace) continue;
-        const i = prefixes.findIndex((p) => v.pvc.startsWith(p) && /^\d+$/.test(v.pvc.slice(p.length)));
-        if (i < 0) continue;
-        const ordinal = Number(v.pvc.slice(prefixes[i].length));
-        const unused = ordinal < c.start || ordinal >= c.start + c.replicas;
-        rows.push({ ...v, template: c.templates[i], ordinal, unused });
-      }
+  api(`/api/objects/${encodeURIComponent(o.uid)}/volumes`)
+    .then((data) =>
       fill(
         box,
         data.note ? el("p", { class: "muted" }, data.note) : null,
-        rows.length
+        data.volumes.length
           ? localTable(
               [
                 {
                   key: "pvc",
                   label: "PVC",
                   value: (v) => v.pvc,
-                  cell: (v) => el("td", { class: "wrap" }, objectLink(v.uid, v.pvc)),
+                  cell: (v) =>
+                    el(
+                      "td",
+                      { class: "wrap" },
+                      objectLink(v.uid, v.pvc),
+                      v.nodeFilesystem
+                        ? el(
+                            "div",
+                            {
+                              class: "muted",
+                              title:
+                                "A directory on the node's filesystem (local-path): the numbers are the node's disk",
+                            },
+                            "node filesystem",
+                          )
+                        : null,
+                    ),
                 },
                 { key: "template", label: "Template", value: (v) => v.template, cls: "nowrap" },
                 {
@@ -1905,11 +1910,14 @@ function statefulVolumes(o) {
                   cell: (v) =>
                     el(
                       "td",
-                      v.unused
-                        ? { class: "nowrap level-WARN", title: "No Pod of this ordinal: kept after a scale-down." }
+                      v.noPod
+                        ? {
+                            class: "nowrap level-WARN",
+                            title: "Its Pod is not stored: left after a scale-down, or not created yet.",
+                          }
                         : { class: "nowrap" },
                       String(v.ordinal),
-                      v.unused ? " (no Pod)" : "",
+                      v.noPod ? " (no Pod)" : "",
                     ),
                 },
                 {
@@ -1917,7 +1925,11 @@ function statefulVolumes(o) {
                   label: "Size",
                   value: (v) => v.capacityBytes ?? -1,
                   cell: (v) =>
-                    el("td", { class: "nowrap" }, v.capacityBytes ? bytes(v.capacityBytes) : v.requested || ""),
+                    el(
+                      "td",
+                      { class: "nowrap" },
+                      v.capacityBytes ? bytes(v.capacityBytes) : v.requested ? `${v.requested} requested` : "",
+                    ),
                 },
                 {
                   key: "used",
@@ -1932,12 +1944,12 @@ function statefulVolumes(o) {
                   cell: (v) => percentCell(v.freePercent),
                 },
               ],
-              rows,
-              "ordinal",
+              data.volumes.sort((a, b) => a.ordinal - b.ordinal || a.template.localeCompare(b.template)),
+              "",
             )
           : el("p", { class: "muted" }, "No PVC of its templates stored."),
-      );
-    })
+      ),
+    )
     .catch((err) => fill(box, el("p", { class: "error" }, err.message)));
   return box;
 }

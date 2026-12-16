@@ -84,6 +84,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/objects/{uid}/boundby", s.boundBy)
 	mux.HandleFunc("GET /api/quotas", s.quotas)
 	mux.HandleFunc("GET /api/objects/{uid}/referencedby", s.referencedBy)
+	mux.HandleFunc("GET /api/objects/{uid}/volumes", s.statefulSetVolumes)
 	mux.HandleFunc("GET /api/objects/{uid}/revisionpaths", s.revisionPaths)
 	mux.HandleFunc("GET /api/findings/{id}/rules", s.rules)
 	mux.HandleFunc("GET /api/evidence", s.evidence)
@@ -602,6 +603,8 @@ func (s *Server) object(w http.ResponseWriter, r *http.Request) {
 	now := s.now()
 	d := objectDetail{Object: toObject(&row), Findings: []Finding{}, Conditions: []ConditionChange{}, Revisions: []RevisionInfo{}}
 	d.YAML = toYAML(data)
+	// A deleted StatefulSet's PVCs stay (whenDeleted Retain).
+	d.Claims = statefulClaims(d.Resource, data)
 	if d.DeletedAt.IsZero() {
 		d.Workload = workloadStatus(d.Resource, data)
 		d.Job = jobStatus(d.Resource, data)
@@ -609,7 +612,6 @@ func (s *Server) object(w http.ResponseWriter, r *http.Request) {
 		d.Budget = disruptionBudget(d.Resource, data)
 		d.Quota = quotaInfo(d.Resource, data)
 		d.Limits = limitRange(d.Resource, data)
-		d.Claims = statefulClaims(d.Resource, data)
 		d.ServiceInfo = serviceInfo(d.Resource, data)
 		if d.Volume, err = s.volumeClaim(ctx, d.Resource, data); err != nil {
 			s.fail(w, err)

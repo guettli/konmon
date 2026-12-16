@@ -117,6 +117,7 @@ The pages read a JSON API on the same address, also usable with `curl` and `jq` 
 | `/api/objects/{uid}/boundby` | the bindings which grant a Role or ClusterRole, with their subjects, and the ClusterRoles it is aggregated into | |
 | `/api/quotas` | the ResourceQuotas of a namespace, each resource used against hard | `namespace` (required) |
 | `/api/objects/{uid}/referencedby` | the Ingresses, webhook configurations and APIServices which call a Service, and how | |
+| `/api/objects/{uid}/volumes` | the PVCs of a StatefulSet's volumeClaimTemplates with the usage of their volumes, and whether the Pod of their ordinal is stored | |
 | `/api/objects/{uid}/revisionpaths` | the fields each of the newest revisions changed, newest first | `limit` (at most 50) |
 | `/api/objects/{uid}/rollouts` | the revisions of a Deployment | |
 | `/api/changes` | stored changes, newest first | `since`, `from`, `until`, `resource`, `namespace`, `cluster=1`, `q`, `status=1`, `first=1`, `before` (cursor `next`), `limit` |
