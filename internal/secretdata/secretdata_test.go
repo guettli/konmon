@@ -23,9 +23,9 @@ import (
 	"github.com/guettli/konmon/internal/store"
 )
 
-func identity(t *testing.T) *age.X25519Identity {
+func identity(t *testing.T) *age.HybridIdentity {
 	t.Helper()
-	id, err := age.GenerateX25519Identity()
+	id, err := age.GenerateHybridIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,9 +94,9 @@ func TestTracker(t *testing.T) {
 
 const sentinel = "SENTINEL-7d1f0c-do-not-store"
 
-func secret(name string, rv string, typ corev1.SecretType, data map[string][]byte, annotations map[string]string) *corev1.Secret {
+func secret(name string, typ corev1.SecretType, data map[string][]byte, annotations map[string]string) *corev1.Secret {
 	return &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "shop", Name: name, UID: types.UID("uid-" + name), ResourceVersion: rv, Annotations: annotations},
+		ObjectMeta: metav1.ObjectMeta{Namespace: "shop", Name: name, UID: types.UID("uid-" + name), ResourceVersion: "1", Annotations: annotations},
 		Type:       typ, Data: data,
 	}
 }
@@ -136,9 +136,9 @@ func TestCollector(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := identity(t)
-	db := secret("db", "1", corev1.SecretTypeOpaque, map[string][]byte{"password": []byte(sentinel)}, nil)
-	helm := secret("sh.helm.release.v1.web.v1", "1", "helm.sh/release.v1", map[string][]byte{"release": []byte(sentinel)}, nil)
-	token := secret("sa-token", "1", corev1.SecretTypeServiceAccountToken, map[string][]byte{"token": []byte(sentinel)},
+	db := secret("db", corev1.SecretTypeOpaque, map[string][]byte{"password": []byte(sentinel)}, nil)
+	helm := secret("sh.helm.release.v1.web.v1", "helm.sh/release.v1", map[string][]byte{"release": []byte(sentinel)}, nil)
+	token := secret("sa-token", corev1.SecretTypeServiceAccountToken, map[string][]byte{"token": []byte(sentinel)},
 		map[string]string{corev1.ServiceAccountNameKey: "default"})
 	client := fake.NewClientset(db, helm, token)
 	var gets atomic.Int32
@@ -210,7 +210,7 @@ func TestCollectorForbidden(t *testing.T) {
 		return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "secrets"}, "db", nil)
 	})
 	c := &Collector{Client: client.CoreV1(), Store: st, Recipients: []age.Recipient{identity(t).Recipient()}, Rate: 1000}
-	c.Observe(meta(secret("db", "1", corev1.SecretTypeOpaque, nil, nil)))
+	c.Observe(meta(secret("db", corev1.SecretTypeOpaque, nil, nil)))
 	done := make(chan error)
 	go func() { done <- c.Run(ctx) }()
 	select {
@@ -222,7 +222,7 @@ func TestCollectorForbidden(t *testing.T) {
 		t.Fatal("Run did not stop")
 	}
 	// Later Secrets are not noted any more.
-	c.Observe(meta(secret("other", "1", corev1.SecretTypeOpaque, nil, nil)))
+	c.Observe(meta(secret("other", corev1.SecretTypeOpaque, nil, nil)))
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if len(c.pending) != 0 {

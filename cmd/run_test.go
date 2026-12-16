@@ -188,7 +188,7 @@ func TestListenWebLoopbackOnly(t *testing.T) {
 }
 
 func TestSecretsRecipients(t *testing.T) {
-	id, err := age.GenerateX25519Identity()
+	id, err := age.GenerateHybridIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +207,11 @@ func TestSecretsRecipients(t *testing.T) {
 		t.Errorf("flag and file: %v %v", r, err)
 	}
 	// A private key given by mistake: refused, without echoing it.
-	for _, bad := range []string{id.String(), "age1nonsense"} {
+	classic, err := age.GenerateX25519Identity() //nolint:staticcheck // a classic key, refused
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{id.String(), "age1pq1nonsense", classic.Recipient().String()} {
 		_, err := secretsRecipients([]string{bad}, "")
 		if err == nil || strings.Contains(err.Error(), id.String()) {
 			t.Errorf("%.12s...: %v", bad, err)

@@ -129,14 +129,14 @@ loopback `--listen`.
 ## Secrets, encrypted
 
 By default konmon stores only the metadata of Secrets: the database and its backups hold no credentials. With
-`--secrets-age-recipient age1...` (repeatable, or `--secrets-age-recipients-file` with one per line) konmon also
+`--secrets-age-recipient age1pq1...` (repeatable, or `--secrets-age-recipients-file` with one per line) konmon also
 stores their data, encrypted with [age](https://age-encryption.org) to these public keys, so that "which key of
 which Secret changed at 03:00?" has an answer later:
 
 ```sh
-age-keygen -o konmon-secrets.key      # on your laptop; keep this file there
-age-keygen -y konmon-secrets.key      # the public key: age1...
-konmon run --secrets-age-recipient age1...
+age-keygen -pq -o konmon-secrets.key  # on your laptop; keep this file there
+age-keygen -y konmon-secrets.key      # the public key: age1pq1...
+konmon run --secrets-age-recipient age1pq1...
 ```
 
 - The watch stays metadata-only. When it sees a new version of a Secret, konmon reads that Secret once (`get` on
@@ -148,6 +148,8 @@ konmon run --secrets-age-recipient age1...
 - Change detection without being able to decrypt: konmon keeps, in memory only, an HMAC of each Secret's data with
   a random key of the running process; never a plain hash (it would allow guessing weak passwords). After a restart
   each Secret is stored once more.
+- Only post-quantum keys (`age-keygen -pq`, age 1.3 or newer): the data is kept for long, and ciphertext recorded
+  today could be decrypted by a quantum computer later if it were encrypted to a classic X25519 key.
 - Each row is padded (to a power of two, at least 512 bytes), so its size tells little about the data. The row's
   Secret (UID) and version are encrypted with the data and checked on decryption, so a row copied to another
   Secret is detected.

@@ -126,9 +126,9 @@ func init() {
 	f.IntVar(&runOpts.crashLogBytes, "crash-log-bytes", crashlogs.DefaultMaxBytes, "Maximum size of the stored logs of a failed container instance; longer logs are cut at the front.")
 	f.Float64Var(&runOpts.crashLogRate, "crash-log-rate", crashlogs.DefaultRate, "Reads of crash logs per second at most; a crash-looping container is read at most every 10 minutes.")
 	f.StringArrayVar(&runOpts.secretsRecipients, "secrets-age-recipient", nil, "Store the data of Secrets, encrypted with age to this "+
-		"public key (age1...; repeatable): once per change, read when the watch sees a new version. konmon run cannot decrypt it; "+
+		"post-quantum public key (age1pq1..., from age-keygen -pq; repeatable): once per change, read when the watch sees a new version. konmon run cannot decrypt it; "+
 		"konmon web shows it with the identity. Not of Helm release and service account token Secrets. Needs get on secrets.")
-	f.StringVar(&runOpts.secretsRecipientFile, "secrets-age-recipients-file", "", "Like --secrets-age-recipient: a file with one public key (age1...) per line.")
+	f.StringVar(&runOpts.secretsRecipientFile, "secrets-age-recipients-file", "", "Like --secrets-age-recipient: a file with one post-quantum public key (age1pq1...) per line.")
 	f.IntVar(&runOpts.alertLogLines, "alert-log-lines", podlogs.DefaultLines, "Last log lines of the container in the 'logs' annotation of a firing alert about a Pod container "+
 		"(of the previous instance if it restarted). Needs get on pods/log. 0 disables it.")
 	f.DurationVar(&runOpts.usageInterval, "usage-interval", time.Minute, "Time between two samples of container CPU and memory use from the metrics API "+
@@ -812,14 +812,19 @@ func probeResponse(w http.ResponseWriter, ok bool, last time.Time) {
 }
 
 // secretsRecipients parses --secrets-age-recipient and
-// --secrets-age-recipients-file: age public keys (none: off).
+// --secrets-age-recipients-file: post-quantum age public keys (none: off).
 func secretsRecipients(keys []string, file string) ([]age.Recipient, error) {
 	var result []age.Recipient
 	for _, k := range keys {
 		if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(k)), "AGE-SECRET-KEY-") {
 			return nil, errors.New("--secrets-age-recipient: that is an identity (a private key): give its public key (age1..., age-keygen -y)")
 		}
-		r, err := age.ParseX25519Recipient(strings.TrimSpace(k))
+		k = strings.TrimSpace(k)
+		if !strings.HasPrefix(k, "age1pq1") {
+			return nil, errors.New("--secrets-age-recipient: a post-quantum public key (age1pq1..., age-keygen -pq) is needed: " +
+				"the data is kept for long, and X25519 keys (age1...) are not safe against future quantum computers")
+		}
+		r, err := age.ParseHybridRecipient(k)
 		if err != nil {
 			return nil, fmt.Errorf("--secrets-age-recipient: %w", err)
 		}
@@ -833,7 +838,7 @@ func secretsRecipients(keys []string, file string) ([]age.Recipient, error) {
 		if strings.Contains(strings.ToUpper(string(b)), "AGE-SECRET-KEY-") {
 			return nil, fmt.Errorf("--secrets-age-recipients-file %s: holds an identity (a private key): give public keys only (age-keygen -y)", file)
 		}
-		rs, err := age.ParseRecipients(bytes.NewReader(b))
+		rs, err := age.ParsePostQuantumRecipients(bytes.NewReader(b))
 		if err != nil {
 			return nil, fmt.Errorf("--secrets-age-recipients-file %s: %w", file, err)
 		}

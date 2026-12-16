@@ -73,7 +73,7 @@ func (s *Store) SecretDataHistory(ctx context.Context, uid string) ([]SecretData
 
 // pruneSecretDataSQL deletes the versions older than the cutoff, but not
 // the newest one of a Secret which still exists: it is the data now.
-const pruneSecretDataSQL = `
+const pruneSecretDataSQL = ` //nolint:gosec // SQL, no credential
 DELETE FROM secret_data AS s WHERE observed_at < ? AND (
 	EXISTS (SELECT 1 FROM secret_data n WHERE n.uid = s.uid AND n.observed_at > s.observed_at)
 	OR NOT EXISTS (SELECT 1 FROM objects o WHERE o.uid = s.uid AND o.deleted_at IS NULL))`
