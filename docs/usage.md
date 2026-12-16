@@ -125,6 +125,7 @@ The pages read a JSON API on the same address, also usable with `curl` and `jq` 
 | `/api/events` | condition changes, findings opened and resolved, changes of objects, deletions | `since`, `from`, `until`, `namespace`, `initial=1`, `ignored=1`, `changes=0` |
 | `/api/pods` | Pods like kubectl get pods | `namespace`, `node`, `owner` (Kind/name), `selector` |
 | `/api/nodes`, `/api/nodes/{name}` | Nodes with requests and allocatable | |
+| `/api/nodes/{name}/drain` | the Pods on a Node and what `kubectl drain` does with each: evict, skip, ignore or lose, the flags it needs, emptyDir volumes | |
 | `/api/namespaces` | findings, changes and objects per namespace | |
 | `/api/usage` | requests against use per container, suggestions | `since`, `namespace`, `minHours`, `spark=1` (per container up to 42 points, an hour or more each, of CPU millicores and memory MiB, -1 without data) |
 | `/api/usage/series` | the hourly use of one container | `namespace`, `kind`, `workload`, `container`, `since` |

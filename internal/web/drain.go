@@ -36,9 +36,10 @@ func (s *Server) drainPods(w http.ResponseWriter, r *http.Request) {
 		if !bytes.Contains(data, needle) {
 			return nil
 		}
-		// Not decodable: not listed.
+		// Not decodable: no nodeName, not listed.
 		var p corev1.Pod
-		if json.Unmarshal(data, &p) != nil || p.Spec.NodeName != node {
+		_ = json.Unmarshal(data, &p)
+		if p.Spec.NodeName != node {
 			return nil
 		}
 		result = append(result, drainAction(toObject(&row), &p))
