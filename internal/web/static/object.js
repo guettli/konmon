@@ -764,6 +764,7 @@ async function viewObject(args, params) {
       o.deletedAt ? [el("dt", {}, "Deleted"), el("dd", { title: o.deletedAt }, ago(o.deletedAt))] : null,
     ),
     o.workload ? workloadLine(o.workload) : null,
+    o.job ? jobLine(o.job) : null,
     o.containers?.length ? [el("h2", {}, `Containers (${o.containers.length})`), containerTable(o.containers)] : null,
     o.conditionsNow?.length ? [el("h2", {}, "Conditions now"), conditionsNow(o.conditionsNow)] : null,
     nodeBox ? [el("h2", {}, "Node"), nodeBox] : null,
@@ -1139,5 +1140,52 @@ function conditionsNow(conditions) {
     ],
     rows,
     "",
+  );
+}
+
+// jobLine: a Job (running, succeeded, failed of completions, done) or a
+// CronJob (schedule, suspended, last run and last success) in one line.
+function jobLine(j) {
+  if (j.schedule !== undefined && j.schedule !== "")
+    return el(
+      "div",
+      { class: "workload-line" },
+      el(
+        "p",
+        {},
+        `schedule ${j.schedule}`,
+        j.suspended ? el("span", { class: "level-WARN" }, " · suspended") : "",
+        ` · ${j.active} running`,
+        " · last started ",
+        j.lastSchedule ? el("span", { title: j.lastSchedule }, ago(j.lastSchedule)) : "never",
+        " · last succeeded ",
+        j.lastSuccessful
+          ? el(
+              "span",
+              {
+                title: j.lastSuccessful,
+                // Started since, but none succeeded since: the newer runs failed or run.
+                class:
+                  j.lastSchedule && Date.parse(j.lastSchedule) > Date.parse(j.lastSuccessful) + 3600000
+                    ? "level-WARN"
+                    : "",
+              },
+              ago(j.lastSuccessful),
+            )
+          : el("span", { class: j.lastSchedule ? "level-WARN" : "" }, "never"),
+      ),
+    );
+  return el(
+    "div",
+    { class: "workload-line" },
+    el(
+      "p",
+      { class: j.done?.startsWith("Failed") ? "level-WARN" : "" },
+      `${j.active} running, ${j.succeeded} succeeded`,
+      j.completions ? ` of ${j.completions}` : "",
+      `, ${j.failed} failed`,
+      j.done ? ` · ${j.done}` : "",
+      j.suspended ? " · suspended" : "",
+    ),
   );
 }

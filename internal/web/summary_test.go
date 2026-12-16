@@ -65,3 +65,21 @@ func TestPodContainers(t *testing.T) {
 		t.Errorf("failed init %+v, job %+v", failed, job)
 	}
 }
+
+func TestJobStatus(t *testing.T) {
+	job := `{"spec":{"completions":3},"status":{"active":1,"succeeded":1,"failed":2,
+		"conditions":[{"type":"Failed","status":"True","reason":"BackoffLimitExceeded"}]}}`
+	js := jobStatus("jobs.batch", []byte(job))
+	if js == nil || js.Active != 1 || js.Succeeded != 1 || js.Failed != 2 || js.Completions != 3 || js.Done != "Failed (BackoffLimitExceeded)" {
+		t.Errorf("job: %+v", js)
+	}
+	cron := `{"spec":{"schedule":"*/5 * * * *","suspend":true},"status":{"active":[{"name":"a"},{"name":"b"}],
+		"lastScheduleTime":"2026-01-01T00:05:00Z","lastSuccessfulTime":"2026-01-01T00:01:00Z"}}`
+	cs := jobStatus("cronjobs.batch", []byte(cron))
+	if cs == nil || cs.Active != 2 || !cs.Suspended || cs.Schedule != "*/5 * * * *" || cs.LastSchedule.IsZero() || cs.LastSuccessful.IsZero() {
+		t.Errorf("cronjob: %+v", cs)
+	}
+	if jobStatus("deployments.apps", []byte(`{}`)) != nil {
+		t.Error("a Deployment is no Job")
+	}
+}

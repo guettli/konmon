@@ -185,3 +185,74 @@ func termination(t *corev1.ContainerStateTerminated) string {
 	}
 	return reason + " (exit " + itoa(t.ExitCode) + ")"
 }
+
+// JobStatus is the state of a Job or CronJob in one line.
+type JobStatus struct {
+	// Job: Pods running, succeeded and failed, of Completions.
+	Active      int32 `json:"active"`
+	Succeeded   int32 `json:"succeeded"`
+	Failed      int32 `json:"failed"`
+	Completions int32 `json:"completions,omitempty"`
+	// Done: "Complete" or "Failed" with the reason ("" while it runs).
+	Done string `json:"done,omitempty"`
+	// CronJob: the schedule, suspended, when it last started a Job and
+	// when one last succeeded.
+	Schedule       string    `json:"schedule,omitempty"`
+	Suspended      bool      `json:"suspended,omitempty"`
+	LastSchedule   time.Time `json:"lastSchedule,omitzero"`
+	LastSuccessful time.Time `json:"lastSuccessful,omitzero"`
+}
+
+// jobStatus summarizes a stored Job or CronJob; nil for other kinds.
+func jobStatus(resource string, data []byte) *JobStatus {
+	var obj struct {
+		Spec struct {
+			Completions *int32 `json:"completions"`
+			Schedule    string `json:"schedule"`
+			Suspend     *bool  `json:"suspend"`
+		} `json:"spec"`
+		Status struct {
+			Active             json.RawMessage `json:"active"`
+			Succeeded          int32           `json:"succeeded"`
+			Failed             int32           `json:"failed"`
+			LastScheduleTime   time.Time       `json:"lastScheduleTime"`
+			LastSuccessfulTime time.Time       `json:"lastSuccessfulTime"`
+			Conditions         []struct {
+				Type   string `json:"type"`
+				Status string `json:"status"`
+				Reason string `json:"reason"`
+			} `json:"conditions"`
+		} `json:"status"`
+	}
+	if json.Unmarshal(data, &obj) != nil {
+		return nil
+	}
+	js := &JobStatus{Suspended: obj.Spec.Suspend != nil && *obj.Spec.Suspend}
+	switch resource {
+	case "jobs.batch":
+		// status.active of a Job is a number.
+		_ = json.Unmarshal(obj.Status.Active, &js.Active)
+		js.Succeeded, js.Failed = obj.Status.Succeeded, obj.Status.Failed
+		if obj.Spec.Completions != nil {
+			js.Completions = *obj.Spec.Completions
+		}
+		for _, c := range obj.Status.Conditions {
+			if (c.Type == "Complete" || c.Type == "Failed") && c.Status == "True" {
+				js.Done = c.Type
+				if c.Reason != "" {
+					js.Done += " (" + c.Reason + ")"
+				}
+			}
+		}
+	case "cronjobs.batch":
+		// status.active of a CronJob is a list of Jobs.
+		var active []json.RawMessage
+		_ = json.Unmarshal(obj.Status.Active, &active)
+		js.Active = int32(len(active)) //nolint:gosec // a handful of Jobs
+		js.Schedule = obj.Spec.Schedule
+		js.LastSchedule, js.LastSuccessful = obj.Status.LastScheduleTime, obj.Status.LastSuccessfulTime
+	default:
+		return nil
+	}
+	return js
+}

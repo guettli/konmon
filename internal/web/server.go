@@ -561,6 +561,7 @@ type objectDetail struct {
 	// Workload: the status line of a Deployment, StatefulSet or
 	// DaemonSet; Containers: those of a Pod.
 	Workload   *WorkloadStatus `json:"workload,omitempty"`
+	Job        *JobStatus      `json:"job,omitempty"`
 	Containers []ContainerInfo `json:"containers,omitempty"`
 	// ConditionsNow: the conditions it has now (not pruned like the
 	// history in Conditions).
@@ -583,6 +584,7 @@ func (s *Server) object(w http.ResponseWriter, r *http.Request) {
 	d.YAML = toYAML(data)
 	if d.DeletedAt.IsZero() {
 		d.Workload = workloadStatus(d.Resource, data)
+		d.Job = jobStatus(d.Resource, data)
 		if d.Resource == "pods" {
 			d.Containers = podContainers(data)
 		}
