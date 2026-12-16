@@ -638,7 +638,7 @@ func TestListObjectsMatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var names []string
+	names := make([]string, 0, len(rows))
 	for _, r := range rows {
 		names = append(names, r.Name)
 	}
