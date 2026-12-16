@@ -126,10 +126,31 @@ function renderTable(columns, rows, params, onSort) {
         "th",
         {
           class: c.key === sortKey ? (dir < 0 ? "sorted-desc" : "sorted-asc") : "",
-          title: "Sort",
-          onclick: () => onSort(c.key, c.key === sortKey && dir > 0 ? "desc" : "asc"),
+          scope: "col",
+          "aria-sort": c.key === sortKey ? (dir < 0 ? "descending" : "ascending") : null,
         },
-        c.label,
+        // A button: sortable with the keyboard too.
+        el(
+          "button",
+          {
+            type: "button",
+            class: "sort",
+            title: "Sort",
+            "data-key": c.key,
+            "aria-label": c.label ? null : `Sort by ${c.key}`,
+            onclick: (e) => {
+              // The table is drawn anew (maybe after a fetch): the keyboard
+              // stays on the header, of this table.
+              if (e.detail === 0) {
+                const tables = [...main().querySelectorAll("table")];
+                sortFocus = { key: c.key, table: tables.indexOf(e.target.closest("table")), until: Date.now() + 5000 };
+              }
+              onSort(c.key, c.key === sortKey && dir > 0 ? "desc" : "asc");
+              restoreSortFocus();
+            },
+          },
+          c.label,
+        ),
       ),
     ),
   );
@@ -345,6 +366,7 @@ function searchBox(value, placeholder, onchange) {
     type: "search",
     value,
     placeholder,
+    "aria-label": placeholder,
     oninput: (e) => {
       clearTimeout(timer);
       timer = setTimeout(() => onchange(e.target.value), 200);
@@ -361,8 +383,24 @@ function fill(node, ...children) {
   node.replaceChildren(...children.flat(Infinity).filter((n) => n !== null && n !== undefined && n !== false));
 }
 
+// sortFocus: the header sorted with the keyboard, to focus again once
+// its table is drawn anew.
+let sortFocus = null;
+function restoreSortFocus() {
+  if (!sortFocus) return;
+  if (Date.now() > sortFocus.until) return (sortFocus = null);
+  const table = main().querySelectorAll("table")[sortFocus.table];
+  const b = table?.querySelector(`th button.sort[data-key="${CSS.escape(sortFocus.key)}"]`);
+  // Not yet drawn (a fetch runs): show() tries again.
+  if (b && b.isConnected && b !== document.activeElement) {
+    b.focus();
+    sortFocus = null;
+  }
+}
+
 function show(...nodes) {
   fill(main(), ...nodes);
+  restoreSortFocus();
   // Each page its title: several open tabs are told apart.
   const h1 = main().querySelector("h1");
   document.title = h1 ? `${h1.textContent} · konmon` : "konmon";

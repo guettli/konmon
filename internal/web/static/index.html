@@ -7,6 +7,7 @@
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
+    <a class="skip" href="#/" id="skip">Skip to the page</a>
     <header>
       <a class="brand" href="#/overview">konmon</a>
       <button type="button" id="menu" class="menu" aria-expanded="false" aria-controls="nav">☰ Menu</button>
@@ -55,7 +56,7 @@
       <a class="help-link" href="#/help" data-nav="help" title="Help (?)">?</a>
     </header>
     <div id="stale" class="stale" hidden></div>
-    <main id="main"><p class="muted">Loading…</p></main>
+    <main id="main" tabindex="-1"><p class="muted">Loading…</p></main>
     <script src="lib.js"></script>
     <script src="findings.js"></script>
     <script src="objects.js"></script>

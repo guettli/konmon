@@ -7,9 +7,9 @@
   --hover: #eef4ff;
   --link: #0969da;
   --crit: #cf222e;
-  --warn: #9a6700;
+  --warn: #8a5c00;
   --info: #0969da;
-  --unknown: #8250df;
+  --unknown: #7d3fd6;
   --add: #dafbe1;
   --del: #ffebe9;
   --code: #f6f8fa;
@@ -170,11 +170,11 @@ tr.diff-row td {
 tr.diff-row pre {
   max-width: calc(100vw - 64px);
 }
-th.sorted-asc::after {
+th.sorted-asc button.sort::after {
   content: " ▲";
   font-size: 10px;
 }
-th.sorted-desc::after {
+th.sorted-desc button.sort::after {
   content: " ▼";
   font-size: 10px;
 }
@@ -574,4 +574,27 @@ button.csv {
   margin-top: 4px;
   font-size: 12px;
   padding: 0 6px;
+}
+th button.sort {
+  all: unset;
+  display: block;
+  width: 100%;
+  cursor: pointer;
+}
+.skip {
+  position: absolute;
+  left: -9999px;
+}
+.skip:focus {
+  left: 8px;
+  top: 8px;
+  z-index: 5;
+  background: var(--bg);
+  padding: 4px 8px;
+}
+/* Where the keyboard is: visible on every control. */
+:focus-visible,
+th button.sort:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 1px;
 }
