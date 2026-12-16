@@ -104,7 +104,7 @@ func TestPodLogs(t *testing.T) {
 	if len(asked) != 1 || asked[0].Container != "app" || *asked[0].TailLines != 50 || asked[0].Previous {
 		t.Errorf("asked: %+v", asked)
 	}
-	var names []string
+	names := make([]string, 0, len(l.Containers))
 	for _, c := range l.Containers {
 		names = append(names, c.Name+"/"+c.Type)
 	}
