@@ -88,6 +88,15 @@ func (s *Server) usedBy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res := usedBy{Users: []User{}}
+	if self.GVR.Group == "storage.k8s.io" && self.GVR.Resource == "storageclasses" {
+		res.Supported = true
+		if res.Users, res.More, err = s.classUsers(ctx, self.Name); err != nil {
+			s.fail(w, err)
+			return
+		}
+		s.writeJSON(w, res)
+		return
+	}
 	if self.GVR.Group != "" || !slices.Contains([]string{"configmaps", "secrets", "persistentvolumeclaims", "serviceaccounts"}, self.GVR.Resource) {
 		s.writeJSON(w, res)
 		return
@@ -336,4 +345,31 @@ func claimTemplates(spec json.RawMessage, statefulset, claim string) []string {
 		}
 	}
 	return how
+}
+
+// classUsers: the PVCs and PVs (all namespaces) of a StorageClass; a PVC
+// without storageClassName (the default class) is not counted: which class
+// is the default can change.
+func (s *Server) classUsers(ctx context.Context, class string) ([]User, bool, error) {
+	users := []User{}
+	quick := []byte(`"storageClassName":"` + class + `"`)
+	for _, gr := range []schema.GroupResource{pvcResource, pvResource} {
+		err := s.Store.LiveObjectsOf(ctx, gr, func(row store.ObjectRow, data []byte) error {
+			if !bytes.Contains(data, quick) {
+				return nil
+			}
+			if len(users) == maxUsers {
+				return errEnough
+			}
+			users = append(users, User{Object: toObject(&row), How: []string{"storageClassName"}})
+			return nil
+		})
+		if errors.Is(err, errEnough) {
+			return users, true, nil
+		}
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	return users, false, nil
 }
