@@ -85,6 +85,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/quotas", s.quotas)
 	mux.HandleFunc("GET /api/objects/{uid}/referencedby", s.referencedBy)
 	mux.HandleFunc("GET /api/objects/{uid}/volumes", s.statefulSetVolumes)
+	mux.HandleFunc("GET /api/objects/{uid}/selectedby", s.selectedByHandler)
 	mux.HandleFunc("GET /api/objects/{uid}/revisionpaths", s.revisionPaths)
 	mux.HandleFunc("GET /api/findings/{id}/rules", s.rules)
 	mux.HandleFunc("GET /api/evidence", s.evidence)

@@ -502,6 +502,7 @@ async function viewObject(args, params) {
   const grantsBox = o.resource === "serviceaccounts" && !o.deletedAt ? grants(uid) : null;
   const callersBox = o.resource === "services" && !o.deletedAt ? referencedBy(uid) : null;
   const claimsBox = o.claims ? statefulVolumes(o) : null;
+  const selectorsBox = (o.resource === "pods" || kindOfResource[o.resource]) && !o.deletedAt ? selectedBy(o) : null;
   const boundBox =
     ["roles.rbac.authorization.k8s.io", "clusterroles.rbac.authorization.k8s.io"].includes(o.resource) && !o.deletedAt
       ? boundBy(uid)
@@ -836,6 +837,7 @@ async function viewObject(args, params) {
       : null,
     rolloutBox,
     claimsBox ? [el("h2", {}, "Volumes"), claimsBox] : null,
+    selectorsBox ? [el("h2", {}, "Selected by"), selectorsBox] : null,
     el("details", { class: "commands" }, el("summary", {}, "kubectl commands"), commands),
     el("h2", {}, `Findings (${o.findings.length})`),
     o.findings.length
@@ -1950,6 +1952,46 @@ function statefulVolumes(o) {
           : el("p", { class: "muted" }, "No PVC of its templates stored."),
       ),
     )
+    .catch((err) => fill(box, el("p", { class: "error" }, err.message)));
+  return box;
+}
+
+// selectedBy lists the Services, PodDisruptionBudgets and NetworkPolicies
+// whose selector matches the Pods of a workload (its pod template) or a
+// Pod, and the HorizontalPodAutoscalers which scale it.
+function selectedBy(o) {
+  const box = el("div", {}, el("p", { class: "muted" }, "Loading…"));
+  api(`/api/objects/${encodeURIComponent(o.uid)}/selectedby`)
+    .then((r) => {
+      // A drain may evict all Pods of a long-running workload at once.
+      const drain =
+        ["deployments.apps", "statefulsets.apps", "rollouts.argoproj.io"].includes(o.resource) &&
+        !r.users.some((u) => u.kind === "PodDisruptionBudget");
+      fill(
+        box,
+        r.users.length
+          ? userTable(r.users)
+          : el(
+              "p",
+              { class: "muted" },
+              "No stored Service, PodDisruptionBudget, NetworkPolicy or autoscaler selects it.",
+            ),
+        drain
+          ? el(
+              "p",
+              { class: "muted" },
+              "No PodDisruptionBudget covers its Pods: a node drain may evict all of them at once.",
+            )
+          : null,
+        r.templateLabels
+          ? el(
+              "p",
+              { class: "small muted" },
+              "Matched against the labels of its pod template; labels the controller adds to the Pods (like pod-template-hash) are not.",
+            )
+          : null,
+      );
+    })
     .catch((err) => fill(box, el("p", { class: "error" }, err.message)));
   return box;
 }
