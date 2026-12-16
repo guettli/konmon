@@ -50,6 +50,22 @@ const helpPages = [
   ["types", "Types", "The resource types konmon stores, with the number of objects."],
 ];
 
+// helpObjects: what the object page of a kind shows at the top.
+const helpObjects = [
+  ["Pod", "Its containers: state, restarts, last termination, image, requests and limits."],
+  [
+    "Deployment, StatefulSet, DaemonSet, Argo Rollout",
+    "Ready, updated and available of desired, conditions not as they should be; its Pods, usage charts, rollouts.",
+  ],
+  ["Job, CronJob", "Running, succeeded and failed; the schedule, last run and last success."],
+  ["HorizontalPodAutoscaler", "Replicas within min and max, each metric against its target."],
+  ["Service", "The Pods it selects and where its ports land in them."],
+  ["Ingress", "Its rules with the Service and port of each, a missing one marked."],
+  ["PersistentVolumeClaim, PersistentVolume", "Phase, the bound volume or claim, size; the usage chart."],
+  ["ConfigMap, Secret, PVC, ServiceAccount", "Used by: the workloads which reference it."],
+  ["Node", "Requests against allocatable, reboots, its Pods."],
+];
+
 const helpLevels = [
   ["CRIT", "Critical: alerts. Something is broken now."],
   [
@@ -107,6 +123,21 @@ async function viewHelp() {
           ),
           el("dd", {}, text),
         ]),
+      ),
+    ),
+    el(
+      "section",
+      {},
+      el("h2", {}, "Object pages"),
+      el(
+        "p",
+        {},
+        "Every object has a page with its findings, conditions now, related objects, a timeline and its revisions. Some kinds show more at the top:",
+      ),
+      el(
+        "dl",
+        { class: "help" },
+        helpObjects.flatMap(([kind, text]) => [el("dt", {}, kind), el("dd", {}, text)]),
       ),
     ),
     el(
