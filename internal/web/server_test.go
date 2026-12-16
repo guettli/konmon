@@ -722,7 +722,7 @@ func TestEventsAndOpened(t *testing.T) {
 	}
 	var open struct{ Findings []Finding }
 	get(t, h, "/api/findings", &open)
-	if open.Findings[0].Opened7d != 1 {
+	if open.Findings[0].Opened7d != 1 || open.Findings[0].OpenedAt != nil { // one opening: no strip
 		t.Errorf("opened: %+v", open.Findings)
 	}
 	// Openings after the time asked for do not count.

@@ -236,6 +236,10 @@ type Finding struct {
 	// Opened7d: how often it was opened in the 7 days before (flapping);
 	// only in the findings list.
 	Opened7d int `json:"opened7d,omitempty"`
+	// OpenedAt: the hours it was opened in, if more than once in the 7
+	// days (at most 168: one flapping each minute is not 10k times); the
+	// Findings page draws them as a strip.
+	OpenedAt []time.Time `json:"openedAt,omitempty"`
 }
 
 func (s *Server) toFinding(r *store.FindingRow, now time.Time) Finding {
@@ -353,8 +357,9 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 	words := strings.Fields(strings.ToLower(r.URL.Query().Get("q")))
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	var opened map[string]int
+	var openedHours map[string][]time.Time
 	if len(words) == 0 {
-		if opened, err = s.Store.OpenedBetween(r.Context(), at.Add(-7*24*time.Hour), at); err != nil {
+		if opened, openedHours, err = s.Store.OpeningHours(r.Context(), at.Add(-7*24*time.Hour), at); err != nil {
 			s.fail(w, err)
 			return
 		}
@@ -368,6 +373,7 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	result := make([]Finding, 0, len(rows))
+	stripped := map[string]bool{}
 	for i := range rows {
 		if uids != nil && !uids[rows[i].Finding.UID] {
 			continue
@@ -388,6 +394,11 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		f.Opened7d = opened[rows[i].Key]
+		// Once per key: with since= a key has a row per opening.
+		if f.Opened7d > 1 && !stripped[rows[i].Key] {
+			f.OpenedAt = openedHours[rows[i].Key]
+			stripped[rows[i].Key] = true
+		}
 		result = append(result, f)
 	}
 	sortFindings(result)
