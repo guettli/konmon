@@ -54,6 +54,7 @@ async function viewEvents(params) {
             "td",
             { class: "nowrap", title: e.at, "data-csv": new Date(e.at).toISOString() },
             new Date(e.at).toLocaleString(),
+            e._events ? el("div", { class: "muted" }, `since ${new Date(e._oldest).toLocaleTimeString()}`) : null,
             el("div", { class: "muted" }, ago(e.at), " · ", aroundLink(e.at, e.namespace)),
           ),
       },
@@ -95,10 +96,13 @@ async function viewEvents(params) {
                     e._events.map((x) =>
                       el(
                         "li",
-                        {},
-                        el("span", { class: "muted", title: x.at }, new Date(x.at).toLocaleTimeString() + " "),
+                        { class: x.kind === "resolved" ? "muted" : "" },
+                        el("span", { class: "muted", title: x.at }, new Date(x.at).toLocaleString() + " "),
                         x.level ? [levelSpan(x.level), " "] : null,
+                        // The text of a finding is its message: say opened or resolved.
+                        x.kind === "opened" || x.kind === "resolved" ? `${x.kind}: ` : "",
                         x.text,
+                        x.check ? el("span", { class: "muted" }, ` [${x.check}]`) : null,
                       ),
                     ),
                   ),
@@ -245,18 +249,32 @@ function groupEvents(events) {
   const open = new Map();
   const groups = [];
   for (const e of sorted) {
-    const key = e.uid || `${e.resource} ${e.namespace}/${e.name}`;
+    // Without an object: alone.
+    if (!e.name) {
+      groups.push({ events: [e], oldest: e.at, newest: e.at });
+      continue;
+    }
+    // By name (a finding may lack the uid), the uid splitting re-created objects.
+    const key = `${e.resource} ${e.namespace}/${e.name}`;
     const g = open.get(key);
-    if (g && Date.parse(g.oldest) - Date.parse(e.at) <= 60000) {
+    const at = Date.parse(e.at);
+    // A gap of a minute at most, a group of 10 minutes at most.
+    if (
+      g &&
+      (!g.uid || !e.uid || g.uid === e.uid) &&
+      Date.parse(g.oldest) - at <= 60000 &&
+      Date.parse(g.newest) - at <= 600000
+    ) {
       g.events.push(e);
       g.oldest = e.at;
+      g.uid ||= e.uid;
     } else {
-      const n = { events: [e], oldest: e.at };
+      const n = { events: [e], oldest: e.at, newest: e.at, uid: e.uid };
       open.set(key, n);
       groups.push(n);
     }
   }
-  return groups.map(({ events: list }) => {
+  return groups.map(({ events: list, oldest }) => {
     const first = list[0];
     if (list.length === 1) return first;
     const counts = new Map();
@@ -285,7 +303,9 @@ function groupEvents(events) {
       level: worst?.level,
       text,
       check: "",
+      uid: first.uid || list.find((e) => e.uid)?.uid,
       _events: list,
+      _oldest: oldest,
       _class: list.every((e) => e.ignored) ? "ignored" : "",
     };
   });
