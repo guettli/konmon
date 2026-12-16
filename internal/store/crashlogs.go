@@ -46,6 +46,9 @@ type CrashLog struct {
 	// Logs: empty with Error set if they could not be read.
 	Logs  string
 	Error string
+	// HasLogs: the logs were read (set by ListCrashLogs, which leaves Logs
+	// empty).
+	HasLogs bool
 }
 
 // AddCrashLog stores c; an instance stored already is kept.
@@ -105,6 +108,36 @@ func (s *Store) CrashLogs(ctx context.Context, uid string) ([]CrashLog, error) {
 			return nil, err
 		}
 		c.FinishedAt, c.FetchedAt, c.Logs = fromMS(finished), fromMS(fetched), logs.String
+		result = append(result, c)
+	}
+	return result, rows.Err()
+}
+
+// ListCrashLogs returns the newest limit crash logs (of namespace, all if
+// ""), newest stored first, without their logs (HasLogs tells whether they
+// were read). A database without the table has none.
+func (s *Store) ListCrashLogs(ctx context.Context, namespace string, limit int) ([]CrashLog, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT uid, namespace, pod, container, container_id, restart_count, finished_at, reason, exit_code,
+			fetched_at, logs IS NOT NULL, error
+		FROM crash_logs WHERE ? = '' OR namespace = ? ORDER BY fetched_at DESC, uid, container LIMIT ?`,
+		namespace, namespace, limit)
+	if err != nil {
+		if strings.Contains(err.Error(), "no such table") {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("read crash logs: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var result []CrashLog
+	for rows.Next() {
+		var c CrashLog
+		var finished, fetched int64
+		if err := rows.Scan(&c.UID, &c.Namespace, &c.Pod, &c.Container, &c.ContainerID, &c.RestartCount, &finished,
+			&c.Reason, &c.ExitCode, &fetched, &c.HasLogs, &c.Error); err != nil {
+			return nil, err
+		}
+		c.FinishedAt, c.FetchedAt = fromMS(finished), fromMS(fetched)
 		result = append(result, c)
 	}
 	return result, rows.Err()

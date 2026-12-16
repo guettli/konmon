@@ -31,6 +31,7 @@ async function refreshSummary() {
   try {
     const s = await api("/api/summary");
     logsOnce = Promise.resolve(!!s.logs);
+    document.getElementById("nav-crashes").hidden = !s.crashLogs;
     const banner = document.getElementById("stale");
     // A sign of life: a stored change, or an evaluation (it updates the
     // open findings).
@@ -75,7 +76,7 @@ async function refreshSummary() {
 // The namespace scope: the namespace of the last page which has a
 // namespace filter. The nav links carry it to the other such pages, so a
 // namespace picked on Pods stays on Events and Changes.
-const scopedViews = new Set(["findings", "pods", "events", "changes", "resources", "volumes", "objects"]);
+const scopedViews = new Set(["findings", "pods", "crashes", "events", "changes", "resources", "volumes", "objects"]);
 let scope = "";
 
 function updateScope(view, params) {
@@ -136,6 +137,7 @@ async function route() {
     else if (view === "overview") await viewOverview();
     else if (view === "events") await viewEvents(params);
     else if (view === "images") await viewImages(params);
+    else if (view === "crashes") await viewCrashes(params);
     else if (view === "types") await viewTypes(params);
     else if (view === "object") await viewObject(args, params);
     else if (view === "findings") await viewFindings(params);

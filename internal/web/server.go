@@ -114,6 +114,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/nodes/{name}/drain", s.drainPods)
 	mux.HandleFunc("GET /api/objects/{uid}/logs", s.podLogs)
 	mux.HandleFunc("GET /api/objects/{uid}/crashlogs", s.crashLogs)
+	mux.HandleFunc("GET /api/crashlogs", s.allCrashLogs)
 	s.logSlots = make(chan struct{}, maxLogRequests)
 	return s.guard(s.limit(s.timed(mux)))
 }
@@ -311,6 +312,8 @@ type summary struct {
 	Live bool `json:"live,omitempty"`
 	// Logs: the UI can show the logs of Pods (read from the cluster).
 	Logs bool `json:"logs,omitempty"`
+	// CrashLogs: the UI shows the stored crash logs (/api/crashlogs).
+	CrashLogs bool `json:"crashLogs,omitempty"`
 }
 
 func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
@@ -320,7 +323,10 @@ func (s *Server) summary(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	sum := summary{DB: s.DB, Version: s.Version, Now: now, Levels: map[string]int{}, Live: s.Live, Logs: s.Pods != nil}
+	sum := summary{
+		DB: s.DB, Version: s.Version, Now: now, Levels: map[string]int{}, Live: s.Live, Logs: s.Pods != nil,
+		CrashLogs: s.CrashLogs,
+	}
 	for i := range rows {
 		if s.Config != nil && s.Config.Ignored(&rows[i].Finding, now) != nil {
 			continue

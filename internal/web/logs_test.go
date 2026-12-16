@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -294,5 +296,59 @@ func TestCrashLogsAPI(t *testing.T) {
 	get(t, h, "/api/objects/uid-other/crashlogs", &none)
 	if none == nil || len(none) != 0 {
 		t.Errorf("none: %#v", none)
+	}
+}
+
+func TestAllCrashLogsAPI(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "konmon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = st.Update(ctx, func(tx *store.Tx) error {
+		for i, ns := range []string{"shop", "db", "shop"} {
+			err := tx.AddCrashLog(&store.CrashLog{
+				UID: fmt.Sprintf("uid-%d", i), Namespace: ns, Pod: "web", Container: "app", ContainerID: "c1",
+				RestartCount: 4, FinishedAt: t0, Reason: "OOMKilled", ExitCode: 137,
+				FetchedAt: t0.Add(time.Duration(i) * time.Minute), Logs: "SECRET=hunter2\n",
+			})
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := get(t, (&Server{Store: st}).Handler(), "/api/crashlogs", nil); rec.Code != http.StatusNotFound {
+		t.Errorf("off: %d", rec.Code)
+	}
+	var sum summary
+	get(t, (&Server{Store: st}).Handler(), "/api/summary", &sum)
+	if sum.CrashLogs {
+		t.Error("summary: crash logs on")
+	}
+	h := (&Server{Store: st, CrashLogs: true}).Handler()
+	get(t, h, "/api/summary", &sum)
+	if !sum.CrashLogs {
+		t.Error("summary: crash logs off")
+	}
+	rec := get(t, h, "/api/crashlogs", nil)
+	if strings.Contains(rec.Body.String(), "SECRET") {
+		t.Errorf("logs in the list: %s", rec.Body)
+	}
+	var all []CrashLogEntry
+	get(t, h, "/api/crashlogs", &all)
+	if len(all) != 3 || all[0].UID != "uid-2" || !all[0].HasLogs || all[0].ExitCode != 137 || all[0].Namespace != "shop" {
+		t.Errorf("all: %+v", all)
+	}
+	var shop []CrashLogEntry
+	get(t, h, "/api/crashlogs?namespace=shop&limit=1", &shop)
+	if len(shop) != 1 || shop[0].UID != "uid-2" {
+		t.Errorf("shop: %+v", shop)
+	}
+	if rec := get(t, h, "/api/crashlogs?limit=0", nil); rec.Code != http.StatusBadRequest {
+		t.Errorf("limit 0: %d", rec.Code)
 	}
 }

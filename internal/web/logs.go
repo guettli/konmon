@@ -271,3 +271,60 @@ func (s *Server) crashLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	s.writeJSON(w, result)
 }
+
+// CrashLogEntry is a stored crash log in the list of all, without its logs
+// (they may hold secrets; the Pod page shows them one by one).
+type CrashLogEntry struct {
+	UID          string    `json:"uid"`
+	Namespace    string    `json:"namespace"`
+	Pod          string    `json:"pod"`
+	Container    string    `json:"container"`
+	RestartCount int32     `json:"restartCount"`
+	FinishedAt   time.Time `json:"finishedAt,omitzero"`
+	Reason       string    `json:"reason,omitempty"`
+	ExitCode     int32     `json:"exitCode"`
+	FetchedAt    time.Time `json:"fetchedAt"`
+	// HasLogs: the logs were read; else Error says why not.
+	HasLogs bool   `json:"hasLogs"`
+	Error   string `json:"error,omitempty"`
+}
+
+// crashLogsList limits: the default and the most rows of /api/crashlogs.
+const (
+	crashLogsDefault = 500
+	crashLogsMax     = 5000
+)
+
+// allCrashLogs serves the newest stored crash logs of all Pods (or of
+// ?namespace=), at most ?limit=, without their logs. Only with
+// Server.CrashLogs.
+func (s *Server) allCrashLogs(w http.ResponseWriter, r *http.Request) {
+	if !s.CrashLogs {
+		http.Error(w, "crash logs are not shown: konmon run shows them only with --web-logs", http.StatusNotFound)
+		return
+	}
+	limit := crashLogsDefault
+	if v := r.URL.Query().Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			http.Error(w, "limit: a positive number", http.StatusBadRequest)
+			return
+		}
+		limit = min(n, crashLogsMax)
+	}
+	rows, err := s.Store.ListCrashLogs(r.Context(), r.URL.Query().Get("namespace"), limit)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	result := make([]CrashLogEntry, 0, len(rows))
+	for i := range rows {
+		c := &rows[i]
+		result = append(result, CrashLogEntry{
+			UID: c.UID, Namespace: c.Namespace, Pod: c.Pod, Container: c.Container, RestartCount: c.RestartCount,
+			FinishedAt: c.FinishedAt, Reason: c.Reason, ExitCode: c.ExitCode, FetchedAt: c.FetchedAt,
+			HasLogs: c.HasLogs, Error: c.Error,
+		})
+	}
+	s.writeJSON(w, result)
+}

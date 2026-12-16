@@ -27,6 +27,11 @@ const helpPages = [
   ["pods", "Pods", "All Pods with status, readiness, restarts, last termination, workload, Node and age."],
   ["images", "Images", "The container images in use, with the number of Pods, their workloads and registry digests."],
   [
+    "crashes",
+    "Crashes",
+    "Only with stored crash logs (konmon run --store-crash-logs): the container instances which failed, also of deleted Pods; the Pod page shows their last log lines.",
+  ],
+  [
     "events",
     "Events",
     "What happened in a time window (02:50 to 03:10?): condition changes, findings opened and resolved, changes of objects and deletions.",
