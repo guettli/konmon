@@ -280,6 +280,18 @@ func TestServiceInfo(t *testing.T) {
 	if si := serviceInfo("services", []byte(`{"spec":{}}`)); si == nil || si.Type != "ClusterIP" {
 		t.Errorf("default: %+v", si)
 	}
+	headless := `{"spec":{"clusterIP":"None","clusterIPs":["None"]}}`
+	if si := serviceInfo("services", []byte(headless)); si == nil || si.ClusterIP != "None" {
+		t.Errorf("headless: %+v", si)
+	}
+	dual := `{"spec":{"clusterIP":"10.0.0.1","clusterIPs":["10.0.0.1","fd00::1"],"externalIPs":["5.6.7.8"]}}`
+	if si := serviceInfo("services", []byte(dual)); si == nil || si.ClusterIP != "10.0.0.1, fd00::1" || !slices.Equal(si.External, []string{"5.6.7.8"}) {
+		t.Errorf("dual: %+v", si)
+	}
+	ext := `{"spec":{"type":"ExternalName","externalName":"db.example"}}`
+	if si := serviceInfo("services", []byte(ext)); si == nil || !slices.Equal(si.External, []string{"db.example"}) || si.Pending {
+		t.Errorf("externalName: %+v", si)
+	}
 	if serviceInfo("pods", []byte(`{}`)) != nil {
 		t.Error("a Pod is no Service")
 	}

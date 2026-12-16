@@ -1399,7 +1399,7 @@ function serviceLine(s) {
       "p",
       {},
       s.type,
-      s.clusterIP ? ` · cluster IP ${s.clusterIP}` : "",
+      s.clusterIP === "None" ? " · headless" : s.clusterIP ? ` · cluster IP ${s.clusterIP}` : "",
       s.external?.length ? ` · ${s.type === "ExternalName" ? "name" : "external"} ${s.external.join(", ")}` : "",
       s.pending ? el("span", { class: "level-WARN" }, " · no load balancer address yet") : "",
       s.sessionAffinity ? ` · session affinity ${s.sessionAffinity}` : "",

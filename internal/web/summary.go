@@ -802,7 +802,11 @@ func serviceInfo(resource string, data []byte) *ServiceInfo {
 	}
 	var svc corev1.Service
 	_ = json.Unmarshal(data, &svc)
-	si := &ServiceInfo{Type: string(svc.Spec.Type), ClusterIP: svc.Spec.ClusterIP}
+	// Dual-stack: both families; "None": headless.
+	si := &ServiceInfo{Type: string(svc.Spec.Type), ClusterIP: strings.Join(svc.Spec.ClusterIPs, ", ")}
+	if si.ClusterIP == "" {
+		si.ClusterIP = svc.Spec.ClusterIP
+	}
 	if si.Type == "" {
 		si.Type = string(corev1.ServiceTypeClusterIP)
 	}
