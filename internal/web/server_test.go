@@ -953,3 +953,37 @@ func TestFindingsHistory(t *testing.T) {
 		t.Errorf("too long: %d", rec.Code)
 	}
 }
+
+func TestLimit(t *testing.T) {
+	release := make(chan struct{})
+	started := make(chan struct{}, 4)
+	s := &Server{MaxConcurrent: 1}
+	h := s.limit(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		started <- struct{}{}
+		<-release
+	}))
+	go h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/a", nil))
+	<-started
+	// A second API request waits; it ends when its client goes.
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/b", nil))
+		close(done)
+	}()
+	select {
+	case <-started:
+		t.Fatal("second request ran while the first held the slot")
+	case <-time.After(50 * time.Millisecond):
+	}
+	cancel()
+	<-done
+	// Static files are not limited.
+	go h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/lib.js", nil))
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("static file waited")
+	}
+	close(release)
+}

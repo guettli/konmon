@@ -46,6 +46,9 @@ type Server struct {
 	Log          *slog.Logger
 	// Now returns the current time; time.Now if nil.
 	Now func() time.Time
+	// MaxConcurrent limits the API requests served at the same time (0:
+	// no limit), so the UI inside konmon run cannot take its memory.
+	MaxConcurrent int
 
 	evidenceCache evidenceCache
 }
@@ -82,7 +85,36 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/objects/{uid}/rollouts", s.rollouts)
 	mux.HandleFunc("GET /api/nodes", s.nodes)
 	mux.HandleFunc("GET /api/nodes/{name}", s.node)
-	return s.guard(mux)
+	return s.guard(s.limit(mux))
+}
+
+// limitWait is how long an API request waits for a free slot before it
+// fails with 503.
+const limitWait = 30 * time.Second
+
+// limit lets at most MaxConcurrent API requests run at a time; the others
+// wait up to limitWait (or end when the client goes).
+func (s *Server) limit(next http.Handler) http.Handler {
+	if s.MaxConcurrent <= 0 {
+		return next
+	}
+	slots := make(chan struct{}, s.MaxConcurrent)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/api/") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		t := time.NewTimer(limitWait)
+		defer t.Stop()
+		select {
+		case slots <- struct{}{}:
+			defer func() { <-slots }()
+			next.ServeHTTP(w, r)
+		case <-t.C:
+			http.Error(w, "busy: other requests are running, try again", http.StatusServiceUnavailable)
+		case <-r.Context().Done():
+		}
+	})
 }
 
 // guard allows only GET and HEAD, and with a loopback listener only Host

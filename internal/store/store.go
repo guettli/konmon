@@ -370,6 +370,18 @@ func (s *Store) purgeCredentials(ctx context.Context) error {
 	return tx.Commit()
 }
 
+// OpenLive opens the database of a running konmon run read-only, with at
+// most maxConns connections. Unlike OpenExisting it never falls back to
+// immutable, which would read a changing file without locks.
+func OpenLive(ctx context.Context, path string, maxConns int) (*Store, error) {
+	s, err := openReadOnly(ctx, path, "mode=ro")
+	if err != nil {
+		return nil, err
+	}
+	s.db.SetMaxOpenConns(maxConns)
+	return s, nil
+}
+
 // Close closes the database.
 func (s *Store) Close() error {
 	return s.db.Close()

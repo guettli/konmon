@@ -4,12 +4,14 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
+	"github.com/guettli/konmon/internal/store"
 	"github.com/guettli/konmon/internal/watch"
 )
 
@@ -162,3 +164,23 @@ func (f fakeContainers) Err() error { return f.err }
 type fakeVolumes map[string]error
 
 func (f fakeVolumes) Failed() map[string]error { return f }
+
+func TestListenWebLoopbackOnly(t *testing.T) {
+	old := dbPath
+	t.Cleanup(func() { dbPath = old })
+	dbPath = filepath.Join(t.TempDir(), "konmon.db")
+	st, err := store.Open(t.Context(), dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	if _, _, err := listenWeb(t.Context(), "0.0.0.0:0"); err == nil || !strings.Contains(err.Error(), "loopback") {
+		t.Errorf("0.0.0.0: %v", err)
+	}
+	ln, web, err := listenWeb(t.Context(), "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = ln.Close()
+	_ = web.Close()
+}
