@@ -751,6 +751,9 @@ type PodInfo struct {
 	// resource: memory").
 	Reason  string `json:"reason,omitempty"`
 	Message string `json:"message,omitempty"`
+	// Terminating: when its deletion was requested (kubectl shows
+	// Terminating); stuck there for long is worth a look.
+	Terminating time.Time `json:"terminating,omitzero"`
 }
 
 // podInfo summarizes a stored Pod.
@@ -763,6 +766,9 @@ func (s *Server) podInfo(ctx context.Context, data []byte) (*PodInfo, error) {
 	}
 	if p.Status.StartTime != nil {
 		pi.Started = p.Status.StartTime.Time
+	}
+	if p.DeletionTimestamp != nil {
+		pi.Terminating = p.DeletionTimestamp.Time
 	}
 	if pi.Node != "" {
 		row, _, err := s.Store.LiveObject(ctx, nodeResource, "", pi.Node)

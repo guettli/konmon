@@ -258,11 +258,11 @@ func TestPodInfo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pod := `{"spec":{"nodeName":"n1","priorityClassName":"high"},"status":{"phase":"Failed","reason":"Evicted",
+	pod := `{"metadata":{"deletionTimestamp":"2026-01-02T00:00:00Z"},"spec":{"nodeName":"n1","priorityClassName":"high"},"status":{"phase":"Failed","reason":"Evicted",
 		"message":"The node was low on resource: memory.","podIP":"10.0.0.5","qosClass":"BestEffort","startTime":"2026-01-01T00:00:00Z"}}`
 	pi, err := (&Server{Store: st}).podInfo(ctx, []byte(pod))
 	if err != nil || pi.Phase != "Failed" || pi.Reason != "Evicted" || pi.NodeUID != "uid-n1" || pi.IP != "10.0.0.5" ||
-		pi.QOSClass != "BestEffort" || pi.Priority != "high" || pi.Started.IsZero() || pi.Message == "" {
+		pi.QOSClass != "BestEffort" || pi.Priority != "high" || pi.Started.IsZero() || pi.Message == "" || pi.Terminating.IsZero() {
 		t.Errorf("got %+v %v", pi, err)
 	}
 }

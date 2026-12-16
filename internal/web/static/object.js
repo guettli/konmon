@@ -1375,6 +1375,9 @@ function podLine(p) {
       "p",
       {},
       el("span", { class: bad ? "level-WARN" : "" }, p.phase || "no phase", p.reason ? ` (${p.reason})` : ""),
+      p.terminating
+        ? el("span", { class: "level-WARN", title: p.terminating }, ` · terminating since ${ago(p.terminating)}`)
+        : "",
       p.node ? [" on ", p.nodeUid ? objectLink(p.nodeUid, p.node) : p.node] : " · not scheduled",
       p.ip ? ` · IP ${p.ip}` : "",
       p.qosClass ? ` · QoS ${p.qosClass}` : "",
