@@ -163,10 +163,13 @@ async function viewOverview() {
 // last day or week; a click opens the findings open at that time.
 function findingsChart() {
   const box = el("div", {});
+  let drawing = 0;
   const draw = async (since) => {
+    const mine = ++drawing;
     fill(box, el("p", { class: "muted" }, "Loading…"));
     try {
       const h = await api("/api/findings/history?since=" + since);
+      if (mine !== drawing) return;
       const oldest = Date.parse(h.oldest);
       // Before the first data nothing is known: no line there.
       const known = h.points.filter((p) => !h.oldest || Date.parse(p.at) >= oldest);
@@ -181,13 +184,13 @@ function findingsChart() {
           "div",
           { class: "controls" },
           select(
-            "since",
+            "fsince",
             since,
             [
               ["24h", "last day"],
               ["168h", "last 7 days"],
             ],
-            (v) => draw(v),
+            (v) => setParams({ fsince: v === "24h" ? null : v }, () => draw(v)),
           ),
         ),
         lineChart({
@@ -203,13 +206,17 @@ function findingsChart() {
               new URLSearchParams({ at: new Date(t).toISOString(), level: "all" }),
             )),
         }),
-        el("p", { class: "muted" }, "A click shows the findings open at that time."),
+        el(
+          "p",
+          { class: "muted" },
+          "A click shows the findings open at that time. While konmon run was down its findings stayed open: flat lines there are not measured.",
+        ),
       );
     } catch (err) {
       fill(box, el("p", { class: "error" }, err.message));
     }
   };
-  draw("24h");
+  draw(parseHash().params.get("fsince") || "24h");
   return box;
 }
 

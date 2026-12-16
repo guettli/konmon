@@ -704,6 +704,20 @@ func (s *Server) findingsHistory(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	// Rules without until match at all times: they are evaluated once per
+	// finding, not at every step.
+	timed := false
+	if s.Config != nil {
+		for _, rule := range s.Config.Ignore {
+			timed = timed || rule.Until != ""
+		}
+	}
+	ignoredNow := make([]bool, len(rows))
+	if s.Config != nil && !timed {
+		for j := range rows {
+			ignoredNow[j] = s.Config.Ignored(&rows[j].Finding, now) != nil
+		}
+	}
 	const steps = 60
 	points := make([]HistoryPoint, 0, steps+1)
 	for i := range steps + 1 {
@@ -711,10 +725,10 @@ func (s *Server) findingsHistory(w http.ResponseWriter, r *http.Request) {
 		p := HistoryPoint{At: at, Levels: map[string]int{}}
 		for j := range rows {
 			f := &rows[j]
-			if f.FirstSeen.After(at) || !f.ResolvedAt.IsZero() && !f.ResolvedAt.After(at) {
+			if f.FirstSeen.After(at) || !f.ResolvedAt.IsZero() && !f.ResolvedAt.After(at) || ignoredNow[j] {
 				continue
 			}
-			if s.Config != nil && s.Config.Ignored(&f.Finding, at) != nil {
+			if timed && s.Config.Ignored(&f.Finding, at) != nil {
 				continue
 			}
 			p.Levels[f.Finding.Level()]++
