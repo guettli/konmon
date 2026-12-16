@@ -782,3 +782,33 @@ function quotaTable(q) {
     "desc",
   );
 }
+
+// logsOn: whether the UI can show the logs of Pods (konmon web --logs,
+// konmon run --web-logs); asked once, it does not change while running.
+let logsOnce = null;
+function logsOn() {
+  logsOnce ??= api("/api/summary").then(
+    (s) => !!s.logs,
+    () => false,
+  );
+  return logsOnce;
+}
+
+// logsHash: the Pod page with its logs open, of a container (none: the
+// one which failed, else the first), of the previous instance.
+function logsHash(uid, container, previous) {
+  const p = new URLSearchParams({ logs: container || "" });
+  if (previous) p.set("previous", "1");
+  return hashFor("object", [uid], p);
+}
+
+// logsLink: a link to the logs of the container of an open finding about
+// a Pod's container which ran (restarts, crash loop, memory near the
+// limit); null for others or when logs are off (on: the result of
+// logsOn()). A restarted container: its previous instance, which ended.
+function logsLink(f, on) {
+  if (!on || f.resolved || f.resource !== "pods" || !f.container) return null;
+  const restarted = f.check === "pod-container-restarts" || f.details?.reason === "CrashLoopBackOff";
+  if (!restarted && f.check !== "container-memory-near-limit") return null;
+  return el("a", { href: logsHash(f.uid, f.container, restarted) }, "logs");
+}
