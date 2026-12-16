@@ -18,6 +18,43 @@ async function viewOverview() {
   if (token !== routing) return;
   const link = (view, params, text) => el("a", { href: hashFor(view, [], new URLSearchParams(params)) }, text);
   const alerting = (o.levels.CRIT || 0) + (o.levels.UNKNOWN || 0) + (o.levels.WARN || 0);
+  // An empty database: say how to fill it instead of empty cards.
+  const objects = o.coverage.find((c) => c.table === "objects");
+  if (!o.lastWrite && !(objects && objects.rows)) {
+    // The file this UI reads: konmon run should write to it.
+    const db = (await api("/api/summary").catch(() => ({}))).db || "konmon.db";
+    show(
+      el("h1", {}, "Overview"),
+      el(
+        "section",
+        { class: "card" },
+        el("h2", {}, "The database is empty"),
+        el("p", {}, "konmon run has not stored anything in it yet. Fill it:"),
+        el(
+          "ul",
+          {},
+          el(
+            "li",
+            {},
+            "On this machine, with your kubeconfig: ",
+            el("code", {}, `konmon run --db ${db}`),
+            " (in another terminal), then reload. The first objects arrive within a minute.",
+          ),
+          el(
+            "li",
+            {},
+            "In a cluster: konmon run with ",
+            el("code", {}, "--web-listen=127.0.0.1:8090"),
+            " serves this UI on its live database, reached with ",
+            el("code", {}, "kubectl -n konmon port-forward deploy/konmon 8090:8090"),
+            ".",
+          ),
+        ),
+        el("p", { class: "muted" }, "Help (?) says what each page shows."),
+      ),
+    );
+    return;
+  }
   show(
     el("h1", {}, "Overview"),
     el(
