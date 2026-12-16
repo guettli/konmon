@@ -647,7 +647,7 @@ func TestListObjectsMatch(t *testing.T) {
 	}
 }
 
-func TestOpeningsBetween(t *testing.T) {
+func TestOpeningHours(t *testing.T) {
 	s := openTestStore(t)
 	f := checks.Finding{Check: "c", Severity: checks.SeverityWarning, GVR: podRef.GVR, Kind: "Pod", Namespace: "ns", Name: "p1", UID: "uid-1", Message: "m"}
 	// Opened, resolved, opened again.
@@ -661,16 +661,17 @@ func TestOpeningsBetween(t *testing.T) {
 			return err
 		})
 	}
-	got, err := s.OpeningsBetween(context.Background(), t0, t0.Add(time.Hour))
+	counts, hours, err := s.OpeningHours(context.Background(), t0, t0.Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 1 {
-		t.Fatalf("got %v", got)
+	if len(counts) != 1 || len(hours) != 1 {
+		t.Fatalf("got %v %v", counts, hours)
 	}
-	for _, times := range got {
-		if len(times) != 2 || !times[0].Equal(t0) || !times[1].Equal(t0.Add(2*time.Minute)) {
-			t.Errorf("times %v", times)
+	for key, n := range counts {
+		// Two openings in one hour: one hour.
+		if n != 2 || len(hours[key]) != 1 || !hours[key][0].Equal(t0.Truncate(time.Hour)) {
+			t.Errorf("%d %v", n, hours[key])
 		}
 	}
 }

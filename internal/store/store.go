@@ -1991,24 +1991,29 @@ func (s *Store) OpenedBetween(ctx context.Context, since, until time.Time) (map[
 	return result, rows.Err()
 }
 
-// OpeningsBetween returns per finding key the times it was opened (first
-// seen) between since and until, oldest first.
-func (s *Store) OpeningsBetween(ctx context.Context, since, until time.Time) (map[string][]time.Time, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT key, first_seen FROM findings WHERE first_seen >= ? AND first_seen <= ? ORDER BY first_seen`, ms(since), ms(until))
+// OpeningHours returns per finding key how often it was opened (first
+// seen) between since and until, and the starts of the hours it was opened
+// in, oldest first: grouped in SQL, a key flapping every minute is 168
+// hours, not 10k rows.
+func (s *Store) OpeningHours(ctx context.Context, since, until time.Time) (map[string]int, map[string][]time.Time, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT key, first_seen / 3600000, count(*) FROM findings
+		WHERE first_seen >= ? AND first_seen <= ? GROUP BY key, first_seen / 3600000 ORDER BY 2`, ms(since), ms(until))
 	if err != nil {
-		return nil, fmt.Errorf("read openings: %w", err)
+		return nil, nil, fmt.Errorf("read openings: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	result := map[string][]time.Time{}
+	counts, hours := map[string]int{}, map[string][]time.Time{}
 	for rows.Next() {
 		var key string
-		var at int64
-		if err := rows.Scan(&key, &at); err != nil {
-			return nil, err
+		var hour int64
+		var n int
+		if err := rows.Scan(&key, &hour, &n); err != nil {
+			return nil, nil, err
 		}
-		result[key] = append(result[key], fromMS(at))
+		counts[key] += n
+		hours[key] = append(hours[key], fromMS(hour*3600000))
 	}
-	return result, rows.Err()
+	return counts, hours, rows.Err()
 }
 
 // RevisionBefore returns the rowid of the newest revision of an object

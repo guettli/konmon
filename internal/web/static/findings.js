@@ -126,7 +126,7 @@ async function viewFindings(params) {
                   : "How often it was opened in the 7 days before",
             },
             String(f.opened7d || 0),
-            f.openedAt ? openingStrip(f.openedAt, Date.parse(data.at)) : null,
+            f.openedAt ? openingStrip(f.openedAt, f.opened7d, Date.parse(data.at)) : null,
           ),
       },
     ];
@@ -314,9 +314,10 @@ async function viewFindings(params) {
   }
 }
 
-// openingStrip: the 7 days before end as a strip with a tick per opening
-// of a finding: does it flap all the time, or did it in one burst?
-function openingStrip(times, end) {
+// openingStrip: the 7 days before end as a strip with a tick per hour a
+// finding was opened in (n times in all): does it flap all the time, or
+// did it in one burst?
+function openingStrip(times, n, end) {
   const width = 70,
     height = 10,
     span = 7 * 24 * 3600000;
@@ -326,7 +327,7 @@ function openingStrip(times, end) {
     width: String(width),
     height: String(height),
     role: "img",
-    "aria-label": `opened at ${times.map((t) => new Date(t).toLocaleString()).join(", ")}`,
+    "aria-label": `opened ${n} times in ${times.length} hours of the 7 days`,
   });
   svg.append(
     svgEl("line", {
@@ -341,8 +342,5 @@ function openingStrip(times, end) {
     const x = Math.max(0.5, Math.min(width - 0.5, ((Date.parse(t) - (end - span)) / span) * width));
     svg.append(svgEl("line", { x1: String(x), y1: "0", x2: String(x), y2: String(height), class: "strip-tick" }));
   }
-  const title = svgEl("title", {});
-  title.textContent = `opened ${times.length}× in 7 days: ${times.map((t) => new Date(t).toLocaleString()).join(", ")}`;
-  svg.prepend(title);
   return el("div", {}, svg);
 }
