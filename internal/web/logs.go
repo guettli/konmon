@@ -62,8 +62,8 @@ func isLogsPath(path string) bool {
 
 // podLogs serves the last ?lines= lines of the logs of ?container= (default:
 // the one which failed, else the first) of a live Pod, ?previous=1: of its
-// previous instance, ?timestamps=1: with the time of each line. They are read from the cluster: konmon does not store
-// logs. Only with Server.Pods.
+// previous instance, ?timestamps=1: with the time of each line. They are
+// read from the cluster: konmon does not store logs. Only with Server.Pods.
 func (s *Server) podLogs(w http.ResponseWriter, r *http.Request) {
 	if s.Pods == nil {
 		http.Error(w, "logs are off: start konmon web with --logs (konmon run with --web-logs)", http.StatusNotFound)

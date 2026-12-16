@@ -2331,7 +2331,7 @@ function logBox(o, open) {
       state.container = r.container;
       state.text = r.logs;
       // Of the logs shown: the choice may change while they load.
-      state.name = `${o.name}_${r.container}${r.previous ? "_previous" : ""}.log`;
+      state.name = `${o.name}_${r.container}${r.previous ? "_previous" : ""}${r.timestamps ? "_timestamps" : ""}.log`;
       fill(
         containerSel,
         r.containers.map((c) =>
