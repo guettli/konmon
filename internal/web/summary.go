@@ -11,7 +11,9 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/intstr"
 
 	"github.com/guettli/konmon/internal/store"
@@ -439,6 +441,108 @@ func jobStatus(resource string, data []byte) *JobStatus {
 		return nil
 	}
 	return js
+}
+
+// IngressRule is one path of an Ingress and the Service it sends to.
+type IngressRule struct {
+	Host    string `json:"host"`
+	Path    string `json:"path"`
+	Service string `json:"service,omitempty"`
+	Port    string `json:"port,omitempty"`
+	// ServiceUID: the stored Service (for a link); Problem: what is wrong
+	// with the backend ("no Service web", "web has no port 8080").
+	ServiceUID string `json:"serviceUid,omitempty"`
+	Problem    string `json:"problem,omitempty"`
+	// Resource: a backend which is no Service (kind/name).
+	Resource string `json:"resource,omitempty"`
+}
+
+// ingressRules lists the rules of a stored Ingress (the default backend
+// as host "*", path "default") with their Services checked against the
+// stored Services of the namespace.
+func (s *Server) ingressRules(ctx context.Context, namespace string, data []byte) ([]IngressRule, error) {
+	var ing networkingv1.Ingress
+	_ = json.Unmarshal(data, &ing)
+	type svcInfo struct {
+		uid          string
+		externalName bool
+		ports        []corev1.ServicePort
+	}
+	services := map[string]svcInfo{}
+	err := s.Store.LiveObjectsIn(ctx, schema.GroupResource{Resource: "services"}, namespace, func(row store.ObjectRow, data []byte) error {
+		var svc corev1.Service
+		_ = json.Unmarshal(data, &svc)
+		services[row.Name] = svcInfo{uid: row.UID, externalName: svc.Spec.Type == corev1.ServiceTypeExternalName, ports: svc.Spec.Ports}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	rule := func(host, path string, b *networkingv1.IngressBackend) IngressRule {
+		r := IngressRule{Host: host, Path: path}
+		switch {
+		case b == nil:
+			r.Problem = "no backend"
+		case b.Resource != nil:
+			r.Resource = b.Resource.Kind + "/" + b.Resource.Name
+		case b.Service != nil:
+			r.Service = b.Service.Name
+			switch {
+			case b.Service.Port.Name != "":
+				r.Port = b.Service.Port.Name
+			case b.Service.Port.Number != 0:
+				r.Port = strconv.Itoa(int(b.Service.Port.Number))
+			}
+			svc, ok := services[b.Service.Name]
+			if !ok {
+				// No Service stored in the namespace: maybe none are
+				// stored (RBAC), nothing to judge.
+				if len(services) > 0 {
+					r.Problem = "no Service " + b.Service.Name
+				}
+				break
+			}
+			r.ServiceUID = svc.uid
+			if r.Port == "" {
+				r.Problem = "no port name or number"
+				break
+			}
+			// An ExternalName Service has no ports to check (like the
+			// ingress-backend-missing check).
+			if svc.externalName {
+				break
+			}
+			found := slices.ContainsFunc(svc.ports, func(p corev1.ServicePort) bool {
+				return (b.Service.Port.Name != "" && p.Name == b.Service.Port.Name) ||
+					(b.Service.Port.Name == "" && p.Port == b.Service.Port.Number)
+			})
+			if !found {
+				r.Problem = b.Service.Name + " has no port " + r.Port
+			}
+		}
+		return r
+	}
+	result := []IngressRule{}
+	if ing.Spec.DefaultBackend != nil {
+		result = append(result, rule("*", "default", ing.Spec.DefaultBackend))
+	}
+	for _, rl := range ing.Spec.Rules {
+		host := rl.Host
+		if host == "" {
+			host = "*"
+		}
+		if rl.HTTP == nil {
+			continue
+		}
+		for _, p := range rl.HTTP.Paths {
+			path := p.Path
+			if path == "" {
+				path = "/"
+			}
+			result = append(result, rule(host, path, &p.Backend))
+		}
+	}
+	return result, nil
 }
 
 // ServicePort is one port of a Service and where it lands in its Pods.

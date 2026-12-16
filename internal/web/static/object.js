@@ -773,6 +773,7 @@ async function viewObject(args, params) {
           servicePortTable(o.service),
         ]
       : null,
+    o.ingress?.length ? [el("h2", {}, `Rules (${o.ingress.length})`), ingressTable(o.ingress)] : null,
     o.containers?.length ? [el("h2", {}, `Containers (${o.containers.length})`), containerTable(o.containers)] : null,
     o.conditionsNow?.length ? [el("h2", {}, "Conditions now"), conditionsNow(o.conditionsNow)] : null,
     nodeBox ? [el("h2", {}, "Node"), nodeBox] : null,
@@ -1219,6 +1220,37 @@ function jobLine(j) {
       j.done ? ` · ${j.done}` : "",
       j.suspended ? el("span", { class: "level-WARN" }, " · suspended") : "",
     ),
+  );
+}
+
+// ingressTable: the rules of an Ingress, each host and path with the
+// Service (linked) and port it sends to; a missing Service or port marked.
+function ingressTable(rules) {
+  return localTable(
+    [
+      { key: "host", label: "Host", value: (r) => r.host, cls: "nowrap" },
+      { key: "path", label: "Path", value: (r) => r.path, cls: "wrap" },
+      {
+        key: "service",
+        label: "Backend",
+        value: (r) => r.service || r.resource || "",
+        cell: (r) =>
+          el(
+            "td",
+            { class: "nowrap" },
+            r.resource || (r.serviceUid ? objectLink(r.serviceUid, r.service) : r.service || ""),
+            r.port ? `:${r.port}` : "",
+          ),
+      },
+      {
+        key: "problem",
+        label: "",
+        value: (r) => r.problem || "",
+        cell: (r) => el("td", { class: r.problem ? "level-WARN" : "" }, r.problem || ""),
+      },
+    ],
+    rules,
+    "",
   );
 }
 
