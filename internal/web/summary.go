@@ -20,6 +20,10 @@ type WorkloadStatus struct {
 	// Problems: conditions which are not as they should be, e.g.
 	// "Progressing=False ProgressDeadlineExceeded: ...".
 	Problems []string `json:"problems,omitempty"`
+	// Phase and Step of an Argo Rollout (Healthy, Progressing, Paused,
+	// Degraded; the canary step "2/5").
+	Phase string `json:"phase,omitempty"`
+	Step  string `json:"step,omitempty"`
 }
 
 // ContainerInfo is one container of a Pod, like kubectl describe shows it.
@@ -58,6 +62,11 @@ func workloadStatus(resource string, data []byte) *WorkloadStatus {
 		} `json:"metadata"`
 		Spec struct {
 			Replicas *int32 `json:"replicas"`
+			Strategy struct {
+				Canary *struct {
+					Steps []json.RawMessage `json:"steps"`
+				} `json:"canary"`
+			} `json:"strategy"`
 		} `json:"spec"`
 		Status struct {
 			ObservedGeneration int64 `json:"observedGeneration"`
@@ -70,7 +79,12 @@ func workloadStatus(resource string, data []byte) *WorkloadStatus {
 			NumberReady            int32 `json:"numberReady"`
 			UpdatedNumberScheduled int32 `json:"updatedNumberScheduled"`
 			NumberAvailable        int32 `json:"numberAvailable"`
-			Conditions             []struct {
+			// Argo Rollout
+			Phase            string `json:"phase"`
+			Message          string `json:"message"`
+			CurrentStepIndex *int32 `json:"currentStepIndex"`
+			Abort            bool   `json:"abort"`
+			Conditions       []struct {
 				Type    string `json:"type"`
 				Status  string `json:"status"`
 				Reason  string `json:"reason"`
@@ -92,6 +106,21 @@ func workloadStatus(resource string, data []byte) *WorkloadStatus {
 		ws.Ready, ws.Updated, ws.Available = st.ReadyReplicas, st.UpdatedReplicas, st.AvailableReplicas
 	case "daemonsets.apps":
 		ws.Desired, ws.Ready, ws.Updated, ws.Available = st.DesiredNumberScheduled, st.NumberReady, st.UpdatedNumberScheduled, st.NumberAvailable
+	case "rollouts.argoproj.io":
+		ws.Desired = 1
+		if obj.Spec.Replicas != nil {
+			ws.Desired = *obj.Spec.Replicas
+		}
+		ws.Ready, ws.Updated, ws.Available = st.ReadyReplicas, st.UpdatedReplicas, st.AvailableReplicas
+		ws.Phase = st.Phase
+		if c := obj.Spec.Strategy.Canary; c != nil && len(c.Steps) > 0 && st.CurrentStepIndex != nil {
+			ws.Step = itoa(*st.CurrentStepIndex) + "/" + itoa(int32(len(c.Steps))) //nolint:gosec // a few steps
+		}
+		if st.Abort {
+			ws.Problems = append(ws.Problems, "aborted: "+st.Message)
+		} else if st.Phase == "Degraded" {
+			ws.Problems = append(ws.Problems, "Degraded: "+st.Message)
+		}
 	default:
 		return nil
 	}
@@ -184,6 +213,133 @@ func termination(t *corev1.ContainerStateTerminated) string {
 		reason = "terminated"
 	}
 	return reason + " (exit " + itoa(t.ExitCode) + ")"
+}
+
+// AutoscalerStatus is the state of a HorizontalPodAutoscaler.
+type AutoscalerStatus struct {
+	Target  string `json:"target"`
+	Current int32  `json:"current"`
+	Desired int32  `json:"desired"`
+	Min     int32  `json:"min"`
+	Max     int32  `json:"max"`
+	// AtMax: it wants as many as it may: more load gets no more Pods.
+	AtMax bool `json:"atMax,omitempty"`
+	// Metrics: each "cpu 85% of 70%", "packets 1200 of 1k".
+	Metrics []string `json:"metrics,omitempty"`
+}
+
+// autoscalerStatus summarizes a stored autoscaling/v2 HPA; nil for
+// others.
+func autoscalerStatus(resource string, data []byte) *AutoscalerStatus {
+	if resource != "horizontalpodautoscalers.autoscaling" {
+		return nil
+	}
+	type target struct {
+		Type               string `json:"type"`
+		AverageUtilization *int32 `json:"averageUtilization"`
+		AverageValue       string `json:"averageValue"`
+		Value              string `json:"value"`
+	}
+	type metricID struct {
+		Name string `json:"name"`
+	}
+	// The metric of one entry: resource, containerResource, pods, object,
+	// external — each with a name (or metric.name) and a target/current.
+	type metric struct {
+		Type     string `json:"type"`
+		Resource *struct {
+			Name    string `json:"name"`
+			Target  target `json:"target"`
+			Current target `json:"current"`
+		} `json:"resource"`
+		ContainerResource *struct {
+			Name    string `json:"name"`
+			Target  target `json:"target"`
+			Current target `json:"current"`
+		} `json:"containerResource"`
+		Pods *struct {
+			Metric  metricID `json:"metric"`
+			Target  target   `json:"target"`
+			Current target   `json:"current"`
+		} `json:"pods"`
+		Object *struct {
+			Metric  metricID `json:"metric"`
+			Target  target   `json:"target"`
+			Current target   `json:"current"`
+		} `json:"object"`
+		External *struct {
+			Metric  metricID `json:"metric"`
+			Target  target   `json:"target"`
+			Current target   `json:"current"`
+		} `json:"external"`
+	}
+	var obj struct {
+		Spec struct {
+			ScaleTargetRef struct {
+				Kind string `json:"kind"`
+				Name string `json:"name"`
+			} `json:"scaleTargetRef"`
+			MinReplicas *int32   `json:"minReplicas"`
+			MaxReplicas int32    `json:"maxReplicas"`
+			Metrics     []metric `json:"metrics"`
+		} `json:"spec"`
+		Status struct {
+			CurrentReplicas int32    `json:"currentReplicas"`
+			DesiredReplicas int32    `json:"desiredReplicas"`
+			CurrentMetrics  []metric `json:"currentMetrics"`
+		} `json:"status"`
+	}
+	if json.Unmarshal(data, &obj) != nil {
+		return nil
+	}
+	hs := &AutoscalerStatus{
+		Target:  obj.Spec.ScaleTargetRef.Kind + "/" + obj.Spec.ScaleTargetRef.Name,
+		Current: obj.Status.CurrentReplicas, Desired: obj.Status.DesiredReplicas,
+		Min: 1, Max: obj.Spec.MaxReplicas,
+	}
+	if obj.Spec.MinReplicas != nil {
+		hs.Min = *obj.Spec.MinReplicas
+	}
+	hs.AtMax = hs.Max > 0 && hs.Desired >= hs.Max
+	// name and target of a metric; current from the status entry of the
+	// same type and name.
+	describe := func(m metric) (string, target, target) {
+		switch {
+		case m.Resource != nil:
+			return m.Resource.Name, m.Resource.Target, m.Resource.Current
+		case m.ContainerResource != nil:
+			return m.ContainerResource.Name, m.ContainerResource.Target, m.ContainerResource.Current
+		case m.Pods != nil:
+			return m.Pods.Metric.Name, m.Pods.Target, m.Pods.Current
+		case m.Object != nil:
+			return m.Object.Metric.Name, m.Object.Target, m.Object.Current
+		case m.External != nil:
+			return m.External.Metric.Name, m.External.Target, m.External.Current
+		}
+		return m.Type, target{}, target{}
+	}
+	value := func(t target) string {
+		switch {
+		case t.AverageUtilization != nil:
+			return itoa(*t.AverageUtilization) + "%"
+		case t.AverageValue != "":
+			return t.AverageValue
+		case t.Value != "":
+			return t.Value
+		}
+		return "?"
+	}
+	for _, m := range obj.Spec.Metrics {
+		name, want, _ := describe(m)
+		now := "?"
+		for _, c := range obj.Status.CurrentMetrics {
+			if n, _, cur := describe(c); c.Type == m.Type && n == name {
+				now = value(cur)
+			}
+		}
+		hs.Metrics = append(hs.Metrics, name+" "+now+" of "+value(want))
+	}
+	return hs
 }
 
 // JobStatus is the state of a Job or CronJob in one line.

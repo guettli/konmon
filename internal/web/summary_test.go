@@ -66,6 +66,35 @@ func TestPodContainers(t *testing.T) {
 	}
 }
 
+func TestAutoscalerStatus(t *testing.T) {
+	hpa := `{"spec":{"scaleTargetRef":{"kind":"Deployment","name":"web"},"minReplicas":2,"maxReplicas":5,"metrics":[
+		{"type":"Resource","resource":{"name":"cpu","target":{"type":"Utilization","averageUtilization":70}}},
+		{"type":"Pods","pods":{"metric":{"name":"rps"},"target":{"type":"AverageValue","averageValue":"100"}}}]},
+		"status":{"currentReplicas":5,"desiredReplicas":5,"currentMetrics":[
+		{"type":"Resource","resource":{"name":"cpu","current":{"averageUtilization":95}}}]}}`
+	hs := autoscalerStatus("horizontalpodautoscalers.autoscaling", []byte(hpa))
+	if hs == nil || hs.Target != "Deployment/web" || hs.Min != 2 || hs.Max != 5 || !hs.AtMax ||
+		!slices.Equal(hs.Metrics, []string{"cpu 95% of 70%", "rps ? of 100"}) {
+		t.Errorf("got %+v", hs)
+	}
+	if autoscalerStatus("deployments.apps", []byte(hpa)) != nil {
+		t.Error("a Deployment is no HPA")
+	}
+}
+
+func TestRolloutStatus(t *testing.T) {
+	ro := `{"spec":{"replicas":4,"strategy":{"canary":{"steps":[{"setWeight":20},{"pause":{}},{"setWeight":60}]}}},
+		"status":{"readyReplicas":4,"updatedReplicas":1,"availableReplicas":4,"phase":"Paused","currentStepIndex":1}}`
+	ws := workloadStatus("rollouts.argoproj.io", []byte(ro))
+	if ws == nil || ws.Desired != 4 || ws.Updated != 1 || ws.Phase != "Paused" || ws.Step != "1/3" || ws.Problems != nil {
+		t.Errorf("got %+v", ws)
+	}
+	aborted := `{"spec":{"replicas":1},"status":{"phase":"Degraded","abort":true,"message":"metric failed"}}`
+	if ws := workloadStatus("rollouts.argoproj.io", []byte(aborted)); ws == nil || !slices.Equal(ws.Problems, []string{"aborted: metric failed"}) {
+		t.Errorf("aborted: %+v", ws)
+	}
+}
+
 func TestJobStatus(t *testing.T) {
 	job := `{"spec":{"completions":3},"status":{"active":1,"succeeded":1,"failed":2,
 		"conditions":[{"type":"Failed","status":"True","reason":"BackoffLimitExceeded"}]}}`

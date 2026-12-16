@@ -560,9 +560,10 @@ type objectDetail struct {
 	RevisionCount int            `json:"revisionCount"`
 	// Workload: the status line of a Deployment, StatefulSet or
 	// DaemonSet; Containers: those of a Pod.
-	Workload   *WorkloadStatus `json:"workload,omitempty"`
-	Job        *JobStatus      `json:"job,omitempty"`
-	Containers []ContainerInfo `json:"containers,omitempty"`
+	Workload   *WorkloadStatus   `json:"workload,omitempty"`
+	Job        *JobStatus        `json:"job,omitempty"`
+	Autoscaler *AutoscalerStatus `json:"autoscaler,omitempty"`
+	Containers []ContainerInfo   `json:"containers,omitempty"`
 	// ConditionsNow: the conditions it has now (not pruned like the
 	// history in Conditions).
 	ConditionsNow []CurrentCondition `json:"conditionsNow,omitempty"`
@@ -585,6 +586,7 @@ func (s *Server) object(w http.ResponseWriter, r *http.Request) {
 	if d.DeletedAt.IsZero() {
 		d.Workload = workloadStatus(d.Resource, data)
 		d.Job = jobStatus(d.Resource, data)
+		d.Autoscaler = autoscalerStatus(d.Resource, data)
 		if d.Resource == "pods" {
 			d.Containers = podContainers(data)
 		}

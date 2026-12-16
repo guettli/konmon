@@ -765,6 +765,7 @@ async function viewObject(args, params) {
     ),
     o.workload ? workloadLine(o.workload) : null,
     o.job ? jobLine(o.job) : null,
+    o.autoscaler ? autoscalerLine(o.autoscaler, o.namespace) : null,
     o.containers?.length ? [el("h2", {}, `Containers (${o.containers.length})`), containerTable(o.containers)] : null,
     o.conditionsNow?.length ? [el("h2", {}, "Conditions now"), conditionsNow(o.conditionsNow)] : null,
     nodeBox ? [el("h2", {}, "Node"), nodeBox] : null,
@@ -1024,6 +1025,8 @@ function workloadLine(w) {
       "p",
       { class: short ? "level-WARN" : "" },
       `${w.ready}/${w.desired} ready, ${w.updated} updated, ${w.available} available`,
+      w.phase ? ` · ${w.phase}` : "",
+      w.step ? ` · step ${w.step}` : "",
       w.stale ? el("span", { class: "muted" }, " (the controller has not seen the newest spec yet)") : null,
     ),
     w.problems?.map((p) => el("p", { class: "level-WARN" }, p)),
@@ -1140,6 +1143,33 @@ function conditionsNow(conditions) {
     ],
     rows,
     "",
+  );
+}
+
+// autoscalerLine: a HorizontalPodAutoscaler in one line: replicas now and
+// wanted within min and max (marked at max: more load gets no more Pods),
+// each metric now against its target, a link to what it scales.
+function autoscalerLine(a, namespace) {
+  const [kind, name] = a.target.split("/");
+  const res = workloadResource[kind];
+  return el(
+    "div",
+    { class: "workload-line" },
+    el(
+      "p",
+      { class: a.atMax ? "level-WARN" : "" },
+      `${a.current} replicas, wants ${a.desired} (min ${a.min}, max ${a.max})`,
+      a.atMax ? " · at max" : "",
+      " · scales ",
+      res
+        ? el(
+            "a",
+            { href: hashFor("objects", [], new URLSearchParams({ resource: res, namespace, q: name })) },
+            a.target,
+          )
+        : a.target,
+    ),
+    a.metrics?.length ? el("p", { class: "muted" }, a.metrics.join(" · ")) : null,
   );
 }
 
