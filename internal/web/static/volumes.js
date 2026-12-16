@@ -27,7 +27,7 @@ async function viewVolumes(params) {
         matchesSearch([v.namespace, v.pvc, v.storageClass, v.node, v.pod], q),
     );
     const columns = [
-      { key: "namespace", label: "Namespace", value: (v) => v.namespace, cls: "nowrap" },
+      { key: "namespace", label: "Namespace", value: (v) => v.namespace, cell: (v) => namespaceCell(v.namespace) },
       {
         key: "pvc",
         label: "PVC",

@@ -68,7 +68,7 @@ async function viewFindings(params) {
         cell: (f) => el("td", {}, levelSpan(f.level)),
       },
       { key: "check", label: "Check", value: (f) => f.check, cls: "nowrap" },
-      { key: "namespace", label: "Namespace", value: (f) => f.namespace, cls: "nowrap" },
+      { key: "namespace", label: "Namespace", value: (f) => f.namespace, cell: (f) => namespaceCell(f.namespace) },
       { key: "resource", label: "Resource", value: (f) => f.resource, cls: "wrap" },
       {
         key: "name",

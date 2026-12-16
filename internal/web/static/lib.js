@@ -83,6 +83,16 @@ function levelSpan(level) {
   return el("span", { class: `level level-${level}` }, level);
 }
 
+// namespaceCell links a namespace to its page ("" stays empty: the
+// cluster-scoped objects have none).
+function namespaceCell(ns) {
+  return el(
+    "td",
+    { class: "nowrap" },
+    ns ? el("a", { href: hashFor("namespace", [ns], new URLSearchParams()) }, ns) : "",
+  );
+}
+
 function objectLink(uid, text) {
   return uid ? el("a", { href: hashFor("object", [uid], new URLSearchParams()) }, text) : text;
 }

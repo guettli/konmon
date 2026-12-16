@@ -707,7 +707,9 @@ async function viewObject(args, params) {
             el(
               "dd",
               {},
-              el("a", { href: hashFor("objects", [], new URLSearchParams({ namespace: o.namespace })) }, o.namespace),
+              el("a", { href: hashFor("namespace", [o.namespace], new URLSearchParams()) }, o.namespace),
+              " · ",
+              el("a", { href: hashFor("objects", [], new URLSearchParams({ namespace: o.namespace })) }, "its objects"),
             ),
           ]
         : null,
@@ -858,7 +860,7 @@ function nodePods(pods) {
     el("h3", {}, `Pods on this Node (${pods.length})`),
     localTable(
       [
-        { key: "namespace", label: "Namespace", value: (p) => p.namespace, cls: "nowrap" },
+        { key: "namespace", label: "Namespace", value: (p) => p.namespace, cell: (p) => namespaceCell(p.namespace) },
         {
           key: "name",
           label: "Pod",

@@ -51,7 +51,7 @@ async function viewPods(params) {
       )
       .map((x) => ({ ...x, _class: healthy(x) ? "" : "problem" }));
     const columns = [
-      { key: "namespace", label: "Namespace", value: (x) => x.namespace, cls: "nowrap" },
+      { key: "namespace", label: "Namespace", value: (x) => x.namespace, cell: (x) => namespaceCell(x.namespace) },
       {
         key: "name",
         label: "Pod",
@@ -249,7 +249,7 @@ function podGroups(pods, healthy) {
 // of Pods lists them.
 function podGroupColumns(listPods) {
   return [
-    { key: "namespace", label: "Namespace", value: (g) => g.namespace, cls: "nowrap" },
+    { key: "namespace", label: "Namespace", value: (g) => g.namespace, cell: (g) => namespaceCell(g.namespace) },
     {
       key: "owner",
       label: "Workload",

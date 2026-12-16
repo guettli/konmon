@@ -125,7 +125,7 @@ async function viewResources(params) {
       (c) => (!ns || c.namespace === ns) && matchesSearch([c.namespace, c.kind, c.workload, c.container], q),
     );
     const columns = [
-      { key: "namespace", label: "Namespace", value: (c) => c.namespace, cls: "nowrap" },
+      { key: "namespace", label: "Namespace", value: (c) => c.namespace, cell: (c) => namespaceCell(c.namespace) },
       {
         key: "workload",
         label: "Workload",
