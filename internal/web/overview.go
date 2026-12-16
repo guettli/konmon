@@ -141,7 +141,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	})
 	o.PodProblems = o.PodProblems[:min(len(o.PodProblems), maxListed)]
 
-	if o.Nodes, err = s.nodeRows(ctx); err != nil {
+	if o.Nodes, err = s.nodeRows(ctx, pods); err != nil {
 		s.fail(w, err)
 		return
 	}

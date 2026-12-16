@@ -312,7 +312,7 @@ type NodeSummary struct {
 
 // node serves the summary of a Node, by name, as the nodes page has it.
 func (s *Server) node(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.nodeRows(r.Context())
+	rows, err := s.nodeRows(r.Context(), nil)
 	if err != nil {
 		s.fail(w, err)
 		return
