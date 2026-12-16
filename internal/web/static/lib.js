@@ -468,11 +468,16 @@ function volumeChart(namespace, pvc, title = "Used") {
         }),
         inodes.length
           ? lineChart({
-              title: "Inodes used",
-              format: (v) =>
-                v >= 1e6 ? `${+(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `${+(v / 1e3).toFixed(1)}k` : String(Math.round(v)),
+              // Scaled to the used ones (a few thousand of a million would
+              // be a flat line); the total in the title, as a line only
+              // when it is near.
+              title: `Inodes used${inodeTotal ? ` (of ${count(inodeTotal)})` : ""}`,
+              format: count,
               series: inodes,
-              marks: inodeTotal ? [{ value: inodeTotal, label: "inodes", cls: "mark-limit" }] : [],
+              marks:
+                inodeTotal && Math.max(...inodes.flatMap((s) => s.points.map((p) => p[1]))) >= 0.2 * inodeTotal
+                  ? [{ value: inodeTotal, label: "inodes", cls: "mark-limit" }]
+                  : [],
               width: 420,
             })
           : null,
@@ -480,6 +485,11 @@ function volumeChart(namespace, pvc, title = "Used") {
     })
     .catch((err) => fill(box, el("p", { class: "error" }, err.message)));
   return box;
+}
+
+// count: a number short, like 1.2M or 3.4k.
+function count(v) {
+  return v >= 999500 ? `${+(v / 1e6).toFixed(1)}M` : v >= 1000 ? `${+(v / 1e3).toFixed(1)}k` : String(Math.round(v));
 }
 
 // lineChart draws series of [time ms, value] points as lines from 0 up,
