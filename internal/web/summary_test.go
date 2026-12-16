@@ -200,3 +200,46 @@ func TestLanding(t *testing.T) {
 		}
 	}
 }
+
+func TestVolumeClaim(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "konmon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pvc := store.ObjectRef{GVR: schema.GroupVersionResource{Version: "v1", Resource: "persistentvolumeclaims"}, Kind: "PersistentVolumeClaim", Namespace: "shop", Name: "data", UID: "uid-pvc"}
+	pv := store.ObjectRef{GVR: schema.GroupVersionResource{Version: "v1", Resource: "persistentvolumes"}, Kind: "PersistentVolume", Name: "pv-1", UID: "uid-pv"}
+	pvcJSON := `{"spec":{"volumeName":"pv-1","storageClassName":"fast","accessModes":["ReadWriteOnce"],"resources":{"requests":{"storage":"1Gi"}}},
+		"status":{"phase":"Bound","capacity":{"storage":"2Gi"}}}`
+	pvJSON := `{"spec":{"claimRef":{"namespace":"shop","name":"data","uid":"uid-pvc"},"persistentVolumeReclaimPolicy":"Retain","capacity":{"storage":"2Gi"}},
+		"status":{"phase":"Bound"}}`
+	err = st.Update(ctx, func(tx *store.Tx) error {
+		if _, err := tx.UpsertObject(pvc, "1", "h", []byte(pvcJSON), false, t0); err != nil {
+			return err
+		}
+		_, err := tx.UpsertObject(pv, "1", "h", []byte(pvJSON), false, t0)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{Store: st}
+	vc, err := s.volumeClaim(ctx, "persistentvolumeclaims", []byte(pvcJSON))
+	if err != nil || vc == nil || vc.Phase != "Bound" || vc.Other != "pv-1" || vc.OtherUID != "uid-pv" || vc.Requested != "1Gi" || vc.Capacity != "2Gi" || vc.StorageClass != "fast" {
+		t.Errorf("pvc: %+v %v", vc, err)
+	}
+	vc, err = s.volumeClaim(ctx, "persistentvolumes", []byte(pvJSON))
+	if err != nil || vc == nil || vc.Other != "shop/data" || vc.OtherUID != "uid-pvc" || vc.ReclaimPolicy != "Retain" {
+		t.Errorf("pv: %+v %v", vc, err)
+	}
+	// A claim of another UID (the PVC was re-created): not linked.
+	vc, _ = s.volumeClaim(ctx, "persistentvolumes", []byte(`{"spec":{"claimRef":{"namespace":"shop","name":"data","uid":"old"}}}`))
+	if vc == nil || vc.OtherUID != "" || !vc.StaleClaim {
+		t.Errorf("old claim: %+v", vc)
+	}
+	vc, _ = s.volumeClaim(ctx, "persistentvolumeclaims", []byte(`{"spec":{"storageClassName":""},"status":{"phase":"Pending",
+		"conditions":[{"type":"FileSystemResizePending","status":"True"}]}}`))
+	if vc == nil || !vc.NoClass || !vc.Resizing {
+		t.Errorf("no class, resizing: %+v", vc)
+	}
+}
