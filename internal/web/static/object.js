@@ -108,15 +108,7 @@ function downloadButton(text, filename) {
   return el(
     "button",
     {
-      onclick: () => {
-        const url = URL.createObjectURL(new Blob([text], { type: "application/yaml" }));
-        const a = el("a", { href: url, download: filename });
-        document.body.append(a);
-        a.click();
-        a.remove();
-        // Later: some browsers start the download after the click returns.
-        setTimeout(() => URL.revokeObjectURL(url), 10000);
-      },
+      onclick: () => saveFile(text, filename, "application/yaml"),
     },
     "download",
   );
@@ -396,7 +388,12 @@ function workloadPods(o) {
                         key: "cmd",
                         label: "",
                         value: (c) => c.command || "",
-                        cell: (c) => el("td", {}, c.command ? copyButton(c.command, "copy kubectl") : ""),
+                        cell: (c) =>
+                          el(
+                            "td",
+                            { "data-csv": c.command || "" },
+                            c.command ? copyButton(c.command, "copy kubectl") : "",
+                          ),
                       },
                     ].concat(
                       owners.size > 1
@@ -707,7 +704,9 @@ async function viewObject(args, params) {
             el(
               "dd",
               {},
-              el("a", { href: hashFor("objects", [], new URLSearchParams({ namespace: o.namespace })) }, o.namespace),
+              el("a", { href: hashFor("namespace", [o.namespace], new URLSearchParams()) }, o.namespace),
+              " · ",
+              el("a", { href: hashFor("objects", [], new URLSearchParams({ namespace: o.namespace })) }, "its objects"),
             ),
           ]
         : null,
@@ -746,7 +745,7 @@ async function viewObject(args, params) {
               cell: (f) =>
                 el(
                   "td",
-                  { class: "msg" },
+                  { class: "msg", "data-csv": f.message },
                   f.message,
                   el("div", { class: "small" }, changesBefore(f), f.resolved ? null : [" · ", ruleLink(f)]),
                 ),
@@ -858,7 +857,7 @@ function nodePods(pods) {
     el("h3", {}, `Pods on this Node (${pods.length})`),
     localTable(
       [
-        { key: "namespace", label: "Namespace", value: (p) => p.namespace, cls: "nowrap" },
+        { key: "namespace", label: "Namespace", value: (p) => p.namespace, cell: (p) => namespaceCell(p.namespace) },
         {
           key: "name",
           label: "Pod",

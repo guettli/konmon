@@ -51,7 +51,7 @@ async function viewPods(params) {
       )
       .map((x) => ({ ...x, _class: healthy(x) ? "" : "problem" }));
     const columns = [
-      { key: "namespace", label: "Namespace", value: (x) => x.namespace, cls: "nowrap" },
+      { key: "namespace", label: "Namespace", value: (x) => x.namespace, cell: (x) => namespaceCell(x.namespace) },
       {
         key: "name",
         label: "Pod",
@@ -84,7 +84,12 @@ async function viewPods(params) {
         cell: (x) =>
           el(
             "td",
-            { class: x.lastTermination?.startsWith("OOMKilled") ? "level-CRIT" : "" },
+            {
+              class: x.lastTermination?.startsWith("OOMKilled") ? "level-CRIT" : "",
+              "data-csv": x.lastTerminatedAt
+                ? `${x.lastTermination} ${x.lastTerminatedContainer} ${new Date(x.lastTerminatedAt).toISOString()}`
+                : "",
+            },
             x.lastTermination || "",
             x.lastTerminatedMemoryLimit && x.lastTermination?.startsWith("OOMKilled")
               ? ` at a limit of ${x.lastTerminatedMemoryLimit}`
@@ -249,7 +254,7 @@ function podGroups(pods, healthy) {
 // of Pods lists them.
 function podGroupColumns(listPods) {
   return [
-    { key: "namespace", label: "Namespace", value: (g) => g.namespace, cls: "nowrap" },
+    { key: "namespace", label: "Namespace", value: (g) => g.namespace, cell: (g) => namespaceCell(g.namespace) },
     {
       key: "owner",
       label: "Workload",
@@ -292,7 +297,10 @@ function podGroupColumns(listPods) {
       cell: (g) =>
         el(
           "td",
-          { class: g.lastTermination.startsWith("OOMKilled") ? "level-CRIT" : "" },
+          {
+            class: g.lastTermination.startsWith("OOMKilled") ? "level-CRIT" : "",
+            "data-csv": g.lastTerminatedAt ? `${g.lastTermination} ${new Date(g.lastTerminatedAt).toISOString()}` : "",
+          },
           g.lastTermination,
           g.lastTerminatedAt ? el("div", { class: "muted", title: g.lastTerminatedAt }, ago(g.lastTerminatedAt)) : null,
         ),

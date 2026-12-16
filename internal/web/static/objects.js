@@ -63,7 +63,7 @@ async function viewObjects(params) {
   const render = (p) => {
     const columns = [
       { key: "resource", label: "Resource", value: (o) => o.resource, cls: "nowrap" },
-      { key: "namespace", label: "Namespace", value: (o) => o.namespace, cls: "nowrap" },
+      { key: "namespace", label: "Namespace", value: (o) => o.namespace, cell: (o) => namespaceCell(o.namespace) },
       { key: "name", label: "Name", value: (o) => o.name, cell: (o) => el("td", {}, objectLink(o.uid, o.name)) },
       { key: "firstSeen", label: "First seen", value: (o) => o.firstSeen, cell: (o) => timeCell(o.firstSeen) },
       { key: "updatedAt", label: "Changed", value: (o) => o.updatedAt, cell: (o) => timeCell(o.updatedAt) },
