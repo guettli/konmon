@@ -1713,8 +1713,9 @@ function quotaSummary(q) {
   ];
 }
 
-// limitTable: the limits of a LimitRange: per type and resource the
-// defaults a container without requests or limits gets, min and max.
+// limitTable: the limits of a LimitRange: per type and resource min, max
+// and the max limit/request ratio; for containers the defaults one
+// without requests or limits gets.
 function limitTable(limits) {
   const col = (key, label) => ({ key, label, value: (l) => l[key] || "", cls: "nowrap" });
   return limits.length

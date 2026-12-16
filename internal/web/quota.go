@@ -21,9 +21,14 @@ type QuotaItem struct {
 	Resource string `json:"resource"`
 	Used     string `json:"used"`
 	Hard     string `json:"hard"`
-	// Percent of hard used; -1 if not known (no usage yet, not a
-	// quantity, hard 0 with nothing used).
+	// Percent of hard used; -1 if not known (no usage yet, hard 0).
 	Percent float64 `json:"percent"`
+	// Over: more is used than hard allows (hard lowered, or 0).
+	Over bool `json:"over,omitempty"`
+	// Spec: spec.hard when the quota controller has not taken it over
+	// into status.hard yet (new or changed): admission still enforces
+	// Hard.
+	Spec string `json:"spec,omitempty"`
 }
 
 // QuotaInfo is a ResourceQuota: its resources with used against hard, and
@@ -41,24 +46,36 @@ type QuotaInfo struct {
 }
 
 // quotaInfo summarizes a stored ResourceQuota; nil for others.
-func quotaInfo(resource string, data []byte) *QuotaInfo {
-	if resource != "resourcequotas" {
+func quotaInfo(gr string, data []byte) *QuotaInfo {
+	if gr != "resourcequotas" {
 		return nil
 	}
 	var q corev1.ResourceQuota
 	// Not decodable: an empty summary.
 	_ = json.Unmarshal(data, &q)
-	info := &QuotaInfo{Items: []QuotaItem{}}
-	hard := q.Status.Hard
-	if len(hard) == 0 {
-		hard, info.Pending = q.Spec.Hard, len(q.Spec.Hard) > 0
+	info := &QuotaInfo{Items: []QuotaItem{}, Pending: len(q.Status.Hard) == 0 && len(q.Spec.Hard) > 0}
+	names := map[corev1.ResourceName]bool{}
+	for k := range q.Status.Hard {
+		names[k] = true
 	}
-	for _, name := range slices.Sorted(maps.Keys(hard)) {
-		h := hard[name]
-		item := QuotaItem{Resource: string(name), Hard: h.String(), Percent: -1}
+	for k := range q.Spec.Hard {
+		names[k] = true
+	}
+	for _, name := range slices.Sorted(maps.Keys(names)) {
+		item := QuotaItem{Resource: string(name), Percent: -1}
+		h, enforced := q.Status.Hard[name]
+		spec, inSpec := q.Spec.Hard[name]
+		if enforced {
+			item.Hard = h.String()
+		}
+		if inSpec && (!enforced || spec.Cmp(h) != 0) {
+			item.Spec = spec.String()
+		}
 		if u, ok := q.Status.Used[name]; ok {
 			item.Used = u.String()
-			item.Percent = percent(u, h)
+			if enforced {
+				item.Percent, item.Over = percent(u, h), u.Cmp(h) > 0
+			}
 		}
 		info.Items = append(info.Items, item)
 	}
@@ -77,18 +94,14 @@ func quotaInfo(resource string, data []byte) *QuotaInfo {
 	return info
 }
 
-// percent of hard used; -1 for hard 0 with nothing used (nothing may be
-// created, nothing is).
+// percent of hard used; -1 for hard 0 (nothing may be used: Over says
+// whether something is).
 func percent(used, hard resource.Quantity) float64 {
 	h := hard.AsApproximateFloat64()
-	u := used.AsApproximateFloat64()
 	if h <= 0 {
-		if u > 0 {
-			return 100
-		}
 		return -1
 	}
-	return 100 * u / h
+	return 100 * used.AsApproximateFloat64() / h
 }
 
 // quotas serves the ResourceQuotas of ?namespace=.
@@ -125,8 +138,8 @@ type LimitItem struct {
 }
 
 // limitRange lists the limits of a stored LimitRange; nil for others.
-func limitRange(resource string, data []byte) []LimitItem {
-	if resource != "limitranges" {
+func limitRange(gr string, data []byte) []LimitItem {
+	if gr != "limitranges" {
 		return nil
 	}
 	var lr corev1.LimitRange

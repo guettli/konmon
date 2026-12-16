@@ -89,9 +89,9 @@ const helpObjects = [
   ],
   [
     "ResourceQuota",
-    "Each resource used against hard (90% marked, 100% more: the next object or request is refused), its scopes.",
+    "Each resource used against hard (marked at 90%, more at 100% or above: what needs more is refused), its scopes.",
   ],
-  ["LimitRange", "Per type and resource the default request and limit, min, max."],
+  ["LimitRange", "Per type and resource min, max, the max limit/request ratio; the defaults of containers."],
   ["StorageClass", "Used by: its PVCs and PVs in all namespaces."],
   ["PriorityClass", "Used by: the workloads whose Pods run with it, in all namespaces."],
   ["Node", "Requests against allocatable, reboots, its Pods."],
