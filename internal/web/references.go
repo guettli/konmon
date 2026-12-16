@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strconv"
 
 	admissionv1 "k8s.io/api/admissionregistration/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -60,7 +61,16 @@ func (s *Server) serviceUsers(ctx context.Context, namespace, name string) ([]Us
 		_ = json.Unmarshal(data, &ing)
 		var how []string
 		backend := func(b *networkingv1.IngressBackend, where string) {
-			if b != nil && b.Service != nil && b.Service.Name == name && !slices.Contains(how, where) {
+			if b == nil || b.Service == nil || b.Service.Name != name {
+				return
+			}
+			switch {
+			case b.Service.Port.Name != "":
+				where += " → " + b.Service.Port.Name
+			case b.Service.Port.Number != 0:
+				where += " → " + strconv.Itoa(int(b.Service.Port.Number))
+			}
+			if !slices.Contains(how, where) {
 				how = append(how, where)
 			}
 		}
