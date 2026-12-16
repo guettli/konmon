@@ -153,9 +153,64 @@ async function viewOverview() {
           link("changes", { since: "1h" }, "the last hour"),
         ),
       ),
+      card("Open findings over time", null, findingsChart()),
       card("Recorded data", null, coverageTable(o)),
     ),
   );
+}
+
+// findingsChart draws the open findings per level which alert over the
+// last day or week; a click opens the findings open at that time.
+function findingsChart() {
+  const box = el("div", {});
+  const draw = async (since) => {
+    fill(box, el("p", { class: "muted" }, "Loading…"));
+    try {
+      const h = await api("/api/findings/history?since=" + since);
+      const oldest = Date.parse(h.oldest);
+      // Before the first data nothing is known: no line there.
+      const known = h.points.filter((p) => !h.oldest || Date.parse(p.at) >= oldest);
+      const series = [
+        ["CRIT", "series-crit"],
+        ["UNKNOWN", "series-unknown"],
+        ["WARN", "series-warn"],
+      ].map(([l, cls]) => ({ name: l, cls, points: known.map((p) => [Date.parse(p.at), p.levels[l] || 0]) }));
+      fill(
+        box,
+        el(
+          "div",
+          { class: "controls" },
+          select(
+            "since",
+            since,
+            [
+              ["24h", "last day"],
+              ["168h", "last 7 days"],
+            ],
+            (v) => draw(v),
+          ),
+        ),
+        lineChart({
+          title: "Open findings (WARN and above)",
+          format: (v) => String(Math.round(v)),
+          series,
+          gap: 10 * 24 * 3600000,
+          width: 420,
+          onClick: (t) =>
+            (location.hash = hashFor(
+              "findings",
+              [],
+              new URLSearchParams({ at: new Date(t).toISOString(), level: "all" }),
+            )),
+        }),
+        el("p", { class: "muted" }, "A click shows the findings open at that time."),
+      );
+    } catch (err) {
+      fill(box, el("p", { class: "error" }, err.message));
+    }
+  };
+  draw("24h");
+  return box;
 }
 
 // coverageLabels say what a table of the database holds, and what it is

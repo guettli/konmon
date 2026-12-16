@@ -930,3 +930,26 @@ func TestScriptsListed(t *testing.T) {
 		t.Error("lib.js must come before main.js")
 	}
 }
+
+func TestFindingsHistory(t *testing.T) {
+	h := testServer(t).Handler()
+	var resp struct {
+		Points []HistoryPoint
+		Oldest time.Time
+	}
+	// now is t0+1h; findings opened at t0, "old" (CRIT) resolved at t0+2m,
+	// the INFO one is ignored by the config.
+	get(t, h, "/api/findings/history?since=2h", &resp)
+	if len(resp.Points) != 61 || !resp.Oldest.Equal(t0) {
+		t.Fatalf("got %d points, oldest %v", len(resp.Points), resp.Oldest)
+	}
+	at := func(i int) map[string]int { return resp.Points[i].Levels }
+	// Point 30 is t0-1h+1h = t0: all open but the ignored one; point 31
+	// (t0+2m) after "old" was resolved; the last one at t0+1h.
+	if at(30)["CRIT"] != 1 || at(30)["WARN"] != 1 || at(30)["INFO"] != 0 || at(31)["CRIT"] != 0 || at(60)["WARN"] != 1 || len(at(0)) != 0 {
+		t.Errorf("points: %v %v %v %v", at(0), at(30), at(31), at(60))
+	}
+	if rec := get(t, h, "/api/findings/history?since=1000h", nil); rec.Code != http.StatusBadRequest {
+		t.Errorf("too long: %d", rec.Code)
+	}
+}

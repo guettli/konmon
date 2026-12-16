@@ -432,3 +432,27 @@ nav .group + .group {
   margin-right: 4px;
   vertical-align: middle;
 }
+.chart .series-crit {
+  stroke: var(--crit);
+  color: var(--crit);
+}
+.chart .series-warn {
+  stroke: var(--warn);
+  color: var(--warn);
+}
+.chart .series-unknown {
+  stroke: var(--unknown);
+  color: var(--unknown);
+}
+.key.series-crit::before {
+  background: var(--crit);
+}
+.key.series-warn::before {
+  background: var(--warn);
+}
+.key.series-unknown::before {
+  background: var(--unknown);
+}
+svg.clickable {
+  cursor: crosshair;
+}
