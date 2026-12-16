@@ -265,3 +265,34 @@ func TestPodLogsTruncated(t *testing.T) {
 		t.Errorf("truncated %t, %d bytes, %q...%q", l.Truncated, len(l.Logs), l.Logs[:40], l.Logs[len(l.Logs)-10:])
 	}
 }
+
+func TestCrashLogsAPI(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "konmon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = st.Update(ctx, func(tx *store.Tx) error {
+		return tx.AddCrashLog(&store.CrashLog{
+			UID: "uid-web", Namespace: "shop", Pod: "web", Container: "app", ContainerID: "c1", RestartCount: 4,
+			FinishedAt: t0, Reason: "OOMKilled", ExitCode: 137, FetchedAt: t0, Logs: "out of memory\n",
+		})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := get(t, (&Server{Store: st}).Handler(), "/api/objects/uid-web/crashlogs", nil); rec.Code != http.StatusNotFound {
+		t.Errorf("off: %d", rec.Code)
+	}
+	h := (&Server{Store: st, CrashLogs: true}).Handler()
+	var logs []CrashLog
+	get(t, h, "/api/objects/uid-web/crashlogs", &logs)
+	if len(logs) != 1 || logs[0].Logs != "out of memory\n" || logs[0].Reason != "OOMKilled" || logs[0].RestartCount != 4 {
+		t.Errorf("logs: %+v", logs)
+	}
+	var none []CrashLog
+	get(t, h, "/api/objects/uid-other/crashlogs", &none)
+	if none == nil || len(none) != 0 {
+		t.Errorf("none: %#v", none)
+	}
+}

@@ -240,6 +240,10 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("%s: create node_boots table: %w", path, err)
 	}
+	if _, err := db.ExecContext(ctx, crashLogsSQL); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("%s: create crash_logs table: %w", path, err)
+	}
 	if _, err := db.ExecContext(ctx, objectsByNamespaceSQL); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("%s: create index of objects by namespace: %w", path, err)
@@ -778,6 +782,7 @@ func (tx *Tx) Prune(before time.Time) (int64, error) {
 		"DELETE FROM usage WHERE bucket < ?",
 		"DELETE FROM volume_usage WHERE bucket < ?",
 		"DELETE FROM node_boots WHERE first_seen < ?",
+		"DELETE FROM crash_logs WHERE fetched_at < ?",
 	} {
 		res, err := tx.tx.ExecContext(tx.ctx, q, ms(before))
 		if err != nil {

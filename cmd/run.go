@@ -33,6 +33,7 @@ import (
 	"github.com/guettli/konmon/internal/alertmanager"
 	"github.com/guettli/konmon/internal/apihealth"
 	"github.com/guettli/konmon/internal/checks"
+	"github.com/guettli/konmon/internal/crashlogs"
 	"github.com/guettli/konmon/internal/credentials"
 	"github.com/guettli/konmon/internal/monitor"
 	"github.com/guettli/konmon/internal/podlogs"
@@ -63,6 +64,10 @@ var runOpts struct {
 	resendResolved       time.Duration
 	alertLogLines        int
 	alertLogBytes        int
+	storeCrashLogs       bool
+	crashLogLines        int
+	crashLogBytes        int
+	crashLogRate         float64
 	usageInterval        time.Duration
 	volumeStatsInterval  time.Duration
 	volumeStatsNodes     string
@@ -109,6 +114,12 @@ func init() {
 	f.StringSliceVar(&runOpts.alertmanagerURLs, "alertmanager-url", nil, "Alertmanager base URL, e.g. http://alertmanager:9093. Can be given multiple times.")
 	f.BoolVar(&runOpts.alertmanagerWatchdog, "alertmanager-watchdog", false, "Send an always-firing KonmonWatchdog alert, for a dead man's switch.")
 	f.DurationVar(&runOpts.resendResolved, "resend-resolved", 15*time.Minute, "How long resolved alerts are re-sent to Alertmanager.")
+	f.BoolVar(&runOpts.storeCrashLogs, "store-crash-logs", false, "Store the last log lines of container instances which failed (non-zero exit code, OOMKilled), "+
+		"read once when konmon sees them end: they outlive the next restart and the Pod. The web UI shows them on the Pod page. "+
+		"Logs can contain secrets: they are then in the database. Needs get on pods/log.")
+	f.IntVar(&runOpts.crashLogLines, "crash-log-lines", crashlogs.DefaultLines, "Last log lines stored of a failed container instance (--store-crash-logs).")
+	f.IntVar(&runOpts.crashLogBytes, "crash-log-bytes", crashlogs.DefaultMaxBytes, "Maximum size of the stored logs of a failed container instance; longer logs are cut at the front.")
+	f.Float64Var(&runOpts.crashLogRate, "crash-log-rate", crashlogs.DefaultRate, "Reads of crash logs per second at most; a crash-looping container is read at most every 10 minutes.")
 	f.IntVar(&runOpts.alertLogLines, "alert-log-lines", podlogs.DefaultLines, "Last log lines of the container in the 'logs' annotation of a firing alert about a Pod container "+
 		"(of the previous instance if it restarted). Needs get on pods/log. 0 disables it.")
 	f.DurationVar(&runOpts.usageInterval, "usage-interval", time.Minute, "Time between two samples of container CPU and memory use from the metrics API "+
@@ -289,6 +300,9 @@ func run(ctx context.Context) error {
 			}
 		}
 	}
+	if runOpts.crashLogLines <= 0 || runOpts.crashLogBytes <= 0 || runOpts.crashLogRate <= 0 {
+		return errors.New("--crash-log-lines, --crash-log-bytes and --crash-log-rate must be positive")
+	}
 	if runOpts.alertLogLines < 0 {
 		return errors.New("--alert-log-lines must not be negative")
 	}
@@ -350,11 +364,12 @@ func run(ctx context.Context) error {
 		defer func() { _ = webLn.Close() }()
 	}
 
-	// The usage collector attributes Pods to workloads from the watch cache, so
-	// Pods are watched while it runs even if no check needs them.
+	// The usage collector attributes Pods to workloads from the watch cache,
+	// and crash logs are taken from the watch of Pods, so Pods are watched
+	// while they run even if no check needs them.
 	pods := schema.GroupResource{Resource: "pods"}
 	include := func(gr schema.GroupResource) bool {
-		return engine.Watch(gr) || (runOpts.usageInterval > 0 && gr == pods)
+		return engine.Watch(gr) || ((runOpts.usageInterval > 0 || runOpts.storeCrashLogs) && gr == pods)
 	}
 	events := make(chan any, 10000)
 	meta, err := metadata.NewForConfig(config)
@@ -443,6 +458,19 @@ func run(ctx context.Context) error {
 		}
 		notifier = am
 	}
+	var crashes *crashlogs.Collector
+	var observePod func(*unstructured.Unstructured)
+	if runOpts.storeCrashLogs {
+		core, err := corev1client.NewForConfig(config)
+		if err != nil {
+			return err
+		}
+		crashes = &crashlogs.Collector{
+			Client: core, Store: st, Lines: runOpts.crashLogLines, MaxBytes: runOpts.crashLogBytes, Rate: runOpts.crashLogRate,
+			MaxAge: runOpts.retention, Log: log,
+		}
+		observePod = crashes.Observe
+	}
 	mon := monitor.New(monitor.Config{
 		Checks:            engine,
 		Ignore:            ignore.ignored,
@@ -464,6 +492,7 @@ func run(ctx context.Context) error {
 		EvalInterval:   runOpts.evalInterval,
 		ResendResolved: runOpts.resendResolved,
 		Retention:      runOpts.retention,
+		ObservePod:     observePod,
 		Log:            log,
 	}, st, watcher, notifier)
 
@@ -478,6 +507,9 @@ func run(ctx context.Context) error {
 	g, ctx := errgroup.WithContext(ctx)
 	g.Go(func() error { return watcher.Run(ctx, runOpts.discoveryInterval) })
 	g.Go(func() error { return mon.Run(ctx, events) })
+	if crashes != nil {
+		g.Go(func() error { return crashes.Run(ctx) })
+	}
 	if runOpts.usageInterval > 0 {
 		lookup := func(namespace, name string) *unstructured.Unstructured {
 			if runNamespaceExcluded(namespace) {
@@ -538,6 +570,7 @@ func run(ctx context.Context) error {
 			Store: webStore, Config: ignore.config, DB: dbPath, Version: buildVersion(), Log: log, MaxConcurrent: 2, Live: true,
 		}
 		srv.Pods = webPods
+		srv.CrashLogs = runOpts.webLogs
 		hs := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 		log.Info("web UI", "url", "http://"+webLn.Addr().String())
 		g.Go(func() error {

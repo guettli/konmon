@@ -58,6 +58,10 @@ type Config struct {
 	// StoreType decides which resource types are written to the database.
 	// Types only read by checks stay in memory. nil stores everything.
 	StoreType func(schema.GroupResource) bool
+	// ObservePod is called with every Pod of the watch (not of excluded
+	// namespaces), stored or not, outside of a transaction; it must not
+	// block. nil: none.
+	ObservePod func(obj *unstructured.Unstructured)
 	// StoreRevisions decides for which resource types full revisions are kept.
 	StoreRevisions func(schema.GroupResource) bool
 	// HistoryWindow is how much condition history checks can see.
@@ -204,6 +208,10 @@ func (m *Monitor) Run(ctx context.Context, events <-chan any) error {
 			}
 			return nil
 		case ev := <-events:
+			if u, ok := ev.(watch.Upsert); ok && m.cfg.ObservePod != nil && u.GVR.Group == "" && u.GVR.Resource == "pods" &&
+				!m.excluded(u.Obj.GetNamespace()) {
+				m.cfg.ObservePod(u.Obj)
+			}
 			if u, ok := ev.(watch.Upsert); ok && !m.stored(u.GVR) {
 				// Only read by checks (e.g. Leases, which change all the
 				// time): the watcher's cache has it, the database not. No
@@ -273,7 +281,10 @@ func (m *Monitor) apply(ctx context.Context, batch []any, now time.Time) error {
 		for _, ev := range batch {
 			switch e := ev.(type) {
 			case watch.Upsert:
-				if m.excluded(e.Obj.GetNamespace()) || !m.stored(e.GVR) {
+				if m.excluded(e.Obj.GetNamespace()) {
+					continue
+				}
+				if !m.stored(e.GVR) {
 					continue
 				}
 				c, h, err := m.upsert(tx, e, now)

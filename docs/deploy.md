@@ -75,6 +75,7 @@ Triage on your machine, with the config you deployed, and put the result back in
 | `--alertmanager-watchdog` | `false` | always-firing `KonmonWatchdog` alert for a dead man's switch |
 | `--cluster-name` | none | `cluster` label on all alerts |
 | `--alert-log-lines` / `--alert-log-bytes` | `40` / `4096` | the [`logs` annotation](#alerts) of alerts about a container; `0` lines disables it |
+| `--store-crash-logs` | `false` | store the last lines (`--crash-log-lines` 100, `--crash-log-bytes` 16384) of container instances which failed, see [crash logs](#crash-logs) |
 | `--listen` | `:8080` | `/healthz` (liveness), `/readyz` (startup, readiness), [`/metrics`](#monitoring-konmon) |
 
 Parameters of the checks: see [Checks](checks.md#core-checks).
@@ -104,6 +105,25 @@ FATAL:  could not open file "base/16384/2601": No such file or directory
 ```
 
 A container which never ran (`ImagePullBackOff`) has no logs and gets no `logs` annotation. The logs are fetched only for alerts which are sent, once per container instance (Pod UID, container, restart count): re-sending the alert on every evaluation does not fetch them again. konmon needs `get` on `pods/log` (the ClusterRole of deploy/ has it). If the fetch fails, the alert is sent anyway, with `konmon: could not fetch logs: <error>` as `logs`; konmon logs the error, and tries again after 5 minutes or after the next restart. Resolved alerts have no `logs`.
+
+## Crash logs
+
+The kubelet keeps the logs of only the previous instance of a container, and none once the Pod is deleted: after
+the next crash, a rollout or the cleanup of a Job, "why did it crash at 03:00?" has no answer. With
+`--store-crash-logs` konmon reads the last lines (with timestamps) of every container instance which ended with a
+non-zero exit code or OOMKilled, once, when it sees it end in the watch of Pods, and stores them in the database
+(kept for `--retention`; older crashes are not read). The Pod page of the web UI shows them, also for deleted
+Pods. Reads are rate limited (`--crash-log-rate`, 5 per second); a crash-looping container is read at most every
+10 minutes (its newest crash then, also when it runs stably since), and in a burst of crashes beyond what waits in
+the queue the newest crash per container waits for its turn. An instance is read only once, also across restarts
+of konmon; a read which fails for a passing reason (the API server or kubelet) is tried again, up to 3 times a
+minute apart. If the logs could not be read (the Pod was deleted first, the container restarted again, no
+permission), the row says why. konmon needs `get` on `pods` and `pods/log` (the ClusterRole of deploy/ has them);
+with the flag Pods are watched even if no check reads them.
+
+Logs often contain tokens or personal data: with this flag they are in the database and its backups. It is off
+by default. The web UI of `konmon run --web-listen` shows them only with `--web-logs`; `konmon web` only on a
+loopback `--listen`.
 
 ## Monitoring konmon
 

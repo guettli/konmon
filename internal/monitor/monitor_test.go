@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -802,5 +803,43 @@ func TestNotifyFailureIsLoggedOnce(t *testing.T) {
 	_ = st.Close()
 	if err := m.Evaluate(ctx, t0.Add(4*time.Minute)); err == nil || errors.As(err, &ne) {
 		t.Errorf("store error: want a plain error, got %v", err)
+	}
+}
+
+func TestObservePodAlsoWhenNotStored(t *testing.T) {
+	m, _ := newTestMonitor(t, &fakeSource{}, nil)
+	// Pods are not stored (no check matches them here).
+	m.cfg.StoreType = func(schema.GroupResource) bool { return false }
+	var mu sync.Mutex
+	var seen []string
+	m.cfg.ObservePod = func(obj *unstructured.Unstructured) {
+		mu.Lock()
+		defer mu.Unlock()
+		seen = append(seen, obj.GetNamespace()+"/"+obj.GetName())
+	}
+	pod := func(ns, name string) *unstructured.Unstructured {
+		return &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "v1", "kind": "Pod", "metadata": map[string]any{"namespace": ns, "name": name, "uid": name},
+		}}
+	}
+	podsGVR := schema.GroupVersionResource{Version: "v1", Resource: "pods"}
+	events := make(chan any, 3)
+	events <- watch.Upsert{GVR: podsGVR, Obj: pod("shop", "web")}
+	events <- watch.Upsert{GVR: podsGVR, Obj: pod("ignored-x", "other")}
+	events <- watch.Upsert{GVR: jobsGVR, Obj: pod("shop", "notapod")}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- m.Run(ctx, events) }()
+	for deadline := time.Now().Add(5 * time.Second); len(events) > 0 && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seen) != 1 || seen[0] != "shop/web" {
+		t.Errorf("observed %v, want [shop/web]", seen)
 	}
 }

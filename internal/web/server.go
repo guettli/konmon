@@ -58,6 +58,11 @@ type Server struct {
 	// that they are the stored ones). nil: the UI shows no logs.
 	Pods corev1client.PodsGetter
 
+	// CrashLogs: show the stored crash logs (konmon run --store-crash-logs)
+	// of Pods. konmon run shows them only with --web-logs: the UI is open
+	// to whoever can port-forward to it.
+	CrashLogs bool
+
 	// logSlots limits the log requests running at the same time; they do
 	// not take the slots of MaxConcurrent (a slow cluster would block the
 	// UI).
@@ -108,6 +113,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/nodes/{name}", s.node)
 	mux.HandleFunc("GET /api/nodes/{name}/drain", s.drainPods)
 	mux.HandleFunc("GET /api/objects/{uid}/logs", s.podLogs)
+	mux.HandleFunc("GET /api/objects/{uid}/crashlogs", s.crashLogs)
 	s.logSlots = make(chan struct{}, maxLogRequests)
 	return s.guard(s.limit(s.timed(mux)))
 }
