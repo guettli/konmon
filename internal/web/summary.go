@@ -781,3 +781,50 @@ func (s *Server) podInfo(ctx context.Context, data []byte) (*PodInfo, error) {
 	}
 	return pi, nil
 }
+
+// ServiceInfo is a Service in one line: type, cluster IP, external
+// addresses.
+type ServiceInfo struct {
+	Type      string `json:"type"`
+	ClusterIP string `json:"clusterIP,omitempty"`
+	// External: the load balancer addresses, external IPs, or the name of
+	// an ExternalName Service.
+	External []string `json:"external,omitempty"`
+	// Pending: a LoadBalancer without an address yet.
+	Pending         bool   `json:"pending,omitempty"`
+	SessionAffinity string `json:"sessionAffinity,omitempty"`
+}
+
+// serviceInfo summarizes a stored Service; nil for others.
+func serviceInfo(resource string, data []byte) *ServiceInfo {
+	if resource != "services" {
+		return nil
+	}
+	var svc corev1.Service
+	_ = json.Unmarshal(data, &svc)
+	// Dual-stack: both families; "None": headless.
+	si := &ServiceInfo{Type: string(svc.Spec.Type), ClusterIP: strings.Join(svc.Spec.ClusterIPs, ", ")}
+	if si.ClusterIP == "" {
+		si.ClusterIP = svc.Spec.ClusterIP
+	}
+	if si.Type == "" {
+		si.Type = string(corev1.ServiceTypeClusterIP)
+	}
+	if svc.Spec.SessionAffinity != "" && svc.Spec.SessionAffinity != corev1.ServiceAffinityNone {
+		si.SessionAffinity = string(svc.Spec.SessionAffinity)
+	}
+	for _, ing := range svc.Status.LoadBalancer.Ingress {
+		if ing.IP != "" {
+			si.External = append(si.External, ing.IP)
+		}
+		if ing.Hostname != "" {
+			si.External = append(si.External, ing.Hostname)
+		}
+	}
+	si.External = append(si.External, svc.Spec.ExternalIPs...)
+	if svc.Spec.ExternalName != "" {
+		si.External = append(si.External, svc.Spec.ExternalName)
+	}
+	si.Pending = svc.Spec.Type == corev1.ServiceTypeLoadBalancer && len(svc.Status.LoadBalancer.Ingress) == 0
+	return si
+}

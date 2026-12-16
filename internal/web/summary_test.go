@@ -266,3 +266,33 @@ func TestPodInfo(t *testing.T) {
 		t.Errorf("got %+v %v", pi, err)
 	}
 }
+
+func TestServiceInfo(t *testing.T) {
+	lb := `{"spec":{"type":"LoadBalancer","clusterIP":"10.0.0.1","sessionAffinity":"ClientIP"},"status":{"loadBalancer":{}}}`
+	si := serviceInfo("services", []byte(lb))
+	if si == nil || si.Type != "LoadBalancer" || !si.Pending || si.SessionAffinity != "ClientIP" {
+		t.Errorf("lb: %+v", si)
+	}
+	ready := `{"spec":{"type":"LoadBalancer"},"status":{"loadBalancer":{"ingress":[{"ip":"1.2.3.4"},{"hostname":"lb.example"}]}}}`
+	if si := serviceInfo("services", []byte(ready)); si == nil || si.Pending || !slices.Equal(si.External, []string{"1.2.3.4", "lb.example"}) {
+		t.Errorf("ready: %+v", si)
+	}
+	if si := serviceInfo("services", []byte(`{"spec":{}}`)); si == nil || si.Type != "ClusterIP" {
+		t.Errorf("default: %+v", si)
+	}
+	headless := `{"spec":{"clusterIP":"None","clusterIPs":["None"]}}`
+	if si := serviceInfo("services", []byte(headless)); si == nil || si.ClusterIP != "None" {
+		t.Errorf("headless: %+v", si)
+	}
+	dual := `{"spec":{"clusterIP":"10.0.0.1","clusterIPs":["10.0.0.1","fd00::1"],"externalIPs":["5.6.7.8"]}}`
+	if si := serviceInfo("services", []byte(dual)); si == nil || si.ClusterIP != "10.0.0.1, fd00::1" || !slices.Equal(si.External, []string{"5.6.7.8"}) {
+		t.Errorf("dual: %+v", si)
+	}
+	ext := `{"spec":{"type":"ExternalName","externalName":"db.example"}}`
+	if si := serviceInfo("services", []byte(ext)); si == nil || !slices.Equal(si.External, []string{"db.example"}) || si.Pending {
+		t.Errorf("externalName: %+v", si)
+	}
+	if serviceInfo("pods", []byte(`{}`)) != nil {
+		t.Error("a Pod is no Service")
+	}
+}

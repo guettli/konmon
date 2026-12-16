@@ -560,14 +560,15 @@ type objectDetail struct {
 	RevisionCount int            `json:"revisionCount"`
 	// Workload: the status line of a Deployment, StatefulSet or
 	// DaemonSet; Containers: those of a Pod.
-	Workload   *WorkloadStatus   `json:"workload,omitempty"`
-	Job        *JobStatus        `json:"job,omitempty"`
-	Autoscaler *AutoscalerStatus `json:"autoscaler,omitempty"`
-	Ingress    []IngressRule     `json:"ingress,omitempty"`
-	Volume     *VolumeClaim      `json:"volume,omitempty"`
-	Service    *ServicePorts     `json:"service,omitempty"`
-	Containers []ContainerInfo   `json:"containers,omitempty"`
-	Pod        *PodInfo          `json:"pod,omitempty"`
+	Workload    *WorkloadStatus   `json:"workload,omitempty"`
+	Job         *JobStatus        `json:"job,omitempty"`
+	Autoscaler  *AutoscalerStatus `json:"autoscaler,omitempty"`
+	Ingress     []IngressRule     `json:"ingress,omitempty"`
+	Volume      *VolumeClaim      `json:"volume,omitempty"`
+	Service     *ServicePorts     `json:"service,omitempty"`
+	Containers  []ContainerInfo   `json:"containers,omitempty"`
+	Pod         *PodInfo          `json:"pod,omitempty"`
+	ServiceInfo *ServiceInfo      `json:"serviceInfo,omitempty"`
 	// ConditionsNow: the conditions it has now (not pruned like the
 	// history in Conditions).
 	ConditionsNow []CurrentCondition `json:"conditionsNow,omitempty"`
@@ -591,6 +592,7 @@ func (s *Server) object(w http.ResponseWriter, r *http.Request) {
 		d.Workload = workloadStatus(d.Resource, data)
 		d.Job = jobStatus(d.Resource, data)
 		d.Autoscaler = autoscalerStatus(d.Resource, data)
+		d.ServiceInfo = serviceInfo(d.Resource, data)
 		if d.Volume, err = s.volumeClaim(ctx, d.Resource, data); err != nil {
 			s.fail(w, err)
 			return
