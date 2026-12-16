@@ -126,10 +126,26 @@ function renderTable(columns, rows, params, onSort) {
         "th",
         {
           class: c.key === sortKey ? (dir < 0 ? "sorted-desc" : "sorted-asc") : "",
-          title: "Sort",
-          onclick: () => onSort(c.key, c.key === sortKey && dir > 0 ? "desc" : "asc"),
+          scope: "col",
+          "aria-sort": c.key === sortKey ? (dir < 0 ? "descending" : "ascending") : null,
         },
-        c.label,
+        // A button: sortable with the keyboard too.
+        el(
+          "button",
+          {
+            type: "button",
+            class: "sort",
+            title: "Sort",
+            "data-key": c.key,
+            onclick: (e) => {
+              const keyboard = e.detail === 0;
+              onSort(c.key, c.key === sortKey && dir > 0 ? "desc" : "asc");
+              // The table is drawn anew: the keyboard stays on the header.
+              if (keyboard) document.querySelector(`th button.sort[data-key="${CSS.escape(c.key)}"]`)?.focus();
+            },
+          },
+          c.label,
+        ),
       ),
     ),
   );
@@ -345,6 +361,7 @@ function searchBox(value, placeholder, onchange) {
     type: "search",
     value,
     placeholder,
+    "aria-label": placeholder,
     oninput: (e) => {
       clearTimeout(timer);
       timer = setTimeout(() => onchange(e.target.value), 200);
