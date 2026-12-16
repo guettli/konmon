@@ -3,7 +3,6 @@ package web
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -20,9 +19,6 @@ var (
 	roleBindingResource        = schema.GroupResource{Group: rbacv1.GroupName, Resource: "rolebindings"}
 	clusterRoleBindingResource = schema.GroupResource{Group: rbacv1.GroupName, Resource: "clusterrolebindings"}
 )
-
-// errStop ends a scan early.
-var errStop = errors.New("stop")
 
 // RoleRef is the role a binding grants: its kind and name, linked when it
 // is stored; Missing: konmon stores its kind but not this one.
@@ -49,8 +45,9 @@ type BindingInfo struct {
 }
 
 // roleOf resolves the roleRef of a binding in namespace ("" for a
-// ClusterRoleBinding).
-func (s *Server) roleOf(ctx context.Context, namespace string, ref rbacv1.RoleRef) (RoleRef, error) {
+// ClusterRoleBinding). stored remembers per type whether konmon stores
+// any (then a role not stored is missing).
+func (s *Server) roleOf(ctx context.Context, namespace string, ref rbacv1.RoleRef, stored map[schema.GroupResource]bool) (RoleRef, error) {
 	r := RoleRef{Kind: ref.Kind, Name: ref.Name}
 	gr, ns := clusterRoleResource, ""
 	switch ref.Kind {
@@ -69,15 +66,14 @@ func (s *Server) roleOf(ctx context.Context, namespace string, ref rbacv1.RoleRe
 	}
 	// Not stored: missing, unless konmon stores none of the kind (it is
 	// excluded, or the database is of another cluster).
-	stored := false
-	err = s.Store.LiveObjectsOf(ctx, gr, func(store.ObjectRow, []byte) error {
-		stored = true
-		return errStop
-	})
-	if err != nil && !errors.Is(err, errStop) {
-		return r, err
+	exists, ok := stored[gr]
+	if !ok {
+		if exists, err = s.Store.AnyLive(ctx, gr); err != nil {
+			return r, err
+		}
+		stored[gr] = exists
 	}
-	r.Missing = stored
+	r.Missing = exists
 	return r, nil
 }
 
@@ -89,7 +85,7 @@ func (s *Server) bindingInfo(ctx context.Context, resource, namespace string, da
 	}
 	var b rbacv1.RoleBinding // a ClusterRoleBinding has the same fields
 	_ = json.Unmarshal(data, &b)
-	role, err := s.roleOf(ctx, namespace, b.RoleRef)
+	role, err := s.roleOf(ctx, namespace, b.RoleRef, map[schema.GroupResource]bool{})
 	if err != nil {
 		return nil, err
 	}
@@ -139,20 +135,23 @@ func (s *Server) bindings(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, grants)
 		return
 	}
+	// The matches first, their roles after the scan: a query inside the
+	// scan would wait for a second connection of the pool (two with
+	// konmon run), which two such requests at once never get.
+	type match struct {
+		row store.ObjectRow
+		ref rbacv1.RoleRef
+		via string
+	}
+	var matches []match
 	for _, gr := range []schema.GroupResource{roleBindingResource, clusterRoleBindingResource} {
 		err := s.Store.LiveObjectsOf(ctx, gr, func(row store.ObjectRow, data []byte) error {
 			// Not decodable: no subjects, no match.
 			var b rbacv1.RoleBinding
 			_ = json.Unmarshal(data, &b)
-			via := grantedVia(b.Subjects, row.Namespace, self.Namespace, self.Name)
-			if via == "" {
-				return nil
+			if via := grantedVia(b.Subjects, row.Namespace, self.Namespace, self.Name); via != "" {
+				matches = append(matches, match{row: row, ref: b.RoleRef, via: via})
 			}
-			role, err := s.roleOf(ctx, row.Namespace, b.RoleRef)
-			if err != nil {
-				return err
-			}
-			grants = append(grants, Grant{Binding: toObject(&row), Role: role, Via: via})
 			return nil
 		})
 		if err != nil {
@@ -160,10 +159,20 @@ func (s *Server) bindings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// Those which name it first, then by namespace (cluster-wide first)
-	// and name.
+	stored := map[schema.GroupResource]bool{}
+	for _, m := range matches {
+		role, err := s.roleOf(ctx, m.row.Namespace, m.ref, stored)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		grants = append(grants, Grant{Binding: toObject(&m.row), Role: role, Via: m.via})
+	}
+	// Those which name it first, then those of groups of ServiceAccounts,
+	// those of all authenticated users last; then by namespace
+	// (cluster-wide first) and name.
 	slices.SortStableFunc(grants, func(a, b Grant) int {
-		if c := boolRank(a.Via != rbacv1.ServiceAccountKind) - boolRank(b.Via != rbacv1.ServiceAccountKind); c != 0 {
+		if c := viaRank(a.Via) - viaRank(b.Via); c != 0 {
 			return c
 		}
 		if c := strings.Compare(a.Binding.Namespace, b.Binding.Namespace); c != 0 {
@@ -174,8 +183,12 @@ func (s *Server) bindings(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, grants)
 }
 
-func boolRank(b bool) int {
-	if b {
+// viaRank: how specific a subject is which names a ServiceAccount.
+func viaRank(via string) int {
+	switch {
+	case via == "Group system:authenticated":
+		return 2
+	case strings.HasPrefix(via, "Group "):
 		return 1
 	}
 	return 0

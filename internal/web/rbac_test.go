@@ -2,10 +2,16 @@ package web
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -68,6 +74,14 @@ func TestBindings(t *testing.T) {
 			`{"roleRef":{"kind":"ClusterRole","name":"view"},"subjects":[{"kind":"Group","name":"system:serviceaccounts"}]}`,
 		},
 		{
+			rbac("clusterrolebindings"), "ClusterRoleBinding", "", "by-user", "uid-crb3",
+			`{"roleRef":{"kind":"ClusterRole","name":"view"},"subjects":[{"kind":"User","name":"system:serviceaccount:shop:app"}]}`,
+		},
+		{
+			rbac("clusterrolebindings"), "ClusterRoleBinding", "", "everyone", "uid-crb4",
+			`{"roleRef":{"kind":"ClusterRole","name":"view"},"subjects":[{"kind":"Group","name":"system:authenticated"}]}`,
+		},
+		{
 			rbac("clusterrolebindings"), "ClusterRoleBinding", "", "unrelated", "uid-crb2",
 			`{"roleRef":{"kind":"ClusterRole","name":"view"},"subjects":[{"kind":"ServiceAccount","namespace":"other","name":"app"}]}`,
 		},
@@ -92,9 +106,11 @@ func TestBindings(t *testing.T) {
 		got = append(got, strings.Join([]string{g.Binding.Namespace, g.Binding.Name, g.Role.Name, g.Role.UID, g.Via, missingText(g.Role.Missing)}, "|"))
 	}
 	want := []string{
+		"|by-user|view|uid-view|User system:serviceaccount:shop:app|",
 		"other|gone|nope||ServiceAccount|missing",
 		"shop|read|reader|uid-role|ServiceAccount|",
 		"|all-sa|view|uid-view|Group system:serviceaccounts|",
+		"|everyone|view|uid-view|Group system:authenticated|",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("got\n%s", strings.Join(got, "\n"))
@@ -124,4 +140,80 @@ func missingText(missing bool) string {
 		return "missing"
 	}
 	return ""
+}
+
+func TestRoleOfNotStored(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "konmon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// konmon stores no Roles: one not stored is not missing.
+	r, err := (&Server{Store: st}).roleOf(ctx, "shop", rbacv1.RoleRef{Kind: "Role", Name: "reader"}, map[schema.GroupResource]bool{})
+	if err != nil || r.Missing || r.UID != "" {
+		t.Errorf("%+v %v", r, err)
+	}
+}
+
+// Two ServiceAccount pages at once with konmon run's pool of two
+// connections: no query waits inside a scan for another connection.
+func TestBindingsPool(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "konmon.db")
+	st, err := store.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gvr := schema.GroupVersionResource{Group: rbacv1.GroupName, Version: "v1", Resource: "clusterrolebindings"}
+	err = st.Update(ctx, func(tx *store.Tx) error {
+		sa := store.ObjectRef{GVR: schema.GroupVersionResource{Version: "v1", Resource: "serviceaccounts"}, Kind: "ServiceAccount", Namespace: "shop", Name: "app", UID: "uid-sa"}
+		if _, err := tx.UpsertObject(sa, "1", "h", []byte(`{}`), false, t0); err != nil {
+			return err
+		}
+		for i := range 50 {
+			name := fmt.Sprintf("b%d", i)
+			ref := store.ObjectRef{GVR: gvr, Kind: "ClusterRoleBinding", Name: name, UID: "uid-" + name}
+			body := `{"roleRef":{"kind":"ClusterRole","name":"r"},"subjects":[{"kind":"ServiceAccount","namespace":"shop","name":"app"}]}`
+			if _, err := tx.UpsertObject(ref, "1", "h", []byte(body), false, t0); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	live, err := store.OpenLive(ctx, path, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = live.Close() }()
+	h := (&Server{Store: live}).Handler()
+	done := make(chan struct{})
+	counts := make(chan int, 4)
+	go func() {
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Go(func() {
+				req := httptest.NewRequestWithContext(ctx, http.MethodGet, "http://localhost:8090/api/objects/uid-sa/bindings", nil)
+				rec := httptest.NewRecorder()
+				h.ServeHTTP(rec, req)
+				var grants []Grant
+				_ = json.Unmarshal(rec.Body.Bytes(), &grants)
+				counts <- len(grants)
+			})
+		}
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("deadlock")
+	}
+	for range 4 {
+		if n := <-counts; n != 50 {
+			t.Errorf("got %d grants", n)
+		}
+	}
 }
