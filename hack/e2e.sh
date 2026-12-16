@@ -37,6 +37,7 @@ patches:
       - {op: add, path: /spec/template/spec/containers/0/args/-, value: --credentials-interval=15s}
       - {op: add, path: /spec/template/spec/containers/0/args/-, value: --check-param=csr-pending.olderThanSeconds=1}
       - {op: add, path: /spec/template/spec/containers/0/args/-, value: --check-param=helm-release-stuck.pendingSeconds=1}
+      - {op: add, path: /spec/template/spec/containers/0/args/-, value: --web-listen=127.0.0.1:8090}
 YAML
 kubectl --context "$ctx" kustomize "$overlay" | kubectl --context "$ctx" apply -f -
 kubectl --context "$ctx" -n konmon rollout status deploy/konmon --timeout=180s
@@ -201,4 +202,16 @@ for i in $(seq 1 30); do
   fi
   sleep 5
 done
+echo "--- the web UI (--web-listen) answers every endpoint on the recorded data"
+kubectl --context "$ctx" -n konmon port-forward deploy/konmon 18090:8090 >/dev/null 2>&1 &
+pf=$!
+trap 'kill $pf 2>/dev/null || true' EXIT
+for i in $(seq 1 30); do
+  curl -s -o /dev/null http://127.0.0.1:18090/api/summary && break
+  [ "$i" = 30 ] && { echo "the web UI did not answer through port-forward"; exit 1; }
+  sleep 1
+done
+hack/web-smoke.sh http://127.0.0.1:18090
+kill $pf 2>/dev/null || true
+
 echo "--- ok"
