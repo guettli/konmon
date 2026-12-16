@@ -67,7 +67,7 @@ func search(t *testing.T, h http.Handler, query string) SearchResult {
 }
 
 func names(r SearchResult) string {
-	var n []string
+	n := make([]string, 0, len(r.Objects))
 	for _, o := range r.Objects {
 		n = append(n, o.Name)
 	}

@@ -229,7 +229,7 @@ func prefilter(words []string) string {
 	best := ""
 	for _, w := range words {
 		ok := true
-		for i := 0; i < len(w); i++ {
+		for i := range len(w) {
 			if c := w[i]; c >= utf8.RuneSelf || c < ' ' || strings.IndexByte(`"\<>&`, c) >= 0 {
 				ok = false
 				break
@@ -308,6 +308,10 @@ func matchLeaves(leaves []leaf, words []string) (Snippet, bool) {
 		if !f {
 			return Snippet{}, false
 		}
+	}
+	// No words (the handler needs some): nothing to show.
+	if best < 0 || best >= len(leaves) {
+		return Snippet{}, len(words) == 0
 	}
 	l := leaves[best]
 	for _, w := range words {
