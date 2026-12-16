@@ -1,9 +1,15 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
+	"path/filepath"
 	"slices"
 	"testing"
+
+	"k8s.io/apimachinery/pkg/runtime/schema"
+
+	"github.com/guettli/konmon/internal/store"
 )
 
 func TestReferences(t *testing.T) {
@@ -58,5 +64,43 @@ func TestClaimTemplates(t *testing.T) {
 		if got := len(claimTemplates(spec, "web", claim)) == 1; got != want {
 			t.Errorf("%s: got %v", claim, got)
 		}
+	}
+}
+
+func TestClassUsers(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "konmon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := func(res, kind, ns, name string) store.ObjectRef {
+		return store.ObjectRef{GVR: schema.GroupVersionResource{Version: "v1", Resource: res}, Kind: kind, Namespace: ns, Name: name, UID: "uid-" + name}
+	}
+	err = st.Update(ctx, func(tx *store.Tx) error {
+		for _, o := range []struct {
+			ref  store.ObjectRef
+			data string
+		}{
+			{ref("persistentvolumeclaims", "PersistentVolumeClaim", "a", "fast-1"), `{"spec":{"storageClassName":"fast"}}`},
+			{ref("persistentvolumeclaims", "PersistentVolumeClaim", "b", "slow-1"), `{"spec":{"storageClassName":"slow"}}`},
+			{ref("persistentvolumeclaims", "PersistentVolumeClaim", "b", "faster"), `{"spec":{"storageClassName":"faster"}}`},
+			{ref("persistentvolumes", "PersistentVolume", "", "pv-fast"), `{"spec":{"storageClassName":"fast"}}`},
+		} {
+			if _, err := tx.UpsertObject(o.ref, "1", "h", []byte(o.data), false, t0); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	users, more, err := (&Server{Store: st}).classUsers(ctx, "fast")
+	names := make([]string, 0, len(users))
+	for _, u := range users {
+		names = append(names, u.Name)
+	}
+	if err != nil || more || !slices.Equal(names, []string{"fast-1", "pv-fast"}) {
+		t.Errorf("got %v %v %v", names, more, err)
 	}
 }

@@ -469,7 +469,9 @@ async function viewObject(args, params) {
   const findingRows = o.findings.map((f) => ({ ...f, _class: f.resolved ? "resolved" : "" }));
   const relatedBox = el("div", {}, el("p", { class: "muted" }, "Loading…"));
   const usedByBox =
-    ["configmaps", "secrets", "persistentvolumeclaims", "serviceaccounts"].includes(o.resource) && !o.deletedAt
+    ["configmaps", "secrets", "persistentvolumeclaims", "serviceaccounts", "storageclasses.storage.k8s.io"].includes(
+      o.resource,
+    ) && !o.deletedAt
       ? usedBy(uid)
       : null;
   const podsBox = workloadPods(o);
@@ -1015,7 +1017,7 @@ function usedBy(uid) {
               u.users,
               "kind",
             )
-          : el("p", { class: "muted" }, "No stored workload or Pod of the namespace references it."),
+          : el("p", { class: "muted" }, "Nothing stored references it."),
         u.more ? el("p", { class: "muted" }, "The first 200.") : null,
       ),
     )
