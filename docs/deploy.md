@@ -134,21 +134,22 @@ stores their data, encrypted with [age](https://age-encryption.org) to these pub
 which Secret changed at 03:00?" has an answer later:
 
 ```sh
-age-keygen -pq -o konmon-secrets.key  # on your laptop; keep this file there
-age-keygen -y konmon-secrets.key      # the public key: age1pq1...
+konmon secrets-keygen -o konmon-secrets.key  # on your laptop; prints the public key: age1pq1...
+# (or: age-keygen -pq -o konmon-secrets.key; age-keygen -y konmon-secrets.key, age 1.3 or newer)
 konmon run --secrets-age-recipient age1pq1...
 ```
 
 - The watch stays metadata-only. When it sees a new version of a Secret, konmon reads that Secret once (`get` on
   `secrets`; the ClusterRole of deploy/ has it), encrypts its type and data, stores the ciphertext and drops the
   plaintext. A version whose data did not change (only labels or annotations) is not stored again. Reads are rate
-  limited (20 per second). Without the permission konmon logs a warning and stores no data.
+  limited (20 per second). Without the permission konmon logs a warning and stores no data
+  (`konmon_secret_data_forbidden 1`; if it may not even list Secrets: `konmon_skipped_resource_type{resource="secrets"}`).
 - Not read: Helm release Secrets (`sh.helm.release.v1.*`, large, and their values often hold the secrets of other
   Secrets) and service account token Secrets (tokens which do not expire).
 - Change detection without being able to decrypt: konmon keeps, in memory only, an HMAC of each Secret's data with
   a random key of the running process; never a plain hash (it would allow guessing weak passwords). After a restart
   each Secret is stored once more.
-- Only post-quantum keys (`age-keygen -pq`, age 1.3 or newer): the data is kept for long, and ciphertext recorded
+- Only post-quantum keys (`konmon secrets-keygen`, or `age-keygen -pq` of age 1.3 or newer): the data is kept for long, and ciphertext recorded
   today could be decrypted by a quantum computer later if it were encrypted to a classic X25519 key.
 - Each row is padded (to a power of two, at least 512 bytes), so its size tells little about the data. The row's
   Secret (UID) and version are encrypted with the data and checked on decryption, so a row copied to another
@@ -176,6 +177,7 @@ A broken konmon cannot report that it is broken. `/metrics` (on `--listen`, Prom
 | `konmon_build_info{version}` | always 1 |
 | `konmon_stale_resource_type_since_timestamp_seconds{resource}` | one series per watched type whose list and watch calls have failed for more than 2 minutes, or whose first list has not finished after 2 minutes; the value is the time of the first failed call (or of the start) |
 | `konmon_skipped_resource_type{resource,reason}` | one series per type konmon does not watch because listing it failed at discovery (`Forbidden`, `NotFound`, `MethodNotAllowed`); tried again at every discovery |
+| `konmon_secret_versions_stored_total`, `konmon_secret_reads_failed_total`, `konmon_secret_data_forbidden` | with [`--secrets-age-recipient`](#secrets-encrypted): versions of the data of Secrets stored, versions given up, and 1 if konmon may not read Secrets |
 
 Alert when konmon makes less than a third of the evaluations it should. The rate over 15 minutes also catches a konmon which evaluates once after each liveness restart and then stalls (about 0.1), which a check of the last timestamp misses. Sum per cluster: each pod is its own series, and after a rollout the old pod's series covers the start of the window. Expect it to fire about 20 minutes after konmon stopped evaluating normally (the old rate has to leave the window, then `for`). An evaluation which takes longer than the interval makes the next tick wait, so a konmon which needs 2 × `--eval-interval` per evaluation reads 0.5 and does not fire:
 

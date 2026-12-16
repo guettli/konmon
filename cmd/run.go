@@ -581,7 +581,11 @@ func run(ctx context.Context) error {
 		if readyz != nil {
 			rf = readyz
 		}
-		srv := healthServer(runOpts.listen, mon, watcher, vf, cf, sf, rf, time.Now(), runOpts.evalInterval)
+		var extra []func(io.Writer)
+		if secretData != nil {
+			extra = append(extra, secretData.WriteMetrics)
+		}
+		srv := healthServer(runOpts.listen, mon, watcher, vf, cf, sf, rf, time.Now(), runOpts.evalInterval, extra...)
 		g.Go(func() error {
 			if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				return fmt.Errorf("listen %s: %w", runOpts.listen, err)
@@ -659,13 +663,13 @@ const startupGrace = 10 * time.Minute
 //   - /metrics: Prometheus metrics, to alert from outside when konmon does
 //     not evaluate (konmon cannot report that about itself).
 func healthServer(addr string, ev evaluations, types watchedTypes, volumes volumeFailures, containers, secrets, readyz errSource,
-	started time.Time, evalInterval time.Duration,
+	started time.Time, evalInterval time.Duration, extra ...func(io.Writer),
 ) *http.Server {
 	lastEvaluation := ev.LastEvaluation
 	mux := http.NewServeMux()
 	mux.HandleFunc("/metrics", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
-		writeMetrics(w, ev, types, volumes, containers, secrets, readyz, started, evalInterval)
+		writeMetrics(w, ev, types, volumes, containers, secrets, readyz, started, evalInterval, extra...)
 	})
 	mux.HandleFunc("/readyz", func(w http.ResponseWriter, _ *http.Request) {
 		last := lastEvaluation()
@@ -708,8 +712,13 @@ type errSource interface {
 // writeMetrics writes the metrics in the Prometheus text format. A handful
 // of gauges and one counter: no need for a client library.
 func writeMetrics(w io.Writer, ev evaluations, types watchedTypes, volumes volumeFailures, containers, secrets, readyz errSource,
-	started time.Time, evalInterval time.Duration,
+	started time.Time, evalInterval time.Duration, extra ...func(io.Writer),
 ) {
+	defer func() {
+		for _, e := range extra {
+			e(w)
+		}
+	}()
 	var lastSeconds float64
 	if last := ev.LastEvaluation(); !last.IsZero() {
 		lastSeconds = float64(last.UnixMilli()) / 1000

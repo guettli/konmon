@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -186,6 +187,12 @@ func TestCollector(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
+	var metrics strings.Builder
+	c.WriteMetrics(&metrics)
+	if !strings.Contains(metrics.String(), "konmon_secret_versions_stored_total 2\n") ||
+		!strings.Contains(metrics.String(), "konmon_secret_data_forbidden 0\n") {
+		t.Errorf("metrics:\n%s", metrics.String())
+	}
 	_ = st.Close()
 	// The value is nowhere in the database files (WAL included).
 	files, _ := filepath.Glob(filepath.Join(dir, "*"))
@@ -222,6 +229,11 @@ func TestCollectorForbidden(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Run did not stop")
+	}
+	var metrics strings.Builder
+	c.WriteMetrics(&metrics)
+	if !strings.Contains(metrics.String(), "konmon_secret_data_forbidden 1\n") {
+		t.Errorf("metrics:\n%s", metrics.String())
 	}
 	// Later Secrets are not noted any more.
 	c.Observe(meta(secret("other", corev1.SecretTypeOpaque, nil, nil)))

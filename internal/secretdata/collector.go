@@ -2,9 +2,12 @@ package secretdata
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"filippo.io/age"
@@ -59,6 +62,27 @@ type Collector struct {
 	wake     chan struct{}
 	disabled bool
 	tracker  Tracker
+	// stored and failed count the versions stored and the reads or writes
+	// given up, for /metrics.
+	stored, failed atomic.Int64
+}
+
+// WriteMetrics writes the metrics of the collector (Prometheus text).
+func (c *Collector) WriteMetrics(w io.Writer) {
+	c.mu.Lock()
+	forbidden := 0
+	if c.disabled {
+		forbidden = 1
+	}
+	c.mu.Unlock()
+	_, _ = fmt.Fprintf(w, "# HELP konmon_secret_versions_stored_total Versions of the data of Secrets stored, encrypted "+
+		"(--secrets-age-recipient), since the start.\n# TYPE konmon_secret_versions_stored_total counter\n"+
+		"konmon_secret_versions_stored_total %d\n"+
+		"# HELP konmon_secret_reads_failed_total Versions of Secrets whose data could not be read or stored, since the start.\n"+
+		"# TYPE konmon_secret_reads_failed_total counter\nkonmon_secret_reads_failed_total %d\n"+
+		"# HELP konmon_secret_data_forbidden 1 if konmon may not read Secrets (get secrets): their data is not stored.\n"+
+		"# TYPE konmon_secret_data_forbidden gauge\nkonmon_secret_data_forbidden %d\n",
+		c.stored.Load(), c.failed.Load(), forbidden)
 }
 
 type pending struct {
@@ -167,6 +191,7 @@ func (c *Collector) read(ctx context.Context, uid string, p pending) (forbidden 
 			p.attempts++
 			c.retry(uid, p)
 		} else {
+			c.failed.Add(1)
 			log.Warn("reading a Secret failed, its data is not stored", "namespace", p.namespace, "name", p.name,
 				"error", err)
 		}
@@ -195,7 +220,10 @@ func (c *Collector) read(ctx context.Context, uid string, p pending) (forbidden 
 			})
 		})
 	}
-	if err != nil {
+	if err == nil {
+		c.stored.Add(1)
+	} else {
+		c.failed.Add(1)
 		// Not stored: the next event reads it again.
 		c.tracker.Forget(uid)
 		c.mu.Lock()
