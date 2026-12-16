@@ -60,6 +60,9 @@ func (s *Server) webhooks(ctx context.Context, resource string, data []byte) ([]
 	// Not decodable: no webhooks.
 	_ = json.Unmarshal(data, &cfg)
 	result := []Webhook{}
+	// The UIDs of the Services looked up ("" not stored): the webhooks of
+	// a configuration mostly call one.
+	services := map[string]string{}
 	for _, w := range cfg.Webhooks {
 		h := Webhook{Name: w.Name, FailurePolicy: string(admissionv1.Fail), Timeout: 10, Rules: []string{}, MatchConditions: len(w.MatchConditions)}
 		if w.FailurePolicy != nil {
@@ -83,13 +86,19 @@ func (s *Server) webhooks(ctx context.Context, resource string, data []byte) ([]
 			if svc.Path != nil {
 				h.Service += *svc.Path
 			}
-			row, _, err := s.Store.LiveObject(ctx, schema.GroupResource{Resource: "services"}, svc.Namespace, svc.Name)
-			if err != nil {
-				return nil, err
+			key := svc.Namespace + "/" + svc.Name
+			uid, ok := services[key]
+			if !ok {
+				row, _, err := s.Store.LiveObject(ctx, schema.GroupResource{Resource: "services"}, svc.Namespace, svc.Name)
+				if err != nil {
+					return nil, err
+				}
+				if row != nil {
+					uid = row.UID
+				}
+				services[key] = uid
 			}
-			if row != nil {
-				h.ServiceUID = row.UID
-			}
+			h.ServiceUID = uid
 		} else if w.ClientConfig.URL != nil {
 			h.URL = *w.ClientConfig.URL
 		}
