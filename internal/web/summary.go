@@ -2,6 +2,8 @@ package web
 
 import (
 	"encoding/json"
+	"strconv"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -69,11 +71,12 @@ func workloadStatus(resource string, data []byte) *WorkloadStatus {
 			} `json:"strategy"`
 		} `json:"spec"`
 		Status struct {
-			ObservedGeneration int64 `json:"observedGeneration"`
-			Replicas           int32 `json:"replicas"`
-			ReadyReplicas      int32 `json:"readyReplicas"`
-			UpdatedReplicas    int32 `json:"updatedReplicas"`
-			AvailableReplicas  int32 `json:"availableReplicas"`
+			// A number, but a string in an Argo Rollout.
+			ObservedGeneration json.RawMessage `json:"observedGeneration"`
+			Replicas           int32           `json:"replicas"`
+			ReadyReplicas      int32           `json:"readyReplicas"`
+			UpdatedReplicas    int32           `json:"updatedReplicas"`
+			AvailableReplicas  int32           `json:"availableReplicas"`
 			// DaemonSet
 			DesiredNumberScheduled int32 `json:"desiredNumberScheduled"`
 			NumberReady            int32 `json:"numberReady"`
@@ -96,7 +99,8 @@ func workloadStatus(resource string, data []byte) *WorkloadStatus {
 		return nil
 	}
 	st := obj.Status
-	ws := &WorkloadStatus{Stale: st.ObservedGeneration < obj.Metadata.Generation}
+	observed, _ := strconv.ParseInt(strings.Trim(string(st.ObservedGeneration), `"`), 10, 64)
+	ws := &WorkloadStatus{Stale: observed < obj.Metadata.Generation}
 	switch resource {
 	case "deployments.apps", "statefulsets.apps":
 		ws.Desired = 1
@@ -114,12 +118,24 @@ func workloadStatus(resource string, data []byte) *WorkloadStatus {
 		ws.Ready, ws.Updated, ws.Available = st.ReadyReplicas, st.UpdatedReplicas, st.AvailableReplicas
 		ws.Phase = st.Phase
 		if c := obj.Spec.Strategy.Canary; c != nil && len(c.Steps) > 0 && st.CurrentStepIndex != nil {
-			ws.Step = itoa(*st.CurrentStepIndex) + "/" + itoa(int32(len(c.Steps))) //nolint:gosec // a few steps
+			// The index counts from 0; equal to the steps: all done.
+			n := int32(len(c.Steps)) //nolint:gosec // a few steps
+			if i := *st.CurrentStepIndex; i >= n {
+				ws.Step = "all " + itoa(n) + " done"
+			} else {
+				ws.Step = itoa(i+1) + " of " + itoa(n)
+			}
+		}
+		withMessage := func(s string) string {
+			if st.Message != "" {
+				s += ": " + st.Message
+			}
+			return s
 		}
 		if st.Abort {
-			ws.Problems = append(ws.Problems, "aborted: "+st.Message)
+			ws.Problems = append(ws.Problems, withMessage("aborted"))
 		} else if st.Phase == "Degraded" {
-			ws.Problems = append(ws.Problems, "Degraded: "+st.Message)
+			ws.Problems = append(ws.Problems, withMessage("Degraded"))
 		}
 	default:
 		return nil
@@ -127,8 +143,9 @@ func workloadStatus(resource string, data []byte) *WorkloadStatus {
 	for _, c := range st.Conditions {
 		// Healthy: Available and Progressing True; ReplicaFailure False.
 		// A paused Deployment is Progressing=Unknown on purpose.
+		paused := c.Reason == "DeploymentPaused" || c.Reason == "RolloutPaused"
 		bad := (c.Type == "ReplicaFailure" && c.Status == "True") ||
-			((c.Type == "Available" || c.Type == "Progressing") && c.Status != "True" && c.Reason != "DeploymentPaused")
+			((c.Type == "Available" || c.Type == "Progressing") && c.Status != "True" && !paused)
 		if bad {
 			p := c.Type + "=" + c.Status
 			if c.Reason != "" {

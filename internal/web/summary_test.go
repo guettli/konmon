@@ -83,13 +83,17 @@ func TestAutoscalerStatus(t *testing.T) {
 }
 
 func TestRolloutStatus(t *testing.T) {
-	ro := `{"spec":{"replicas":4,"strategy":{"canary":{"steps":[{"setWeight":20},{"pause":{}},{"setWeight":60}]}}},
-		"status":{"readyReplicas":4,"updatedReplicas":1,"availableReplicas":4,"phase":"Paused","currentStepIndex":1}}`
+	ro := `{"metadata":{"generation":3},"spec":{"replicas":4,"strategy":{"canary":{"steps":[{"setWeight":20},{"pause":{}},{"setWeight":60}]}}},
+		"status":{"observedGeneration":"3","readyReplicas":4,"updatedReplicas":1,"availableReplicas":4,"phase":"Paused","currentStepIndex":1,
+		"conditions":[{"type":"Progressing","status":"Unknown","reason":"RolloutPaused"}]}}`
 	ws := workloadStatus("rollouts.argoproj.io", []byte(ro))
-	if ws == nil || ws.Desired != 4 || ws.Updated != 1 || ws.Phase != "Paused" || ws.Step != "1/3" || ws.Problems != nil {
+	if ws == nil || ws.Desired != 4 || ws.Updated != 1 || ws.Phase != "Paused" || ws.Step != "2 of 3" || ws.Problems != nil || ws.Stale {
 		t.Errorf("got %+v", ws)
 	}
 	aborted := `{"spec":{"replicas":1},"status":{"phase":"Degraded","abort":true,"message":"metric failed"}}`
+	if ws := workloadStatus("rollouts.argoproj.io", []byte(`{"status":{"abort":true}}`)); ws == nil || !slices.Equal(ws.Problems, []string{"aborted"}) {
+		t.Errorf("aborted without message: %+v", ws)
+	}
 	if ws := workloadStatus("rollouts.argoproj.io", []byte(aborted)); ws == nil || !slices.Equal(ws.Problems, []string{"aborted: metric failed"}) {
 		t.Errorf("aborted: %+v", ws)
 	}
