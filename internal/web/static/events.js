@@ -50,7 +50,7 @@ async function viewEvents(params) {
         cell: (e) =>
           el(
             "td",
-            { class: "nowrap", title: e.at },
+            { class: "nowrap", title: e.at, "data-csv": new Date(e.at).toISOString() },
             new Date(e.at).toLocaleString(),
             el("div", { class: "muted" }, ago(e.at), " · ", aroundLink(e.at, e.namespace)),
           ),

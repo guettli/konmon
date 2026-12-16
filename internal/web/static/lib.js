@@ -143,7 +143,8 @@ function renderTable(columns, rows, params, onSort) {
   const table = el("div", { class: "table-wrap" }, el("table", {}, el("thead", {}, head), body));
   if (rows.length > max)
     table.append(el("p", { class: "muted" }, `Showing ${max} of ${rows.length} rows: filter to see the others.`));
-  if (rows.length)
+  // Not for a few rows: nothing to take away.
+  if (rows.length > 3)
     table.append(
       el(
         "button",
@@ -151,7 +152,11 @@ function renderTable(columns, rows, params, onSort) {
           type: "button",
           class: "csv",
           title: "Download these rows (all of them, as sorted) as CSV",
-          onclick: () => saveFile(toCSV(columns, rows), `konmon-${parseHash().view}.csv`, "text/csv"),
+          onclick: (e) => {
+            // Several tables on a page: numbered.
+            const i = [...document.querySelectorAll("button.csv")].indexOf(e.target);
+            saveFile(toCSV(columns, rows), `konmon-${parseHash().view}${i > 0 ? "-" + (i + 1) : ""}.csv`, "text/csv");
+          },
         },
         "CSV",
       ),

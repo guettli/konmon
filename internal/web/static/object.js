@@ -388,7 +388,12 @@ function workloadPods(o) {
                         key: "cmd",
                         label: "",
                         value: (c) => c.command || "",
-                        cell: (c) => el("td", {}, c.command ? copyButton(c.command, "copy kubectl") : ""),
+                        cell: (c) =>
+                          el(
+                            "td",
+                            { "data-csv": c.command || "" },
+                            c.command ? copyButton(c.command, "copy kubectl") : "",
+                          ),
                       },
                     ].concat(
                       owners.size > 1
@@ -740,7 +745,7 @@ async function viewObject(args, params) {
               cell: (f) =>
                 el(
                   "td",
-                  { class: "msg" },
+                  { class: "msg", "data-csv": f.message },
                   f.message,
                   el("div", { class: "small" }, changesBefore(f), f.resolved ? null : [" · ", ruleLink(f)]),
                 ),

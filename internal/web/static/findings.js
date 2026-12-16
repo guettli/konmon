@@ -83,7 +83,8 @@ async function viewFindings(params) {
         cell: (f) =>
           el(
             "td",
-            { class: "msg" },
+            // In a CSV only the message, not the links.
+            { class: "msg", "data-csv": f.message },
             f.message,
             f.group ? el("div", { class: "muted" }, f.group) : null,
             f.evidence
