@@ -1265,7 +1265,9 @@ type ObjectQuery struct {
 	// candidate.
 	Contains string
 	// Sort is one of name, namespace, resource, first_seen, updated_at,
-	// deleted_at; "" sorts by resource, namespace and name.
+	// deleted_at, or match (with Search: the name equal to its last word
+	// first, then names starting with it, then short names); "" sorts by
+	// resource, namespace and name.
 	Sort string
 	Desc bool
 	// Limit is the maximum number of rows; 0 means 1000.
@@ -1337,6 +1339,13 @@ func (s *Store) ListObjects(ctx context.Context, q ObjectQuery) ([]ObjectRow, in
 		}
 		order = col + " " + dir + ", namespace, name, uid"
 	}
+	var orderArgs []any
+	if words := strings.Fields(strings.ToLower(q.Search)); q.Sort == "match" && len(words) > 0 {
+		last := words[len(words)-1]
+		order = "lower(name) = ? DESC, instr(lower(name), ?) = 1 DESC, length(name), name, namespace, uid"
+		orderArgs = []any{last, last}
+	}
+	args = append(args, orderArgs...)
 	//nolint:gosec // cond and order are made of constant fragments, the values are bound
 	rows, err := s.db.QueryContext(ctx, `SELECT uid, api_group, api_version, resource, kind, namespace, name, first_seen, updated_at, deleted_at
 		FROM objects WHERE `+cond+` ORDER BY `+order+` LIMIT ?`, append(args, limit)...)

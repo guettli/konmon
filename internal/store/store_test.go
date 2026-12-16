@@ -610,3 +610,39 @@ func TestChangesUsesTheTimeIndex(t *testing.T) {
 		t.Errorf("plan: %q", plan)
 	}
 }
+
+// TestListObjectsMatch: with Sort match the name itself comes first, then
+// names starting with the word, the shorter first, whatever the resource.
+func TestListObjectsMatch(t *testing.T) {
+	s := openTestStore(t)
+	deploy := schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"}
+	update(t, s, func(tx *Tx) error {
+		for i, o := range []struct {
+			gvr  schema.GroupVersionResource
+			kind string
+			name string
+		}{
+			{podRef.GVR, "Pod", "a-nginx"},
+			{podRef.GVR, "Pod", "nginx-abc-123"},
+			{podRef.GVR, "Pod", "nginx-x"},
+			{deploy, "Deployment", "nginx"},
+		} {
+			ref := ObjectRef{GVR: o.gvr, Kind: o.kind, Namespace: "web", Name: o.name, UID: fmt.Sprint("m", i)}
+			if _, err := tx.UpsertObject(ref, "1", "h", []byte(`{}`), true, t0); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	rows, _, err := s.ListObjects(context.Background(), ObjectQuery{Search: "NGINX", Sort: "match", Limit: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, 0, len(rows))
+	for _, r := range rows {
+		names = append(names, r.Name)
+	}
+	if !slices.Equal(names, []string{"nginx", "nginx-x", "nginx-abc-123"}) {
+		t.Errorf("got %q", names)
+	}
+}

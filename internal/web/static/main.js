@@ -195,13 +195,124 @@ window.addEventListener("keydown", (e) => {
     location.hash = "#/help";
     return;
   }
-  const box = main().querySelector('input[type="search"]');
+  // The search of the page, else the one in the header.
+  const box = main().querySelector('input[type="search"]') || document.getElementById("gsearch");
   if (box) {
     e.preventDefault();
     box.focus();
     box.select();
   }
 });
+// The header search finds objects by name (namespace, kind) on every
+// page: the first 10 as a list, Enter opens the first.
+const gsearch = document.getElementById("gsearch");
+const gresults = document.getElementById("gsearch-results");
+let gtimer = 0,
+  gseq = 0,
+  // shownFor: the text the list shows results for.
+  shownFor = "";
+function closeResults() {
+  // Also a pending search: it would open the list again.
+  clearTimeout(gtimer);
+  gseq++;
+  shownFor = "";
+  gresults.hidden = true;
+  gresults.replaceChildren();
+}
+gsearch.addEventListener("input", () => {
+  clearTimeout(gtimer);
+  const q = gsearch.value.trim();
+  if (q.length < 2) return closeResults();
+  gtimer = setTimeout(async () => {
+    const mine = ++gseq;
+    try {
+      // The server ranks: the name itself first, then names starting with it.
+      const r = await api("/api/objects?limit=10&sort=match&q=" + encodeURIComponent(q));
+      if (mine !== gseq) return;
+
+      fill(
+        gresults,
+        r.objects.length
+          ? r.objects.map((o) =>
+              el(
+                "li",
+                {},
+                el(
+                  "a",
+                  { href: hashFor("object", [o.uid], new URLSearchParams()) },
+                  el("span", { class: "muted" }, o.kind + " "),
+                  o.namespace ? o.namespace + "/" : "",
+                  o.name,
+                ),
+              ),
+            )
+          : el("li", { class: "muted" }, "No object found."),
+        r.total > r.objects.length
+          ? el(
+              "li",
+              {},
+              el(
+                "a",
+                { href: hashFor("objects", [], new URLSearchParams({ q })) },
+                `All ${r.totalCapped ? "many" : r.total} on Objects`,
+              ),
+            )
+          : null,
+      );
+      gresults.hidden = false;
+      shownFor = q;
+    } catch (e) {
+      fill(gresults, el("li", { class: "error" }, e.message));
+      gresults.hidden = false;
+    }
+  }, 250);
+});
+gsearch.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    gsearch.value = "";
+    closeResults();
+    gsearch.blur();
+  } else if (e.key === "Enter") {
+    // Results of an older text would open the wrong object: then all
+    // matches on Objects.
+    const q = gsearch.value.trim();
+    if (!q) return;
+    if (shownFor === q && gresults.querySelector("li a")) gresults.querySelector("a").click();
+    else {
+      closeResults();
+      location.hash = hashFor("objects", [], new URLSearchParams({ q }));
+    }
+  } else if (e.key === "ArrowDown") {
+    e.preventDefault();
+    gresults.querySelector("a")?.focus();
+  }
+});
+gresults.addEventListener("keydown", (e) => {
+  const links = [...gresults.querySelectorAll("a")];
+  const i = links.indexOf(document.activeElement);
+  if (e.key === "ArrowDown" && i < links.length - 1) (e.preventDefault(), links[i + 1].focus());
+  else if (e.key === "ArrowUp") (e.preventDefault(), i > 0 ? links[i - 1].focus() : gsearch.focus());
+  else if (e.key === "Escape") (closeResults(), gsearch.focus());
+});
+// A chosen object, or a click elsewhere, closes the list.
+gresults.addEventListener("click", (e) => {
+  if (e.target.closest("a")) {
+    gsearch.value = "";
+    closeResults();
+  }
+});
+document.addEventListener("click", (e) => {
+  if (!e.target.closest(".gsearch")) closeResults();
+});
+// Tab out of the box and the list: closed.
+document.querySelector(".gsearch").addEventListener("focusout", () => {
+  // Later: a click on a result (which some browsers do not focus) lands
+  // first.
+  setTimeout(() => {
+    if (!document.querySelector(".gsearch").contains(document.activeElement)) closeResults();
+  }, 200);
+});
+
 route();
 refreshSummary();
 setInterval(refreshSummary, 30000);
