@@ -1751,7 +1751,7 @@ function webhookTable(hooks) {
             cell: (h) =>
               el(
                 "td",
-                { class: "wrap" },
+                { class: "wrap", "data-csv": h.service || h.url || "" },
                 h.service ? objectLink(h.serviceUid, h.service) : h.url || "",
                 h.service && !h.serviceUid ? el("span", { class: "muted" }, " (not stored)") : null,
               ),
@@ -1763,8 +1763,8 @@ function webhookTable(hooks) {
             cell: (h) =>
               el(
                 "td",
-                { class: "msg" },
-                h.rules.map((r) => el("div", {}, r)),
+                { class: "msg", "data-csv": h.rules.join("; ") },
+                h.rules.length ? h.rules.map((r) => el("div", {}, r)) : el("span", { class: "muted" }, "nothing"),
                 h.namespaceSelector ? el("div", { class: "muted" }, `namespaces: ${h.namespaceSelector}`) : null,
                 h.objectSelector ? el("div", { class: "muted" }, `objects: ${h.objectSelector}`) : null,
                 h.matchConditions
@@ -1785,6 +1785,7 @@ function webhookTable(hooks) {
                 "td",
                 {
                   class: "nowrap",
+                  "data-csv": h.failurePolicy,
                   title:
                     h.failurePolicy === "Fail"
                       ? "Requests it intercepts are refused while it cannot be reached."
@@ -1794,7 +1795,12 @@ function webhookTable(hooks) {
                 ` (${h.failurePolicy})`,
               ),
           },
-          { key: "timeout", label: "Timeout", value: (h) => h.timeout, cell: (h) => el("td", {}, `${h.timeout}s`) },
+          {
+            key: "timeout",
+            label: "Timeout",
+            value: (h) => h.timeout,
+            cell: (h) => el("td", { "data-csv": String(h.timeout) }, `${h.timeout}s`),
+          },
           {
             key: "other",
             label: "Other",

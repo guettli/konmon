@@ -107,9 +107,13 @@ func (s *Server) webhooks(ctx context.Context, resource string, data []byte) ([]
 			for _, op := range r.Operations {
 				ops = append(ops, string(op))
 			}
-			text := strings.Join(ops, ",") + " " + groupsVersions(r.APIGroups, r.APIVersions) + " " + strings.Join(r.Resources, ",")
+			text := orNone(strings.Join(ops, ",")) + " " + groupsVersions(r.APIGroups, r.APIVersions) + " " + orNone(strings.Join(r.Resources, ","))
 			if r.Scope != nil && *r.Scope != admissionv1.AllScopes {
 				text += " (" + string(*r.Scope) + ")"
+			}
+			// Exact: not requests through an equivalent group/version.
+			if w.MatchPolicy != nil && *w.MatchPolicy == admissionv1.Exact {
+				text += " (exact)"
 			}
 			h.Rules = append(h.Rules, text)
 		}
@@ -129,7 +133,14 @@ func groupsVersions(groups, versions []string) string {
 		}
 		gs[i] = g
 	}
-	return strings.Join(gs, ",") + "/" + strings.Join(versions, ",")
+	return orNone(strings.Join(gs, ",")) + "/" + orNone(strings.Join(versions, ","))
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "(none)"
+	}
+	return s
 }
 
 // selectorText: a label selector as text; "" for none or one which

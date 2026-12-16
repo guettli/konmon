@@ -437,6 +437,16 @@ func TestWebhooks(t *testing.T) {
 	if c.Service != "gone/svc:8443" || c.ServiceUID != "" || c.Reinvocation != "" || len(c.Rules) != 0 {
 		t.Errorf("c: %+v", c)
 	}
+	validating := `{"webhooks":[{"name":"v.example","matchPolicy":"Exact","clientConfig":{},
+		"rules":[{"operations":["DELETE"],"apiGroups":[""],"apiVersions":["v1"],"resources":["namespaces"]}]}]}`
+	vh, err := (&Server{Store: st}).webhooks(ctx, validatingResource, []byte(validating))
+	if err != nil || len(vh) != 1 || vh[0].Service != "" || vh[0].URL != "" || vh[0].Reinvocation != "" ||
+		!slices.Equal(vh[0].Rules, []string{"DELETE core/v1 namespaces (exact)"}) {
+		t.Errorf("validating: %+v %v", vh, err)
+	}
+	if got := groupsVersions(nil, []string{"v1"}); got != "(none)/v1" {
+		t.Errorf("no groups: %q", got)
+	}
 	if hooks, err := (&Server{Store: st}).webhooks(ctx, "services", []byte(cfg)); hooks != nil || err != nil {
 		t.Error("a Service")
 	}
