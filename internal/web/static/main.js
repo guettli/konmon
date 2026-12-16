@@ -120,6 +120,15 @@ async function route() {
 
 window.addEventListener("hashchange", route);
 
+// On a phone the navigation is behind a menu button; a page link closes it.
+const menu = document.getElementById("menu");
+function setMenu(open) {
+  document.body.classList.toggle("menu-open", open);
+  menu.setAttribute("aria-expanded", String(open));
+}
+menu.addEventListener("click", () => setMenu(!document.body.classList.contains("menu-open")));
+window.addEventListener("hashchange", () => setMenu(false));
+
 // Auto-refresh: every 30 s the page is loaded again, keeping the URL (its
 // filters) and the scroll position; not while the tab is hidden or a time
 // in the past is shown, and not on object pages (open diffs would close).

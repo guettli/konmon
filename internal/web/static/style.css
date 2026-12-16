@@ -475,3 +475,50 @@ kbd {
   padding: 0 0.3em;
   font-family: monospace;
 }
+.menu {
+  display: none;
+}
+/* Phones: the navigation behind a menu button, the header scrolls away. */
+@media (max-width: 600px) {
+  header {
+    position: static;
+  }
+  .menu {
+    display: inline-block;
+    margin-left: auto;
+  }
+  nav {
+    display: none;
+    flex-basis: 100%;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .menu-open nav {
+    display: flex;
+  }
+  nav .group {
+    flex-wrap: wrap;
+  }
+  nav .group + .group {
+    border-left: none;
+    padding-left: 0;
+    border-top: 1px solid var(--line);
+    padding-top: 6px;
+  }
+  .summary {
+    margin-left: 0;
+    flex-basis: 100%;
+    order: 5;
+  }
+  /* Names stay whole: the table scrolls inside its box. */
+  .table-wrap td,
+  .card td {
+    white-space: nowrap;
+  }
+  main {
+    padding: 10px 10px 40px;
+  }
+  .cards {
+    grid-template-columns: 1fr;
+  }
+}
