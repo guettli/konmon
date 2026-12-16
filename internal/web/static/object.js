@@ -582,7 +582,7 @@ async function viewObject(args, params) {
         : null,
     );
   };
-  const revBox = el("div", {});
+  const revBox = el("div", { "data-no-toc": "" });
   const showRevision = async (rv, base) => {
     fill(revBox, el("p", { class: "muted" }, "Loading…"));
     try {
@@ -618,6 +618,11 @@ async function viewObject(args, params) {
           {},
           el("summary", {}, "Full YAML of this revision"),
           copyButton(r.yaml, "copy YAML"),
+          " ",
+          downloadButton(
+            r.yaml,
+            `${o.kind.toLowerCase()}-${o.namespace ? o.namespace + "-" : ""}${o.name}-${r.resourceVersion}.yaml`,
+          ),
           el("pre", {}, r.yaml),
         ),
       );
@@ -667,8 +672,10 @@ async function viewObject(args, params) {
     el("label", {}, "As of", el("input", { type: "datetime-local", name: "t", title: "Local time" })),
     el("button", { type: "submit" }, "Show"),
   );
+  const toc = el("div", { class: "toc", role: "navigation", "aria-label": "Sections" });
   show(
     el("h1", {}, `${o.kind} ${o.namespace ? o.namespace + "/" : ""}${o.name}`),
+    toc,
     el(
       "dl",
       { class: "meta" },
@@ -775,5 +782,51 @@ async function viewObject(args, params) {
     ),
     el("pre", {}, o.yaml),
   );
+  tableOfContents(toc);
   renderTimeline();
+}
+
+// tableOfContents fills toc with links to the h2 sections of the page;
+// sections which load later (Rollouts, Pods) are added when they come.
+// The links scroll: the hash of the URL is the route.
+function tableOfContents(toc) {
+  const page = main();
+  let shown = "";
+  const build = () => {
+    if (!page.contains(toc)) {
+      observer.disconnect();
+      return;
+    }
+    // Not the transient ones (a selected revision, "as of").
+    const heads = [...page.querySelectorAll("h2")].filter((h) => !h.closest("[data-no-toc]"));
+    // The first text node: without counts loaded later or buttons.
+    const names = heads.map((h) => (h.firstChild?.textContent || "").replace(/ \(.*$/, "").trim());
+    if (names.join("|") === shown) return;
+    shown = names.join("|");
+    fill(
+      toc,
+      heads.map((h, i) =>
+        el(
+          "a",
+          {
+            href: location.hash,
+            onclick: (e) => {
+              e.preventDefault();
+              // Below the sticky header, however high it wraps.
+              const header = document.querySelector("header");
+              const offset = getComputedStyle(header).position === "sticky" ? header.offsetHeight + 8 : 8;
+              window.scrollTo({ top: window.scrollY + h.getBoundingClientRect().top - offset });
+              // Tab continues in the section.
+              h.tabIndex = -1;
+              h.focus({ preventScroll: true });
+            },
+          },
+          names[i],
+        ),
+      ),
+    );
+  };
+  const observer = new MutationObserver(build);
+  observer.observe(page, { childList: true, subtree: true });
+  build();
 }
