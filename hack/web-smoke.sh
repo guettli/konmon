@@ -43,7 +43,8 @@ for res in deployments.apps pods nodes persistentvolumeclaims services namespace
   obj=$(get "/api/objects/$uid")
   get "/api/objects/$uid/related" >/dev/null
   get "/api/objects/$uid/usedby" >/dev/null
-  get "/api/objects/$uid/at?t=$(date -u -d "1 hour ago" +%FT%TZ)" >/dev/null
+    # Now: a fresh cluster (e2e) has nothing an hour ago (404, correct).
+  get "/api/objects/$uid/at?t=$(date -u +%FT%TZ)" >/dev/null
   rv=$(jq -r '.revisions[0].resourceVersion // empty' <<<"$obj")
   [ -z "$rv" ] || get "/api/objects/$uid/revisions/$(enc "$rv")" >/dev/null
   [ "$res" != deployments.apps ] || get "/api/objects/$uid/rollouts" >/dev/null
