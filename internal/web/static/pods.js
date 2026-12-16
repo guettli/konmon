@@ -28,7 +28,9 @@ async function viewPods(params) {
     const q = p.get("q") || "",
       ns = p.get("namespace") || "",
       status = p.get("status") || "",
-      node = p.get("node") || "";
+      node = p.get("node") || "",
+      // owner: the Pods of one workload exactly; "-" those without.
+      owner = p.get("owner") || "";
     const problems = p.get("problems") === "1";
     const grouped = p.get("group") === "1";
     const update = (u) => setParams(u, render);
@@ -38,6 +40,7 @@ async function viewPods(params) {
           (!ns || x.namespace === ns) &&
           (!status || x.status === status) &&
           (!node || x.node === node) &&
+          (!owner || (x.owner || "-") === owner) &&
           (!problems || !healthy(x)) &&
           matchesSearch([x.namespace, x.name, x.owner, x.node, x.status, x.lastTermination], q),
       )
@@ -145,6 +148,14 @@ async function viewPods(params) {
           ),
         ),
         searchBox(q, "Search pod, workload, node, reason", (v) => update({ q: v })),
+        owner
+          ? el(
+              "span",
+              { class: "scope" },
+              `workload ${owner === "-" ? "none" : owner}`,
+              el("button", { type: "button", title: "All workloads", onclick: () => update({ owner: null }) }, "×"),
+            )
+          : null,
         el(
           "label",
           { title: "One row per workload, with the numbers of its Pods" },
@@ -171,7 +182,14 @@ async function viewPods(params) {
       ),
       grouped
         ? renderTable(
-            podGroupColumns((g) => update({ group: false, namespace: g.namespace, q: g.owner, sort: null, dir: null })),
+            podGroupColumns((g) => {
+              // A new history entry: Back returns to the groups.
+              const next = new URLSearchParams(p);
+              for (const k of ["group", "sort", "dir"]) next.delete(k);
+              next.set("namespace", g.namespace);
+              next.set("owner", g.owner || "-");
+              location.hash = hashFor("pods", [], next);
+            }),
             podGroups(rows, healthy),
             p.get("sort") ? p : new URLSearchParams({ sort: "problems", dir: "desc" }),
             (key, dir) => update({ sort: key, dir }),
