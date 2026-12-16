@@ -334,6 +334,12 @@ func run(ctx context.Context) error {
 	if runOpts.webLogs && runOpts.webListen == "" {
 		return errors.New("--web-logs needs --web-listen")
 	}
+	var webPods corev1client.PodsGetter
+	if runOpts.webLogs {
+		if webPods, err = corev1client.NewForConfig(config); err != nil {
+			return err
+		}
+	}
 	if runOpts.webListen != "" {
 		// Before the watches start: a wrong address fails at once.
 		if webLn, webStore, err = listenWeb(ctx, runOpts.webListen); err != nil {
@@ -531,11 +537,7 @@ func run(ctx context.Context) error {
 		srv := &web.Server{
 			Store: webStore, Config: ignore.config, DB: dbPath, Version: buildVersion(), Log: log, MaxConcurrent: 2, Live: true,
 		}
-		if runOpts.webLogs {
-			if srv.Pods, err = corev1client.NewForConfig(config); err != nil {
-				return err
-			}
-		}
+		srv.Pods = webPods
 		hs := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 		log.Info("web UI", "url", "http://"+webLn.Addr().String())
 		g.Go(func() error {

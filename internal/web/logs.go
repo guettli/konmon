@@ -22,6 +22,7 @@ const (
 	maxLogBytes     = 1 << 20
 	logTimeout      = 10 * time.Second
 	maxLogRequests  = 2
+	logSlotWait     = 3 * time.Second
 )
 
 // Logs is the end of the logs of a container of a Pod, read from the
@@ -87,11 +88,17 @@ func (s *Server) podLogs(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// Wait a little: a request the browser aborted (another container
+	// chosen) may still hold its slot.
+	wait := time.NewTimer(logSlotWait)
+	defer wait.Stop()
 	select {
 	case s.logSlots <- struct{}{}:
 		defer func() { <-s.logSlots }()
-	default:
+	case <-wait.C:
 		http.Error(w, "busy: other logs are being read, try again", http.StatusTooManyRequests)
+		return
+	case <-ctx.Done():
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, logTimeout)
@@ -158,8 +165,10 @@ func logContainers(pod *corev1.Pod) []LogContainer {
 		c := LogContainer{Name: name, Type: typ}
 		if cs, ok := status[name]; ok {
 			c.Restarts = cs.RestartCount
-			c.Previous = cs.LastTerminationState.Terminated != nil
-			c.Started = cs.State.Running != nil || cs.State.Terminated != nil || c.Previous
+			// A terminated state without a container ID (the status of a
+			// lost Pod, ContainerStatusUnknown) has no logs.
+			c.Previous = ran(cs.LastTerminationState.Terminated)
+			c.Started = cs.State.Running != nil || ran(cs.State.Terminated) || c.Previous
 		}
 		result = append(result, c)
 	}
@@ -180,6 +189,10 @@ func logContainers(pod *corev1.Pod) []LogContainer {
 	return result
 }
 
+func ran(t *corev1.ContainerStateTerminated) bool {
+	return t != nil && t.ContainerID != ""
+}
+
 // defaultContainer: the one which failed (like the logs annotation of
 // alerts), else the first main container.
 func defaultContainer(pod *corev1.Pod, containers []LogContainer) string {
@@ -195,14 +208,16 @@ func defaultContainer(pod *corev1.Pod, containers []LogContainer) string {
 }
 
 // logFail answers an error of the API server with its status (403: no get
-// on pods/log) and message; 502 for its server errors and 401.
+// on pods/log) and message; 502 for its server errors, 400 and 401.
 func (s *Server) logFail(w http.ResponseWriter, err error) {
 	var status apierrors.APIStatus
 	if errors.As(err, &status) && status.Status().Code >= 400 {
 		code := int(status.Status().Code)
-		// 401: the kubelet refused the API server (not this client); 5xx:
-		// the cluster failed. Neither is the fault of the request.
-		if code >= 500 || code == http.StatusUnauthorized {
+		// 400: the kubelet has no such logs (the previous instance was
+		// removed); 401: the kubelet refused the API server (not this
+		// client); 5xx: the cluster failed. None is the fault of the
+		// request, which was checked against the Pod.
+		if code >= 500 || code == http.StatusUnauthorized || code == http.StatusBadRequest {
 			code = http.StatusBadGateway
 		}
 		http.Error(w, err.Error(), code)

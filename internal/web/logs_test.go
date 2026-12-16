@@ -2,13 +2,17 @@ package web
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -51,14 +55,14 @@ func TestPodLogs(t *testing.T) {
 		},
 		Status: corev1.PodStatus{
 			InitContainerStatuses: []corev1.ContainerStatus{
-				{Name: "setup", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{}}},
+				{Name: "setup", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ContainerID: "c://1"}}},
 				{Name: "proxy", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}},
 			},
 			ContainerStatuses: []corev1.ContainerStatus{
 				{
 					Name: "app", RestartCount: 2,
 					State:                corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
-					LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 1}},
+					LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 1, ContainerID: "c://2"}},
 				},
 				{Name: "pending", State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ImagePullBackOff"}}},
 			},
@@ -162,5 +166,102 @@ func TestIsLogsPath(t *testing.T) {
 		if got := isLogsPath(path); got != want {
 			t.Errorf("%s: %v", path, got)
 		}
+	}
+}
+
+func TestLogContainers(t *testing.T) {
+	pod := &corev1.Pod{
+		Spec: corev1.PodSpec{
+			InitContainers:      []corev1.Container{{Name: "setup"}},
+			Containers:          []corev1.Container{{Name: "app"}, {Name: "lost"}},
+			EphemeralContainers: []corev1.EphemeralContainer{{EphemeralContainerCommon: corev1.EphemeralContainerCommon{Name: "debug"}}},
+		},
+		Status: corev1.PodStatus{
+			InitContainerStatuses: []corev1.ContainerStatus{
+				{Name: "setup", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ContainerID: "c://1"}}},
+			},
+			ContainerStatuses: []corev1.ContainerStatus{
+				{Name: "app", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}},
+				// A lost Pod: terminated without a container, no logs.
+				{Name: "lost", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 137, Reason: "ContainerStatusUnknown"}}},
+			},
+			EphemeralContainerStatuses: []corev1.ContainerStatus{
+				{Name: "debug", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}},
+			},
+		},
+	}
+	cs := logContainers(pod)
+	var got []string
+	for _, c := range cs {
+		got = append(got, c.Name+"/"+c.Type+"/"+strconv.FormatBool(c.Started))
+	}
+	if s := strings.Join(got, " "); s != "setup/init/true app/container/true lost/container/false debug/ephemeral/true" {
+		t.Errorf("containers: %s", s)
+	}
+	// "lost" failed: PickContainer chooses it (like the alert annotation).
+	if c := defaultContainer(pod, cs); c != "lost" {
+		t.Errorf("default: %s", c)
+	}
+	// None failed: the first main container, not the init one.
+	pod.Status.ContainerStatuses[1].State.Terminated.ExitCode = 0
+	if c := defaultContainer(pod, cs); c != "app" {
+		t.Errorf("default without a failure: %s", c)
+	}
+}
+
+func TestLogFail(t *testing.T) {
+	gr := schema.GroupResource{Resource: "pods"}
+	for name, c := range map[string]struct {
+		err  error
+		code int
+	}{
+		"forbidden":   {apierrors.NewForbidden(gr, "web", errors.New("no pods/log")), http.StatusForbidden},
+		"bad request": {apierrors.NewBadRequest("previous terminated container not found"), http.StatusBadGateway},
+		"401":         {apierrors.NewUnauthorized("kubelet"), http.StatusBadGateway},
+		"500":         {apierrors.NewInternalError(errors.New("boom")), http.StatusBadGateway},
+		"timeout":     {context.DeadlineExceeded, http.StatusGatewayTimeout},
+		"other":       {errors.New("connection refused"), http.StatusInternalServerError},
+	} {
+		rec := httptest.NewRecorder()
+		(&Server{}).logFail(rec, c.err)
+		if rec.Code != c.code {
+			t.Errorf("%s: %d, want %d", name, rec.Code, c.code)
+		}
+	}
+}
+
+func TestPodLogsTruncated(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "konmon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := store.ObjectRef{GVR: schema.GroupVersionResource{Version: "v1", Resource: "pods"}, Kind: "Pod", Namespace: "shop", Name: "web", UID: "uid-web"}
+	err = st.Update(ctx, func(tx *store.Tx) error {
+		_, err := tx.UpsertObject(ref, "1", "h", []byte(`{}`), false, t0)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := fake.NewClientset(&corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "shop", Name: "web", UID: "uid-web"},
+		Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "app"}}},
+		Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{
+			{Name: "app", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}},
+		}},
+	})
+	big := strings.Repeat("x", 100) + "\n"
+	client.PrependReactor("get", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		if action.GetSubresource() != "log" {
+			return false, nil, nil
+		}
+		return true, &runtime.Unknown{Raw: []byte(strings.Repeat(big, 3*maxLogBytes/len(big)) + "last\n")}, nil
+	})
+	var l Logs
+	get(t, (&Server{Store: st, Pods: client.CoreV1()}).Handler(), "/api/objects/uid-web/logs", &l)
+	if !l.Truncated || len(l.Logs) > maxLogBytes+100 || !strings.HasPrefix(l.Logs, "[... truncated by konmon ...]\nxxx") ||
+		!strings.HasSuffix(l.Logs, "x\nlast\n") {
+		t.Errorf("truncated %t, %d bytes, %q...%q", l.Truncated, len(l.Logs), l.Logs[:40], l.Logs[len(l.Logs)-10:])
 	}
 }

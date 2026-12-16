@@ -2228,7 +2228,7 @@ function logBox(o) {
       "Logs are read from the cluster only with konmon web --logs (konmon run --web-logs). ",
       "Or see the kubectl logs commands below.",
     );
-  const state = { container: "", previous: false, lines: 200, text: "", filter: "", note: "" };
+  const state = { container: "", previous: false, lines: 200, text: "", filter: "", note: "", name: "" };
   const containerSel = el("select", {
     "aria-label": "container",
     onchange: (e) => load({ container: e.target.value }),
@@ -2258,8 +2258,7 @@ function logBox(o) {
   const download = el(
     "button",
     {
-      onclick: () =>
-        saveFile(state.text, `${o.name}_${state.container}${state.previous ? "_previous" : ""}.log`, "text/plain"),
+      onclick: () => saveFile(state.text, state.name, "text/plain"),
     },
     "download",
   );
@@ -2286,6 +2285,8 @@ function logBox(o) {
       const r = await api(`/api/objects/${encodeURIComponent(o.uid)}/logs?${q}`, controller.signal);
       state.container = r.container;
       state.text = r.logs;
+      // Of the logs shown: the choice may change while they load.
+      state.name = `${o.name}_${r.container}${r.previous ? "_previous" : ""}.log`;
       fill(
         containerSel,
         r.containers.map((c) =>
