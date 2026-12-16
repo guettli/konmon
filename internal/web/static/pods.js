@@ -30,6 +30,7 @@ async function viewPods(params) {
       status = p.get("status") || "",
       node = p.get("node") || "";
     const problems = p.get("problems") === "1";
+    const grouped = p.get("group") === "1";
     const update = (u) => setParams(u, render);
     const rows = data
       .filter(
@@ -146,20 +147,133 @@ async function viewPods(params) {
         searchBox(q, "Search pod, workload, node, reason", (v) => update({ q: v })),
         el(
           "label",
+          { title: "One row per workload, with the numbers of its Pods" },
+          el("input", {
+            type: "checkbox",
+            checked: grouped,
+            onchange: (e) => update({ group: e.target.checked, sort: null, dir: null }),
+          }),
+          "by workload",
+        ),
+        el(
+          "label",
           { title: "Not running with all containers ready, and not completed" },
           el("input", { type: "checkbox", checked: problems, onchange: (e) => update({ problems: e.target.checked }) }),
           "only problems",
         ),
       ),
-      el("p", { class: "count" }, `${rows.length} pods`, ` (${rows.filter((x) => !healthy(x)).length} with problems)`),
-      // The newest termination first: old restarts (a reboot weeks ago) are no news.
-      renderTable(
-        columns,
-        rows,
-        p.get("sort") ? p : new URLSearchParams({ sort: "lastTermination", dir: "desc" }),
-        (key, dir) => update({ sort: key, dir }),
+      el(
+        "p",
+        { class: "count" },
+        grouped ? `${podGroups(rows, healthy).length} workloads, ` : "",
+        `${rows.length} pods`,
+        ` (${rows.filter((x) => !healthy(x)).length} with problems)`,
       ),
+      grouped
+        ? renderTable(
+            podGroupColumns((g) => update({ group: false, namespace: g.namespace, q: g.owner, sort: null, dir: null })),
+            podGroups(rows, healthy),
+            p.get("sort") ? p : new URLSearchParams({ sort: "problems", dir: "desc" }),
+            (key, dir) => update({ sort: key, dir }),
+          )
+        : // The newest termination first: old restarts (a reboot weeks ago) are no news.
+          renderTable(
+            columns,
+            rows,
+            p.get("sort") ? p : new URLSearchParams({ sort: "lastTermination", dir: "desc" }),
+            (key, dir) => update({ sort: key, dir }),
+          ),
     );
   };
   render(params);
+}
+
+// podGroups: one row per workload (namespace and owner; the bare Pods of a
+// namespace together) with the numbers of its Pods.
+function podGroups(pods, healthy) {
+  const groups = new Map();
+  for (const x of pods) {
+    const key = x.namespace + "\0" + (x.owner || "");
+    let g = groups.get(key);
+    if (!g) {
+      g = {
+        namespace: x.namespace,
+        owner: x.owner || "",
+        pods: 0,
+        healthy: 0,
+        problems: 0,
+        restarts: 0,
+        nodes: new Set(),
+        lastTerminatedAt: "",
+        lastTermination: "",
+      };
+      groups.set(key, g);
+    }
+    g.pods++;
+    if (healthy(x)) g.healthy++;
+    else g.problems++;
+    g.restarts += x.restarts;
+    if (x.node) g.nodes.add(x.node);
+    if (x.lastTerminatedAt && x.lastTerminatedAt > g.lastTerminatedAt) {
+      g.lastTerminatedAt = x.lastTerminatedAt;
+      g.lastTermination = x.lastTermination;
+    }
+  }
+  return [...groups.values()].map((g) => ({ ...g, nodes: g.nodes.size, _class: g.problems ? "problem" : "" }));
+}
+
+// podGroupColumns: the columns of the grouped Pods; a click on the number
+// of Pods lists them.
+function podGroupColumns(listPods) {
+  return [
+    { key: "namespace", label: "Namespace", value: (g) => g.namespace, cls: "nowrap" },
+    {
+      key: "owner",
+      label: "Workload",
+      value: (g) => g.owner,
+      cell: (g) =>
+        el(
+          "td",
+          { class: "wrap" },
+          g.owner ? ownerLink(g.namespace, g.owner) : el("span", { class: "muted" }, "no workload"),
+        ),
+    },
+    {
+      key: "pods",
+      label: "Pods",
+      value: (g) => g.pods,
+      cell: (g) =>
+        el(
+          "td",
+          {},
+          el("a", { href: location.hash, onclick: (e) => (e.preventDefault(), listPods(g)) }, String(g.pods)),
+        ),
+    },
+    {
+      key: "healthy",
+      label: "Healthy",
+      value: (g) => g.healthy / g.pods,
+      cell: (g) => el("td", { title: "Running with all containers ready, or completed" }, `${g.healthy}/${g.pods}`),
+    },
+    {
+      key: "problems",
+      label: "Problems",
+      value: (g) => g.problems,
+      cell: (g) => el("td", { class: g.problems ? "level-WARN" : "" }, g.problems ? String(g.problems) : ""),
+    },
+    { key: "restarts", label: "Restarts", value: (g) => g.restarts },
+    {
+      key: "lastTermination",
+      label: "Last termination",
+      value: (g) => g.lastTerminatedAt,
+      cell: (g) =>
+        el(
+          "td",
+          { class: g.lastTermination.startsWith("OOMKilled") ? "level-CRIT" : "" },
+          g.lastTermination,
+          g.lastTerminatedAt ? el("div", { class: "muted", title: g.lastTerminatedAt }, ago(g.lastTerminatedAt)) : null,
+        ),
+    },
+    { key: "nodes", label: "Nodes", value: (g) => g.nodes },
+  ];
 }
