@@ -183,7 +183,9 @@ func TestCollector(t *testing.T) {
 		t.Errorf("after changes: %d rows, newest %s, %d reads", len(rows), rows[0].ResourceVersion, gets.Load())
 	}
 	cancel()
-	<-done
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
 	_ = st.Close()
 	// The value is nowhere in the database files (WAL included).
 	files, _ := filepath.Glob(filepath.Join(dir, "*"))

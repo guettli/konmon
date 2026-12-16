@@ -787,7 +787,7 @@ func (tx *Tx) Prune(before time.Time) (int64, error) {
 		"DELETE FROM volume_usage WHERE bucket < ?",
 		"DELETE FROM node_boots WHERE first_seen < ?",
 		"DELETE FROM crash_logs WHERE fetched_at < ?",
-		pruneSecretDataSQL,
+		pruneSealedSQL,
 	} {
 		res, err := tx.tx.ExecContext(tx.ctx, q, ms(before))
 		if err != nil {
