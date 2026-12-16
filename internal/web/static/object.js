@@ -830,7 +830,7 @@ async function viewObject(args, params) {
     o.binding ? bindingSummary(o.binding, o.namespace) : null,
     o.containers?.length ? [el("h2", {}, `Containers (${o.containers.length})`), containerTable(o.containers)] : null,
     o.conditionsNow?.length ? [el("h2", {}, "Conditions now"), conditionsNow(o.conditionsNow)] : null,
-    nodeBox ? [el("h2", {}, "Node"), nodeBox] : null,
+    nodeBox ? [el("h2", {}, "Node"), nodeBox, el("h2", {}, "Drain"), drainCheck(o.name)] : null,
     podsBox,
     o.resource === "persistentvolumeclaims" && !o.deletedAt
       ? [el("h2", {}, "Volume usage (last 3 days)"), volumeChart(o.namespace, o.name, "Used")]
@@ -1998,6 +1998,91 @@ function selectedBy(o) {
           : null,
       ),
     )
+    .catch((err) => fill(box, el("p", { class: "error" }, err.message)));
+  return box;
+}
+
+// drainCheck: what `kubectl drain` would do on a Node: the budgets which
+// make it hang and the Pods which fit nowhere else (the open findings of
+// pdb-blocks-drain and node-loss-capacity), the flags it needs, the Pods
+// it loses (no controller) and the emptyDir data deleted.
+function drainCheck(node) {
+  const box = el("div", {}, el("p", { class: "muted" }, "Loading…"));
+  Promise.all([api(`/api/nodes/${encodeURIComponent(node)}/drain`), api("/api/findings")])
+    .then(([pods, f]) => {
+      const blockers = (f.findings || []).filter(
+        (x) =>
+          !x.resolved &&
+          !x.ignored &&
+          ((x.check === "pdb-blocks-drain" && (x.details?.nodes || "").split(",").includes(node)) ||
+            (x.check === "node-loss-capacity" && x.kind === "Node" && x.name === node)),
+      );
+      const flags = ["--ignore-daemonsets", "--delete-emptydir-data", "--force"].filter((fl) =>
+        pods.some((p) => p.flags?.includes(fl)),
+      );
+      const cmd = ["kubectl drain", node, ...flags].join(" ");
+      const count = (a) => pods.filter((p) => p.action === a).length;
+      const notable = pods.filter((p) => p.action === "unmanaged" || p.emptyDir?.length);
+      fill(
+        box,
+        el(
+          "p",
+          {},
+          `${count("evict") + count("unmanaged")} Pods evicted`,
+          count("skip") ? `, ${count("skip")} skipped (DaemonSet, static)` : "",
+          count("delete") ? `, ${count("delete")} finished ones deleted` : "",
+          ".",
+        ),
+        el("p", {}, el("code", {}, cmd), " ", copyButton(cmd, "copy")),
+        blockers.length
+          ? [
+              el("h3", {}, `What makes it hang or leaves Pods without a Node (${blockers.length})`),
+              el(
+                "ul",
+                {},
+                blockers.map((x) =>
+                  el("li", {}, levelSpan(x.level), " ", objectLink(x.uid, `${x.kind}/${x.name}`), `: ${x.message}`),
+                ),
+              ),
+            ]
+          : el(
+              "p",
+              { class: "muted" },
+              "No open finding of pdb-blocks-drain or node-loss-capacity names this Node. They are as of the last check run (node-loss-capacity every 10 minutes, not for a Node which is not ready or the only one); konmon drain-check NODE checks now.",
+            ),
+        notable.length
+          ? [
+              el("h3", {}, `Pods which lose something (${notable.length})`),
+              localTable(
+                [
+                  {
+                    key: "name",
+                    label: "Pod",
+                    value: (p) => `${p.namespace}/${p.name}`,
+                    cell: (p) => el("td", { class: "wrap" }, objectLink(p.uid, `${p.namespace}/${p.name}`)),
+                  },
+                  {
+                    key: "what",
+                    label: "Lost",
+                    value: (p) =>
+                      [
+                        p.action === "unmanaged"
+                          ? "the Pod: no controller recreates it (evicted only with --force)"
+                          : "",
+                        p.emptyDir?.length ? `emptyDir data: ${p.emptyDir.join(", ")}` : "",
+                      ]
+                        .filter(Boolean)
+                        .join("; "),
+                    cls: "msg",
+                  },
+                ],
+                notable,
+                "name",
+              ),
+            ]
+          : null,
+      );
+    })
     .catch((err) => fill(box, el("p", { class: "error" }, err.message)));
   return box;
 }

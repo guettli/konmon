@@ -96,6 +96,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/objects/{uid}/rollouts", s.rollouts)
 	mux.HandleFunc("GET /api/nodes", s.nodes)
 	mux.HandleFunc("GET /api/nodes/{name}", s.node)
+	mux.HandleFunc("GET /api/nodes/{name}/drain", s.drainPods)
 	return s.guard(s.limit(s.timed(mux)))
 }
 

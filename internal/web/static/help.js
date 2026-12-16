@@ -102,7 +102,10 @@ const helpObjects = [
   ],
   ["StorageClass", "Used by: its PVCs and PVs in all namespaces."],
   ["PriorityClass", "Used by: the workloads whose Pods run with it, in all namespaces."],
-  ["Node", "Requests against allocatable, reboots, its Pods."],
+  [
+    "Node",
+    "Requests against allocatable, reboots, its Pods; Drain: the kubectl drain command it needs, what makes it hang, the Pods and emptyDir data it loses.",
+  ],
 ];
 
 const helpLevels = [
