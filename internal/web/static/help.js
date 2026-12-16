@@ -92,6 +92,10 @@ const helpObjects = [
     "Each resource used against hard (marked at 90%, more at 100% or above: what needs more is refused), its scopes.",
   ],
   ["LimitRange", "Per type and resource min, max, the max limit/request ratio; the defaults of containers."],
+  [
+    "Validating-, MutatingWebhookConfiguration",
+    "Each webhook: the Service it calls (linked), what it intercepts, whether a failure refuses requests, timeout.",
+  ],
   ["StorageClass", "Used by: its PVCs and PVs in all namespaces."],
   ["PriorityClass", "Used by: the workloads whose Pods run with it, in all namespaces."],
   ["Node", "Requests against allocatable, reboots, its Pods."],

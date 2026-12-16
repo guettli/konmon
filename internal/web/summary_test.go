@@ -397,3 +397,47 @@ func TestCRDInfo(t *testing.T) {
 		t.Errorf("a Service: %+v %v", info, err)
 	}
 }
+
+func TestWebhooks(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "konmon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = st.Update(ctx, func(tx *store.Tx) error {
+		ref := store.ObjectRef{GVR: schema.GroupVersionResource{Version: "v1", Resource: "services"}, Kind: "Service", Namespace: "cert-manager", Name: "webhook", UID: "uid-svc"}
+		_, err := tx.UpsertObject(ref, "1", "h", []byte(`{}`), false, t0)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := `{"webhooks":[
+		{"name":"a.example","clientConfig":{"service":{"namespace":"cert-manager","name":"webhook","path":"/validate"}},
+		 "rules":[{"operations":["CREATE","UPDATE"],"apiGroups":["","apps"],"apiVersions":["v1"],"resources":["pods","deployments"],"scope":"Namespaced"}],
+		 "namespaceSelector":{"matchExpressions":[{"key":"control-plane","operator":"DoesNotExist"}]},"objectSelector":{},
+		 "sideEffects":"None","matchConditions":[{"name":"x","expression":"true"}]},
+		{"name":"b.example","clientConfig":{"url":"https://hook.example/m"},"failurePolicy":"Ignore","timeoutSeconds":3,
+		 "reinvocationPolicy":"IfNeeded","rules":[{"operations":["*"],"apiGroups":["*"],"apiVersions":["*"],"resources":["*/*"],"scope":"*"}]},
+		{"name":"c.example","clientConfig":{"service":{"namespace":"gone","name":"svc","port":8443}},"reinvocationPolicy":"Never"}]}`
+	hooks, err := (&Server{Store: st}).webhooks(ctx, mutatingResource, []byte(cfg))
+	if err != nil || len(hooks) != 3 {
+		t.Fatal(hooks, err)
+	}
+	a, b, c := hooks[0], hooks[1], hooks[2]
+	if a.Service != "cert-manager/webhook:443/validate" || a.ServiceUID != "uid-svc" || a.FailurePolicy != "Fail" || a.Timeout != 10 ||
+		!slices.Equal(a.Rules, []string{"CREATE,UPDATE core,apps/v1 pods,deployments (Namespaced)"}) ||
+		a.NamespaceSelector != "!control-plane" || a.ObjectSelector != "" || a.MatchConditions != 1 || a.SideEffects != "None" {
+		t.Errorf("a: %+v", a)
+	}
+	if b.URL != "https://hook.example/m" || b.Service != "" || b.FailurePolicy != "Ignore" || b.Timeout != 3 || b.Reinvocation != "IfNeeded" ||
+		!slices.Equal(b.Rules, []string{"* */* */*"}) {
+		t.Errorf("b: %+v", b)
+	}
+	if c.Service != "gone/svc:8443" || c.ServiceUID != "" || c.Reinvocation != "" || len(c.Rules) != 0 {
+		t.Errorf("c: %+v", c)
+	}
+	if hooks, err := (&Server{Store: st}).webhooks(ctx, "services", []byte(cfg)); hooks != nil || err != nil {
+		t.Error("a Service")
+	}
+}

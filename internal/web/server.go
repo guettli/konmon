@@ -573,6 +573,7 @@ type objectDetail struct {
 	CRD         *CRDInfo          `json:"crd,omitempty"`
 	Quota       *QuotaInfo        `json:"quota,omitempty"`
 	Limits      []LimitItem       `json:"limits,omitempty"`
+	Webhooks    []Webhook         `json:"webhooks,omitempty"`
 	Ingress     []IngressRule     `json:"ingress,omitempty"`
 	Volume      *VolumeClaim      `json:"volume,omitempty"`
 	Service     *ServicePorts     `json:"service,omitempty"`
@@ -627,6 +628,10 @@ func (s *Server) object(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if d.CRD, err = s.crdInfo(ctx, d.Resource, data); err != nil {
+			s.fail(w, err)
+			return
+		}
+		if d.Webhooks, err = s.webhooks(ctx, d.Resource, data); err != nil {
 			s.fail(w, err)
 			return
 		}
