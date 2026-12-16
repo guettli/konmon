@@ -62,6 +62,9 @@ type Config struct {
 	// namespaces), stored or not, outside of a transaction; it must not
 	// block. nil: none.
 	ObservePod func(obj *unstructured.Unstructured)
+	// ObserveSecret is called like ObservePod with every Secret (its
+	// metadata: the watch never has the data). nil: none.
+	ObserveSecret func(obj *unstructured.Unstructured)
 	// StoreRevisions decides for which resource types full revisions are kept.
 	StoreRevisions func(schema.GroupResource) bool
 	// HistoryWindow is how much condition history checks can see.
@@ -211,6 +214,10 @@ func (m *Monitor) Run(ctx context.Context, events <-chan any) error {
 			if u, ok := ev.(watch.Upsert); ok && m.cfg.ObservePod != nil && u.GVR.Group == "" && u.GVR.Resource == "pods" &&
 				!m.excluded(u.Obj.GetNamespace()) {
 				m.cfg.ObservePod(u.Obj)
+			}
+			if u, ok := ev.(watch.Upsert); ok && m.cfg.ObserveSecret != nil && u.GVR.Group == "" && u.GVR.Resource == "secrets" &&
+				!m.excluded(u.Obj.GetNamespace()) {
+				m.cfg.ObserveSecret(u.Obj)
 			}
 			if u, ok := ev.(watch.Upsert); ok && !m.stored(u.GVR) {
 				// Only read by checks (e.g. Leases, which change all the

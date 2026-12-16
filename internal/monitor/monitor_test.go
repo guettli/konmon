@@ -822,8 +822,17 @@ func TestObservePodAlsoWhenNotStored(t *testing.T) {
 			"apiVersion": "v1", "kind": "Pod", "metadata": map[string]any{"namespace": ns, "name": name, "uid": name},
 		}}
 	}
+	var secrets []string
+	m.cfg.ObserveSecret = func(obj *unstructured.Unstructured) {
+		mu.Lock()
+		defer mu.Unlock()
+		secrets = append(secrets, obj.GetNamespace()+"/"+obj.GetName())
+	}
 	podsGVR := schema.GroupVersionResource{Version: "v1", Resource: "pods"}
-	events := make(chan any, 3)
+	secretsGVR := schema.GroupVersionResource{Version: "v1", Resource: "secrets"}
+	events := make(chan any, 5)
+	events <- watch.Upsert{GVR: secretsGVR, Obj: pod("shop", "db")}
+	events <- watch.Upsert{GVR: secretsGVR, Obj: pod("ignored-x", "db")}
 	events <- watch.Upsert{GVR: podsGVR, Obj: pod("shop", "web")}
 	events <- watch.Upsert{GVR: podsGVR, Obj: pod("ignored-x", "other")}
 	events <- watch.Upsert{GVR: jobsGVR, Obj: pod("shop", "notapod")}
@@ -841,5 +850,8 @@ func TestObservePodAlsoWhenNotStored(t *testing.T) {
 	defer mu.Unlock()
 	if len(seen) != 1 || seen[0] != "shop/web" {
 		t.Errorf("observed %v, want [shop/web]", seen)
+	}
+	if len(secrets) != 1 || secrets[0] != "shop/db" {
+		t.Errorf("observed Secrets %v, want [shop/db]", secrets)
 	}
 }

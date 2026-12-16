@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"filippo.io/age"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"golang.org/x/sync/errgroup"
@@ -37,6 +39,7 @@ import (
 	"github.com/guettli/konmon/internal/credentials"
 	"github.com/guettli/konmon/internal/monitor"
 	"github.com/guettli/konmon/internal/podlogs"
+	"github.com/guettli/konmon/internal/secretdata"
 	"github.com/guettli/konmon/internal/store"
 	"github.com/guettli/konmon/internal/usage"
 	"github.com/guettli/konmon/internal/volumestats"
@@ -68,6 +71,8 @@ var runOpts struct {
 	crashLogLines        int
 	crashLogBytes        int
 	crashLogRate         float64
+	secretsRecipients    []string
+	secretsRecipientFile string
 	usageInterval        time.Duration
 	volumeStatsInterval  time.Duration
 	volumeStatsNodes     string
@@ -120,6 +125,10 @@ func init() {
 	f.IntVar(&runOpts.crashLogLines, "crash-log-lines", crashlogs.DefaultLines, "Last log lines stored of a failed container instance (--store-crash-logs).")
 	f.IntVar(&runOpts.crashLogBytes, "crash-log-bytes", crashlogs.DefaultMaxBytes, "Maximum size of the stored logs of a failed container instance; longer logs are cut at the front.")
 	f.Float64Var(&runOpts.crashLogRate, "crash-log-rate", crashlogs.DefaultRate, "Reads of crash logs per second at most; a crash-looping container is read at most every 10 minutes.")
+	f.StringArrayVar(&runOpts.secretsRecipients, "secrets-age-recipient", nil, "Store the data of Secrets, encrypted with age to this "+
+		"public key (age1...; repeatable): once per change, read when the watch sees a new version. konmon run cannot decrypt it; "+
+		"konmon web shows it with the identity. Not of Helm release and service account token Secrets. Needs get on secrets.")
+	f.StringVar(&runOpts.secretsRecipientFile, "secrets-age-recipients-file", "", "Like --secrets-age-recipient: a file with one public key (age1...) per line.")
 	f.IntVar(&runOpts.alertLogLines, "alert-log-lines", podlogs.DefaultLines, "Last log lines of the container in the 'logs' annotation of a firing alert about a Pod container "+
 		"(of the previous instance if it restarted). Needs get on pods/log. 0 disables it.")
 	f.DurationVar(&runOpts.usageInterval, "usage-interval", time.Minute, "Time between two samples of container CPU and memory use from the metrics API "+
@@ -300,6 +309,10 @@ func run(ctx context.Context) error {
 			}
 		}
 	}
+	recipients, err := secretsRecipients(runOpts.secretsRecipients, runOpts.secretsRecipientFile)
+	if err != nil {
+		return err
+	}
 	if runOpts.crashLogLines <= 0 || runOpts.crashLogBytes <= 0 || runOpts.crashLogRate <= 0 {
 		return errors.New("--crash-log-lines, --crash-log-bytes and --crash-log-rate must be positive")
 	}
@@ -367,9 +380,12 @@ func run(ctx context.Context) error {
 	// The usage collector attributes Pods to workloads from the watch cache,
 	// and crash logs are taken from the watch of Pods, so Pods are watched
 	// while they run even if no check needs them.
-	pods := schema.GroupResource{Resource: "pods"}
+	// The data of Secrets is read when the watch (metadata only) sees a
+	// new version.
+	pods, secretsGR := schema.GroupResource{Resource: "pods"}, schema.GroupResource{Resource: "secrets"}
 	include := func(gr schema.GroupResource) bool {
-		return engine.Watch(gr) || ((runOpts.usageInterval > 0 || runOpts.storeCrashLogs) && gr == pods)
+		return engine.Watch(gr) || ((runOpts.usageInterval > 0 || runOpts.storeCrashLogs) && gr == pods) ||
+			(len(recipients) > 0 && gr == secretsGR)
 	}
 	events := make(chan any, 10000)
 	meta, err := metadata.NewForConfig(config)
@@ -471,6 +487,16 @@ func run(ctx context.Context) error {
 		}
 		observePod = crashes.Observe
 	}
+	var secretData *secretdata.Collector
+	var observeSecret func(*unstructured.Unstructured)
+	if len(recipients) > 0 {
+		core, err := corev1client.NewForConfig(config)
+		if err != nil {
+			return err
+		}
+		secretData = &secretdata.Collector{Client: core, Store: st, Recipients: recipients, Log: log}
+		observeSecret = secretData.Observe
+	}
 	mon := monitor.New(monitor.Config{
 		Checks:            engine,
 		Ignore:            ignore.ignored,
@@ -493,6 +519,7 @@ func run(ctx context.Context) error {
 		ResendResolved: runOpts.resendResolved,
 		Retention:      runOpts.retention,
 		ObservePod:     observePod,
+		ObserveSecret:  observeSecret,
 		Log:            log,
 	}, st, watcher, notifier)
 
@@ -509,6 +536,9 @@ func run(ctx context.Context) error {
 	g.Go(func() error { return mon.Run(ctx, events) })
 	if crashes != nil {
 		g.Go(func() error { return crashes.Run(ctx) })
+	}
+	if secretData != nil {
+		g.Go(func() error { return secretData.Run(ctx) })
 	}
 	if runOpts.usageInterval > 0 {
 		lookup := func(namespace, name string) *unstructured.Unstructured {
@@ -779,4 +809,35 @@ func probeResponse(w http.ResponseWriter, ok bool, last time.Time) {
 		return
 	}
 	_, _ = fmt.Fprintf(w, "ok, last evaluation: %s\n", formatTime(last))
+}
+
+// secretsRecipients parses --secrets-age-recipient and
+// --secrets-age-recipients-file: age public keys (none: off).
+func secretsRecipients(keys []string, file string) ([]age.Recipient, error) {
+	var result []age.Recipient
+	for _, k := range keys {
+		if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(k)), "AGE-SECRET-KEY-") {
+			return nil, errors.New("--secrets-age-recipient: that is an identity (a private key): give its public key (age1..., age-keygen -y)")
+		}
+		r, err := age.ParseX25519Recipient(strings.TrimSpace(k))
+		if err != nil {
+			return nil, fmt.Errorf("--secrets-age-recipient: %w", err)
+		}
+		result = append(result, r)
+	}
+	if file != "" {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			return nil, fmt.Errorf("--secrets-age-recipients-file: %w", err)
+		}
+		if strings.Contains(strings.ToUpper(string(b)), "AGE-SECRET-KEY-") {
+			return nil, fmt.Errorf("--secrets-age-recipients-file %s: holds an identity (a private key): give public keys only (age-keygen -y)", file)
+		}
+		rs, err := age.ParseRecipients(bytes.NewReader(b))
+		if err != nil {
+			return nil, fmt.Errorf("--secrets-age-recipients-file %s: %w", file, err)
+		}
+		result = append(result, rs...)
+	}
+	return result, nil
 }

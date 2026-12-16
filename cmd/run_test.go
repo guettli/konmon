@@ -4,11 +4,13 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"filippo.io/age"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/guettli/konmon/internal/store"
@@ -183,4 +185,38 @@ func TestListenWebLoopbackOnly(t *testing.T) {
 	}
 	_ = ln.Close()
 	_ = web.Close()
+}
+
+func TestSecretsRecipients(t *testing.T) {
+	id, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := id.Recipient().String()
+	if r, err := secretsRecipients(nil, ""); err != nil || r != nil {
+		t.Errorf("none: %v %v", r, err)
+	}
+	if r, err := secretsRecipients([]string{pub}, ""); err != nil || len(r) != 1 {
+		t.Errorf("one: %v %v", r, err)
+	}
+	file := filepath.Join(t.TempDir(), "recipients.txt")
+	if err := os.WriteFile(file, []byte("# team\n"+pub+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := secretsRecipients([]string{pub}, file); err != nil || len(r) != 2 {
+		t.Errorf("flag and file: %v %v", r, err)
+	}
+	// A private key given by mistake: refused, without echoing it.
+	for _, bad := range []string{id.String(), "age1nonsense"} {
+		_, err := secretsRecipients([]string{bad}, "")
+		if err == nil || strings.Contains(err.Error(), id.String()) {
+			t.Errorf("%.12s...: %v", bad, err)
+		}
+	}
+	if err := os.WriteFile(file, []byte(id.String()+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := secretsRecipients(nil, file); err == nil || strings.Contains(err.Error(), id.String()) {
+		t.Errorf("identity in the file: %v", err)
+	}
 }

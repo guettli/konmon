@@ -76,6 +76,7 @@ Triage on your machine, with the config you deployed, and put the result back in
 | `--cluster-name` | none | `cluster` label on all alerts |
 | `--alert-log-lines` / `--alert-log-bytes` | `40` / `4096` | the [`logs` annotation](#alerts) of alerts about a container; `0` lines disables it |
 | `--store-crash-logs` | `false` | store the last lines (`--crash-log-lines` 100, `--crash-log-bytes` 16384) of container instances which failed, see [crash logs](#crash-logs) |
+| `--secrets-age-recipient` | | store the data of Secrets encrypted with age to this public key (repeatable; `--secrets-age-recipients-file`), see [Secrets, encrypted](#secrets-encrypted) |
 | `--listen` | `:8080` | `/healthz` (liveness), `/readyz` (startup, readiness), [`/metrics`](#monitoring-konmon) |
 
 Parameters of the checks: see [Checks](checks.md#core-checks).
@@ -124,6 +125,41 @@ with the flag Pods are watched even if no check reads them.
 Logs often contain tokens or personal data: with this flag they are in the database and its backups. It is off
 by default. The web UI of `konmon run --web-listen` shows them only with `--web-logs`; `konmon web` only on a
 loopback `--listen`.
+
+## Secrets, encrypted
+
+By default konmon stores only the metadata of Secrets: the database and its backups hold no credentials. With
+`--secrets-age-recipient age1...` (repeatable, or `--secrets-age-recipients-file` with one per line) konmon also
+stores their data, encrypted with [age](https://age-encryption.org) to these public keys, so that "which key of
+which Secret changed at 03:00?" has an answer later:
+
+```sh
+age-keygen -o konmon-secrets.key      # on your laptop; keep this file there
+age-keygen -y konmon-secrets.key      # the public key: age1...
+konmon run --secrets-age-recipient age1...
+```
+
+- The watch stays metadata-only. When it sees a new version of a Secret, konmon reads that Secret once (`get` on
+  `secrets`; the ClusterRole of deploy/ has it), encrypts its type and data, stores the ciphertext and drops the
+  plaintext. A version whose data did not change (only labels or annotations) is not stored again. Reads are rate
+  limited (20 per second). Without the permission konmon logs a warning and stores no data.
+- Not read: Helm release Secrets (`sh.helm.release.v1.*`, large, and their values often hold the secrets of other
+  Secrets) and service account token Secrets (tokens which do not expire).
+- Change detection without being able to decrypt: konmon keeps, in memory only, an HMAC of each Secret's data with
+  a random key of the running process; never a plain hash (it would allow guessing weak passwords). After a restart
+  each Secret is stored once more.
+- Each row is padded (to a power of two, at least 512 bytes), so its size tells little about the data. The row's
+  Secret (UID) and version are encrypted with the data and checked on decryption, so a row copied to another
+  Secret is detected.
+- Kept for `--retention`; the newest version of a Secret which still exists is kept longer: it is the data now.
+
+What it protects against and what not: a copy of the database (the volume, a backup, a copy on a laptop) holds only
+ciphertext. konmon run has only the public keys: neither it nor its web UI (`--web-listen`) can decrypt. Whoever has
+the identity (the private key) can read every stored version, including old values which were rotated away: keep it
+off the cluster and protect it (`age-keygen` output can itself be encrypted with a passphrase: `age -p`). Whoever
+can write the database can add or replace rows (the recipients are public): the history proves nothing against
+such an attacker. konmon's service account can read all Secrets anyway (it watches everything); with this flag it
+also does. Showing the data in `konmon web` with the identity follows in a next version.
 
 ## Monitoring konmon
 
