@@ -338,6 +338,12 @@ func TestDisruptionBudget(t *testing.T) {
 	if sel, _, ok := podSelector("services", []byte(`{"spec":{"selector":{"app":"web"}}}`)); !ok || sel != "app=web" {
 		t.Errorf("service: %q %v", sel, ok)
 	}
+	if sel, all, ok := podSelector(netpolResource, []byte(`{"spec":{"podSelector":{"matchLabels":{"role":"db"}}}}`)); !ok || all || sel != "role=db" {
+		t.Errorf("netpol: %q %v %v", sel, all, ok)
+	}
+	if sel, all, ok := podSelector(netpolResource, []byte(`{"spec":{"podSelector":{}}}`)); !ok || !all || sel != "" {
+		t.Errorf("netpol all: %q %v %v", sel, all, ok)
+	}
 	if _, _, ok := podSelector("services", []byte(`{"spec":{"type":"ExternalName","selector":{"app":"web"}}}`)); ok {
 		t.Error("ExternalName")
 	}

@@ -67,6 +67,7 @@ const helpObjects = [
     "PodDisruptionBudget",
     "Healthy of its Pods, how many are needed and how many disruptions are allowed (none marked: evictions of healthy Pods are refused, a node drain waits), why the budget cannot be computed; the Pods it selects.",
   ],
+  ["NetworkPolicy", "The Pods it selects (an empty selector: all of the namespace)."],
   ["Ingress", "Its rules with the Service and port of each, a missing one marked."],
   ["PersistentVolumeClaim, PersistentVolume", "Phase, the bound volume or claim, size; the usage chart."],
   ["ConfigMap, Secret, PVC, ServiceAccount", "Used by: the workloads which reference it."],

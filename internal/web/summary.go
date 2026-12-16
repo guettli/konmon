@@ -886,8 +886,11 @@ func disruptionBudget(resource string, data []byte) *DisruptionBudget {
 // pdbResource is the resource of PodDisruptionBudgets.
 const pdbResource = "poddisruptionbudgets.policy"
 
-// podSelector is the label selector of the Pods a Service or
-// PodDisruptionBudget selects, as /api/pods?selector= takes it; all: it
+// netpolResource is the resource of NetworkPolicies.
+const netpolResource = "networkpolicies.networking.k8s.io"
+
+// podSelector is the label selector of the Pods a Service,
+// PodDisruptionBudget or NetworkPolicy selects, as /api/pods?selector= takes it; all: it
 // selects every Pod of its namespace (an empty PDB selector); ok false:
 // it selects none, or it is another kind.
 func podSelector(resource string, data []byte) (selector string, all, ok bool) {
@@ -907,6 +910,15 @@ func podSelector(resource string, data []byte) (selector string, all, ok bool) {
 			return "", false, false
 		}
 		sel, err := metav1.LabelSelectorAsSelector(pdb.Spec.Selector)
+		if err != nil {
+			return "", false, false
+		}
+		return sel.String(), sel.Empty(), true
+	case netpolResource:
+		var np networkingv1.NetworkPolicy
+		_ = json.Unmarshal(data, &np)
+		// podSelector is required; empty: all Pods of the namespace.
+		sel, err := metav1.LabelSelectorAsSelector(&np.Spec.PodSelector)
 		if err != nil {
 			return "", false, false
 		}

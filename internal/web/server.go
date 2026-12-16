@@ -545,8 +545,8 @@ type RevisionInfo struct {
 
 type objectDetail struct {
 	Object
-	// Labels of the object; Selector: the Pods a Service or
-	// PodDisruptionBudget selects, as a label selector; "" for others.
+	// Labels of the object; Selector: the Pods a Service,
+	// PodDisruptionBudget or NetworkPolicy selects, as a label selector; "" for others.
 	Labels   map[string]string `json:"labels,omitempty"`
 	Selector string            `json:"selector,omitempty"`
 	// SelectsAll: the (empty) selector selects every Pod of the namespace.
