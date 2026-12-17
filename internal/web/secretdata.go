@@ -1,0 +1,180 @@
+package web
+
+import (
+	"bytes"
+	"encoding/base64"
+	"errors"
+	"maps"
+	"net/http"
+	"slices"
+	"time"
+	"unicode/utf8"
+
+	"filippo.io/age"
+
+	"github.com/guettli/konmon/internal/secretdata"
+)
+
+// maxSecretVersions: the newest stored versions of the data of a Secret
+// shown (each is decrypted per request).
+const maxSecretVersions = 100
+
+// SecretData is what konmon stored of the data of a Secret (konmon run
+// --secrets-age-recipient). Without identities (Decrypt false) only when:
+// the key names are encrypted too.
+type SecretData struct {
+	Decrypt bool `json:"decrypt"`
+	// Versions: newest first; with Decrypt, a version whose data equals the
+	// one before (stored again after a restart of konmon run) is left out.
+	Versions []SecretVersion `json:"versions"`
+	// Truncated: older versions are not shown.
+	Truncated bool `json:"truncated,omitempty"`
+}
+
+// SecretVersion is a stored version of the data of a Secret.
+type SecretVersion struct {
+	ResourceVersion string    `json:"resourceVersion"`
+	ObservedAt      time.Time `json:"observedAt"`
+	Type            string    `json:"type,omitempty"`
+	// Keys: the keys of the data with their size, sorted; Change says how
+	// a key differs from the version before (empty for the oldest).
+	Keys []SecretKey `json:"keys,omitempty"`
+	// Removed: the keys of the version before which are gone.
+	Removed []string `json:"removed,omitempty"`
+	// Error: why the version could not be decrypted (another key).
+	Error string `json:"error,omitempty"`
+}
+
+// SecretKey is a key of the data of a Secret, without its value.
+type SecretKey struct {
+	Name string `json:"name"`
+	Size int    `json:"size"`
+	// Binary: the value is not UTF-8 text.
+	Binary bool `json:"binary,omitempty"`
+	// Change: "added" or "changed" against the version before.
+	Change string `json:"change,omitempty"`
+}
+
+// SecretValue is the value of one key of a stored version.
+type SecretValue struct {
+	Value string `json:"value"`
+	// Base64: Value is base64, the value is not UTF-8 text.
+	Base64 bool `json:"base64,omitempty"`
+}
+
+// openError says why a version could not be decrypted, without details of
+// the ciphertext.
+func openError(err error) string {
+	var none *age.NoIdentityMatchError
+	if errors.As(err, &none) {
+		return "not encrypted for the identities of --secrets-age-identity"
+	}
+	return "cannot decrypt: " + err.Error()
+}
+
+// wipe overwrites the values of decrypted data, so they do not stay in
+// memory until it is reused.
+func wipe(p *secretdata.Plain) {
+	if p == nil {
+		return
+	}
+	for _, v := range p.Data {
+		clear(v)
+	}
+}
+
+// secretData serves the stored versions of the data of a Secret: with
+// Server.SecretIdentities their keys and how they changed, never values.
+func (s *Server) secretData(w http.ResponseWriter, r *http.Request) {
+	uid := r.PathValue("uid")
+	rows, err := s.Store.SecretDataHistory(r.Context(), uid)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	result := SecretData{Decrypt: len(s.SecretIdentities) > 0, Versions: []SecretVersion{}}
+	if len(rows) > maxSecretVersions {
+		rows, result.Truncated = rows[:maxSecretVersions], true
+	}
+	if !result.Decrypt {
+		for i := range rows {
+			result.Versions = append(result.Versions, SecretVersion{
+				ResourceVersion: rows[i].ResourceVersion, ObservedAt: rows[i].ObservedAt,
+			})
+		}
+		s.writeJSON(w, result)
+		return
+	}
+	// Oldest first, each against the one before.
+	var prev *secretdata.Plain
+	defer func() { wipe(prev) }()
+	for i := len(rows) - 1; i >= 0; i-- {
+		d := &rows[i]
+		v := SecretVersion{ResourceVersion: d.ResourceVersion, ObservedAt: d.ObservedAt}
+		p, err := secretdata.Open(d.Ciphertext, uid, d.ResourceVersion, s.SecretIdentities)
+		if err != nil {
+			v.Error = openError(err)
+			result.Versions = append(result.Versions, v)
+			continue
+		}
+		if prev != nil && prev.Type == p.Type && maps.EqualFunc(prev.Data, p.Data, bytes.Equal) {
+			wipe(p)
+			continue
+		}
+		v.Type = p.Type
+		for _, k := range slices.Sorted(maps.Keys(p.Data)) {
+			key := SecretKey{Name: k, Size: len(p.Data[k]), Binary: !utf8.Valid(p.Data[k])}
+			if prev != nil {
+				if old, ok := prev.Data[k]; !ok {
+					key.Change = "added"
+				} else if !bytes.Equal(old, p.Data[k]) {
+					key.Change = "changed"
+				}
+			}
+			v.Keys = append(v.Keys, key)
+		}
+		if prev != nil {
+			for _, k := range slices.Sorted(maps.Keys(prev.Data)) {
+				if _, ok := p.Data[k]; !ok {
+					v.Removed = append(v.Removed, k)
+				}
+			}
+		}
+		wipe(prev)
+		prev = p
+		result.Versions = append(result.Versions, v)
+	}
+	slices.Reverse(result.Versions)
+	s.writeJSON(w, result)
+}
+
+// secretValue serves the value of one key (?key=) of a stored version of
+// the data of a Secret. Only with Server.SecretIdentities.
+func (s *Server) secretValue(w http.ResponseWriter, r *http.Request) {
+	if len(s.SecretIdentities) == 0 {
+		http.Error(w, "the data of Secrets is shown only by konmon web --secrets-age-identity", http.StatusNotFound)
+		return
+	}
+	uid, rv, key := r.PathValue("uid"), r.PathValue("rv"), r.URL.Query().Get("key")
+	d, err := s.Store.SecretDataVersion(r.Context(), uid, rv)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	p, err := secretdata.Open(d.Ciphertext, uid, rv, s.SecretIdentities)
+	if err != nil {
+		http.Error(w, openError(err), http.StatusUnprocessableEntity)
+		return
+	}
+	defer wipe(p)
+	b, ok := p.Data[key]
+	if !ok {
+		http.Error(w, "no such key in this version", http.StatusNotFound)
+		return
+	}
+	v := SecretValue{Value: string(b)}
+	if !utf8.Valid(b) {
+		v = SecretValue{Value: base64.StdEncoding.EncodeToString(b), Base64: true}
+	}
+	s.writeJSON(w, v)
+}

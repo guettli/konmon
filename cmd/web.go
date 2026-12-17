@@ -7,14 +7,18 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
+	"filippo.io/age"
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
 
 	"github.com/guettli/konmon/internal/config"
+	"github.com/guettli/konmon/internal/secretdata"
 	"github.com/guettli/konmon/internal/store"
 	"github.com/guettli/konmon/internal/web"
 )
@@ -23,7 +27,9 @@ var webOpts struct {
 	listen  string
 	configs []string
 	logs    bool
-	kube    kubeFlags
+	// secretIdentities: files with age identities for the data of Secrets.
+	secretIdentities []string
+	kube             kubeFlags
 }
 
 var webCmd = &cobra.Command{
@@ -50,7 +56,15 @@ Examples:
   konmon web                       # http://127.0.0.1:8090
   konmon web --db /data/konmon.db --listen 127.0.0.1:9000
   konmon web --config ignore.yaml  # mark the findings ignore rules match
-  konmon web --logs --context prod # also show the logs of Pods`,
+  konmon web --logs --context prod # also show the logs of Pods
+  konmon web --secrets-age-identity konmon-secrets.key  # show the data of Secrets
+
+With --secrets-age-identity (only with a loopback --listen), the page of
+a Secret shows its data as konmon run stored it, encrypted
+(--secrets-age-recipient): the keys of each stored version and how they
+changed; a value is shown on a click. A file encrypted with a passphrase
+(age -p) asks for it. Give the flag once per file, e.g. the old and the
+new key after a change of the recipient.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
@@ -63,6 +77,7 @@ func init() {
 	webCmd.Flags().StringVar(&webOpts.listen, "listen", "127.0.0.1:8090", "Address to listen on. A non-loopback address serves the UI to the network without authentication.")
 	webCmd.Flags().StringArrayVar(&webOpts.configs, "config", nil, "Config file with ignore rules: the findings they match are marked ignored and hidden by default. Can be given multiple times.")
 	webCmd.Flags().BoolVar(&webOpts.logs, "logs", false, "Show the logs of Pods, read from the cluster of the kubeconfig. Only with a loopback --listen.")
+	webCmd.Flags().StringArrayVar(&webOpts.secretIdentities, "secrets-age-identity", nil, "File with age identities (private keys, plain or encrypted with a passphrase) to show the data of Secrets stored by konmon run --secrets-age-recipient. Can be given multiple times. Only with a loopback --listen.")
 	webOpts.kube.register(webCmd.Flags())
 	rootCmd.AddCommand(webCmd)
 }
@@ -109,6 +124,16 @@ func runWeb(ctx context.Context, cmd *cobra.Command) error {
 		cluster, _ := webOpts.kube.describe()
 		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "konmon web: logs of Pods from %s\n", cluster)
 	}
+	if len(webOpts.secretIdentities) > 0 {
+		if srv.AllowAnyHost {
+			_ = ln.Close()
+			return errors.New("--secrets-age-identity needs a loopback --listen: it would serve the data of Secrets to the network")
+		}
+		if srv.SecretIdentities, err = loadSecretIdentities(cmd, webOpts.secretIdentities); err != nil {
+			_ = ln.Close()
+			return err
+		}
+	}
 	hs := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "konmon web: http://%s (database %s)\n", ln.Addr(), dbPath)
 	if srv.AllowAnyHost {
@@ -127,4 +152,29 @@ func runWeb(ctx context.Context, cmd *cobra.Command) error {
 		return err
 	}
 	return nil
+}
+
+// loadSecretIdentities reads the identity files; a passphrase is read from
+// the terminal.
+func loadSecretIdentities(cmd *cobra.Command, files []string) ([]age.Identity, error) {
+	var ids []age.Identity
+	for _, file := range files {
+		passphrase := func() (string, error) {
+			fd := int(os.Stdin.Fd())
+			if !term.IsTerminal(fd) {
+				return "", fmt.Errorf("%s is encrypted with a passphrase, but the input is not a terminal", file)
+			}
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Passphrase for %s: ", file)
+			b, err := term.ReadPassword(fd)
+			_, _ = fmt.Fprintln(cmd.ErrOrStderr())
+			return string(b), err
+		}
+		got, err := secretdata.LoadIdentities(file, passphrase)
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, got...)
+	}
+	_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "konmon web: data of Secrets shown, %d age identities loaded\n", len(ids))
+	return ids, nil
 }

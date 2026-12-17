@@ -170,7 +170,22 @@ the identity (the private key) can read every stored version, including old valu
 off the cluster and protect it (`age-keygen` output can itself be encrypted with a passphrase: `age -p`). Whoever
 can write the database can add or replace rows (the recipients are public): the history proves nothing against
 such an attacker. The ClusterRole of deploy/ allows konmon to read all Secrets anyway (without the flag it chooses to
-read only their metadata); with the flag it reads their data. Showing the data in `konmon web` with the identity follows in a next version.
+read only their metadata); with the flag it reads their data.
+
+To see the data, start `konmon web` on your laptop with the identity, on a copy of the database:
+
+```sh
+konmon web --db konmon.db --secrets-age-identity konmon-secrets.key
+```
+
+The page of a Secret then shows under "Data" each stored version (newest first) with its keys, their sizes and what
+changed against the version before (keys added, changed, removed); a click on "show" decrypts and shows one value
+(binary ones as base64). Versions stored again unchanged after a restart of konmon run are left out; a version
+encrypted to another key says so. `--secrets-age-identity` can be given several times (the old and the new key
+after a change of the recipient); a file encrypted with a passphrase (`age -p`, armored or not) asks for it on the
+terminal. It works only on a loopback `--listen`, and the identity stays in the `konmon web` process: the browser
+gets the key names, and a value only on a click (`Cache-Control: no-store`). Without the flag the page shows only
+when the data changed. The data is never in the search, the YAML or the CSV of an object.
 
 ## Monitoring konmon
 

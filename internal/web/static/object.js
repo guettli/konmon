@@ -857,6 +857,7 @@ async function viewObject(args, params) {
     o.containers?.length ? [el("h2", {}, `Containers (${o.containers.length})`), containerTable(o.containers)] : null,
     o.resource === "pods" ? [el("h2", {}, "Logs"), logBox(o, params.has("logs") ? params : null)] : null,
     o.resource === "pods" ? crashLogBox(o, params.get("crash")) : null,
+    o.resource === "secrets" ? secretDataBox(o) : null,
     o.conditionsNow?.length ? [el("h2", {}, "Conditions now"), conditionsNow(o.conditionsNow)] : null,
     nodeBox ? [el("h2", {}, "Node"), nodeBox, el("h2", {}, "Drain"), drainCheck(o.name)] : null,
     podsBox,
@@ -2504,4 +2505,147 @@ function workloadCrashes(o, kind) {
     // Not shown or not readable: nothing.
     .catch(() => {});
   return box;
+}
+
+// secretDataBox: the stored versions of the data of a Secret (konmon run
+// --secrets-age-recipient), newest first: with konmon web
+// --secrets-age-identity their keys, how they changed and, on a click,
+// a value; else only when the data changed. Nothing if none is stored.
+function secretDataBox(o) {
+  const token = routing;
+  const box = el("div", {});
+  const base = `/api/objects/${encodeURIComponent(o.uid)}/secretdata`;
+  api(base)
+    .then((d) => {
+      if (token !== routing || !d.versions.length) return;
+      const more = d.truncated ? " (newest)" : "";
+      if (!d.decrypt) {
+        fill(
+          box,
+          el("h2", {}, `Data (${d.versions.length}${more} stored versions, encrypted)`),
+          el(
+            "p",
+            { class: "muted" },
+            "konmon run stored the data encrypted when it changed. To see the keys and values, start konmon web with --secrets-age-identity FILE (the private key).",
+          ),
+          localTable(
+            [
+              {
+                key: "observedAt",
+                label: "Stored",
+                value: (v) => v.observedAt,
+                cell: (v) => el("td", { title: v.observedAt }, ago(v.observedAt)),
+              },
+              { key: "resourceVersion", label: "Resource version", value: (v) => v.resourceVersion },
+            ],
+            d.versions,
+            "observedAt",
+            "desc",
+          ),
+        );
+        return;
+      }
+      // Open: the newest which could be decrypted.
+      const opened = d.versions.findIndex((v) => !v.error);
+      fill(
+        box,
+        el("h2", {}, `Data (${d.versions.length}${more} versions)`),
+        el(
+          "p",
+          { class: "muted" },
+          "Stored encrypted by konmon run when the data changed, decrypted here with your identity. Values are shown on a click only.",
+        ),
+        d.versions.map((v, i) =>
+          el(
+            "details",
+            { open: i === opened },
+            el(
+              "summary",
+              {},
+              el("span", { title: v.observedAt }, ago(v.observedAt)),
+              el("span", { class: "muted" }, ` · version ${v.resourceVersion}`),
+              " · ",
+              secretChanges(v),
+            ),
+            v.error ? el("p", { class: "error" }, v.error) : secretKeyTable(base, v),
+          ),
+        ),
+      );
+    })
+    // An older database or another error: nothing.
+    .catch(() => {});
+  return box;
+}
+
+// secretChanges: what changed in a version against the one before.
+function secretChanges(v) {
+  if (v.error) return el("span", { class: "level-WARN" }, "not decrypted");
+  const added = v.keys.filter((k) => k.change === "added").map((k) => k.name);
+  const changed = v.keys.filter((k) => k.change === "changed").map((k) => k.name);
+  const parts = [];
+  if (changed.length) parts.push(`changed: ${changed.join(", ")}`);
+  if (added.length) parts.push(`added: ${added.join(", ")}`);
+  if (v.removed?.length) parts.push(`removed: ${v.removed.join(", ")}`);
+  // The oldest, only the type changed, or the one before was not decrypted.
+  return parts.length ? parts.join(" · ") : `${v.keys.length} keys, ${v.type}`;
+}
+
+// secretKeyTable: the keys of a version with their size; a click shows a
+// value (read one by one, dropped on hide).
+function secretKeyTable(base, v) {
+  const url = (k) => `${base}/${encodeURIComponent(v.resourceVersion)}?` + new URLSearchParams({ key: k.name });
+  return el(
+    "table",
+    {},
+    el("thead", {}, el("tr", {}, el("th", {}, "Key"), el("th", {}, "Size"), el("th", {}, "Value"))),
+    el(
+      "tbody",
+      {},
+      v.keys.map((k) => {
+        const cell = el("td", {});
+        const hide = () => fill(cell, el("button", { onclick: show }, "show"));
+        async function show() {
+          fill(cell, el("span", { class: "muted" }, "decrypting…"));
+          try {
+            const r = await api(url(k));
+            fill(
+              cell,
+              el("pre", { class: "logs secret-value" }, r.value),
+              r.base64 ? el("span", { class: "muted" }, "binary, shown as base64 ") : null,
+              el(
+                "button",
+                {
+                  onclick: async (e) => {
+                    try {
+                      await navigator.clipboard.writeText(r.value);
+                      e.target.textContent = "copied";
+                    } catch {
+                      e.target.textContent = "copy failed";
+                    }
+                  },
+                },
+                "copy",
+              ),
+              el("button", { onclick: hide }, "hide"),
+            );
+          } catch (err) {
+            fill(cell, el("span", { class: "error" }, err.message), el("button", { onclick: show }, "retry"));
+          }
+        }
+        hide();
+        return el(
+          "tr",
+          {},
+          el(
+            "td",
+            {},
+            k.name,
+            k.change ? el("span", { class: k.change === "added" ? "muted" : "level-WARN" }, ` (${k.change})`) : null,
+          ),
+          el("td", {}, `${k.size} B${k.binary ? ", binary" : ""}`),
+          cell,
+        );
+      }),
+    ),
+  );
 }

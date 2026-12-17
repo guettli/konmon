@@ -210,7 +210,7 @@ async function viewHelp() {
       el(
         "p",
         {},
-        "The UI only reads: it changes nothing in the cluster or the database. The data of Secrets is never stored.",
+        "The UI only reads: it changes nothing in the cluster or the database. The data of Secrets is stored only encrypted (konmon run --secrets-age-recipient), and shown only by konmon web --secrets-age-identity.",
       ),
       s.version ? el("p", { class: "muted" }, `konmon ${s.version}`) : "",
     ),
