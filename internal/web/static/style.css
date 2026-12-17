@@ -688,6 +688,11 @@ pre.logs {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+pre.secret-value {
+  max-height: 20em;
+  overflow: auto;
+  margin: 0 0 4px;
+}
 .logbar {
   display: flex;
   align-items: center;

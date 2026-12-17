@@ -118,7 +118,7 @@ func waitRows(t *testing.T, st *store.Store, uid string, n int) []store.SecretDa
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		rows, err := st.SecretDataHistory(context.Background(), uid)
+		rows, err := st.SecretDataHistory(context.Background(), uid, 0, true)
 		if err != nil {
 			t.Fatal(err)
 		}
