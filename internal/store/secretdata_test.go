@@ -43,11 +43,11 @@ func TestSecretDataPrune(t *testing.T) {
 	}
 	// The newest version of a live Secret stays (the data now), older
 	// ones and those of a deleted Secret go.
-	live, err := s.SecretDataHistory(ctx, "live")
+	live, err := s.SecretDataHistory(ctx, "live", 0, true)
 	if err != nil || len(live) != 1 || live[0].ResourceVersion != "2" {
 		t.Errorf("live: %+v %v", live, err)
 	}
-	if gone, _ := s.SecretDataHistory(ctx, "gone"); len(gone) != 0 {
+	if gone, _ := s.SecretDataHistory(ctx, "gone", 0, true); len(gone) != 0 {
 		t.Errorf("gone: %+v", gone)
 	}
 }

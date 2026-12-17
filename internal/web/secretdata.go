@@ -21,7 +21,8 @@ const maxSecretVersions = 100
 
 // SecretData is what konmon stored of the data of a Secret (konmon run
 // --secrets-age-recipient). Without identities (Decrypt false) only when:
-// the key names are encrypted too.
+// the key names are encrypted too (they show only in the slow request log
+// of konmon web, local).
 type SecretData struct {
 	Decrypt bool `json:"decrypt"`
 	// Versions: newest first; with Decrypt, a version whose data equals the
@@ -37,8 +38,9 @@ type SecretVersion struct {
 	ObservedAt      time.Time `json:"observedAt"`
 	Type            string    `json:"type,omitempty"`
 	// Keys: the keys of the data with their size, sorted; Change says how
-	// a key differs from the version before (empty for the oldest).
-	Keys []SecretKey `json:"keys,omitempty"`
+	// a key differs from the version before (empty for the oldest shown and
+	// after one which could not be decrypted). nil if not decrypted.
+	Keys []SecretKey `json:"keys"`
 	// Removed: the keys of the version before which are gone.
 	Removed []string `json:"removed,omitempty"`
 	// Error: why the version could not be decrypted (another key).
@@ -87,12 +89,14 @@ func wipe(p *secretdata.Plain) {
 // Server.SecretIdentities their keys and how they changed, never values.
 func (s *Server) secretData(w http.ResponseWriter, r *http.Request) {
 	uid := r.PathValue("uid")
-	rows, err := s.Store.SecretDataHistory(r.Context(), uid)
+	decrypt := len(s.SecretIdentities) > 0
+	// One more: are there older ones?
+	rows, err := s.Store.SecretDataHistory(r.Context(), uid, maxSecretVersions+1, decrypt)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	result := SecretData{Decrypt: len(s.SecretIdentities) > 0, Versions: []SecretVersion{}}
+	result := SecretData{Decrypt: decrypt, Versions: []SecretVersion{}}
 	if len(rows) > maxSecretVersions {
 		rows, result.Truncated = rows[:maxSecretVersions], true
 	}
@@ -115,13 +119,16 @@ func (s *Server) secretData(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			v.Error = openError(err)
 			result.Versions = append(result.Versions, v)
+			// What changed is not known for the next one.
+			wipe(prev)
+			prev = nil
 			continue
 		}
 		if prev != nil && prev.Type == p.Type && maps.EqualFunc(prev.Data, p.Data, bytes.Equal) {
 			wipe(p)
 			continue
 		}
-		v.Type = p.Type
+		v.Type, v.Keys = p.Type, []SecretKey{}
 		for _, k := range slices.Sorted(maps.Keys(p.Data)) {
 			key := SecretKey{Name: k, Size: len(p.Data[k]), Binary: !utf8.Valid(p.Data[k])}
 			if prev != nil {

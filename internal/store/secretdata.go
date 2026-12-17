@@ -49,11 +49,15 @@ func (tx *Tx) AddSecretData(d *SecretData) (bool, error) {
 }
 
 // SecretDataHistory returns the stored versions of the data of the Secret
-// with uid, newest first. A database without the table has none.
-func (s *Store) SecretDataHistory(ctx context.Context, uid string) ([]SecretData, error) {
+// with uid, newest first, at most limit (all if 0); without ciphertext
+// (nil) unless asked for. A database without the table has none.
+func (s *Store) SecretDataHistory(ctx context.Context, uid string, limit int, ciphertext bool) ([]SecretData, error) {
+	if limit <= 0 {
+		limit = -1
+	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT uid, namespace, name, resource_version, observed_at, ciphertext FROM secret_data
-		WHERE uid = ? ORDER BY observed_at DESC, resource_version DESC`, uid)
+		SELECT uid, namespace, name, resource_version, observed_at, CASE WHEN ? THEN ciphertext END FROM secret_data
+		WHERE uid = ? ORDER BY observed_at DESC, resource_version DESC LIMIT ?`, ciphertext, uid, limit)
 	if err != nil {
 		if strings.Contains(err.Error(), "no such table") {
 			return nil, nil

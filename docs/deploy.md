@@ -181,7 +181,8 @@ konmon web --db konmon.db --secrets-age-identity konmon-secrets.key
 The page of a Secret then shows under "Data" each stored version (newest first) with its keys, their sizes and what
 changed against the version before (keys added, changed, removed); a click on "show" decrypts and shows one value
 (binary ones as base64). Versions stored again unchanged after a restart of konmon run are left out; a version
-encrypted to another key says so. `--secrets-age-identity` can be given several times (the old and the new key
+encrypted to another key says so (what changed in the version after it is then not known). The newest 100
+versions are shown. `--secrets-age-identity` can be given several times (the old and the new key
 after a change of the recipient); a file encrypted with a passphrase (`age -p`, armored or not) asks for it on the
 terminal. It works only on a loopback `--listen`, and the identity stays in the `konmon web` process: the browser
 gets the key names, and a value only on a click (`Cache-Control: no-store`). Without the flag the page shows only

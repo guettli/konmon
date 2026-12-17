@@ -2572,80 +2572,87 @@ function secretDataBox(o) {
         ),
       );
     })
-    // An older database or another error: nothing.
-    .catch(() => {});
+    .catch((err) => {
+      if (token === routing) fill(box, el("h2", {}, "Data"), el("p", { class: "error" }, err.message));
+    });
   return box;
 }
 
 // secretChanges: what changed in a version against the one before.
 function secretChanges(v) {
   if (v.error) return el("span", { class: "level-WARN" }, "not decrypted");
-  const added = v.keys.filter((k) => k.change === "added").map((k) => k.name);
-  const changed = v.keys.filter((k) => k.change === "changed").map((k) => k.name);
+  const keys = v.keys ?? [];
+  const added = keys.filter((k) => k.change === "added").map((k) => k.name);
+  const changed = keys.filter((k) => k.change === "changed").map((k) => k.name);
   const parts = [];
   if (changed.length) parts.push(`changed: ${changed.join(", ")}`);
   if (added.length) parts.push(`added: ${added.join(", ")}`);
   if (v.removed?.length) parts.push(`removed: ${v.removed.join(", ")}`);
   // The oldest, only the type changed, or the one before was not decrypted.
-  return parts.length ? parts.join(" · ") : `${v.keys.length} keys, ${v.type}`;
+  return parts.length ? parts.join(" · ") : `${keys.length} keys, ${v.type}`;
 }
 
 // secretKeyTable: the keys of a version with their size; a click shows a
 // value (read one by one, dropped on hide).
 function secretKeyTable(base, v) {
   const url = (k) => `${base}/${encodeURIComponent(v.resourceVersion)}?` + new URLSearchParams({ key: k.name });
+  if (!v.keys?.length) return el("p", { class: "muted" }, "No keys: the data is empty.");
   return el(
-    "table",
-    {},
-    el("thead", {}, el("tr", {}, el("th", {}, "Key"), el("th", {}, "Size"), el("th", {}, "Value"))),
+    "div",
+    { class: "table-wrap" },
     el(
-      "tbody",
+      "table",
       {},
-      v.keys.map((k) => {
-        const cell = el("td", {});
-        const hide = () => fill(cell, el("button", { onclick: show }, "show"));
-        async function show() {
-          fill(cell, el("span", { class: "muted" }, "decrypting…"));
-          try {
-            const r = await api(url(k));
-            fill(
-              cell,
-              el("pre", { class: "logs secret-value" }, r.value),
-              r.base64 ? el("span", { class: "muted" }, "binary, shown as base64 ") : null,
-              el(
-                "button",
-                {
-                  onclick: async (e) => {
-                    try {
-                      await navigator.clipboard.writeText(r.value);
-                      e.target.textContent = "copied";
-                    } catch {
-                      e.target.textContent = "copy failed";
-                    }
+      el("thead", {}, el("tr", {}, el("th", {}, "Key"), el("th", {}, "Size"), el("th", {}, "Value"))),
+      el(
+        "tbody",
+        {},
+        v.keys.map((k) => {
+          const cell = el("td", {});
+          const hide = () => fill(cell, el("button", { onclick: show }, "show"));
+          async function show() {
+            fill(cell, el("span", { class: "muted" }, "decrypting…"));
+            try {
+              const r = await api(url(k));
+              fill(
+                cell,
+                el("pre", { class: "logs secret-value" }, r.value),
+                r.base64 ? el("span", { class: "muted" }, "binary, shown as base64 ") : null,
+                el(
+                  "button",
+                  {
+                    onclick: async (e) => {
+                      try {
+                        await navigator.clipboard.writeText(r.value);
+                        e.target.textContent = "copied";
+                      } catch {
+                        e.target.textContent = "copy failed";
+                      }
+                    },
                   },
-                },
-                "copy",
-              ),
-              el("button", { onclick: hide }, "hide"),
-            );
-          } catch (err) {
-            fill(cell, el("span", { class: "error" }, err.message), el("button", { onclick: show }, "retry"));
+                  "copy",
+                ),
+                el("button", { onclick: hide }, "hide"),
+              );
+            } catch (err) {
+              fill(cell, el("span", { class: "error" }, err.message), el("button", { onclick: show }, "retry"));
+            }
           }
-        }
-        hide();
-        return el(
-          "tr",
-          {},
-          el(
-            "td",
+          hide();
+          return el(
+            "tr",
             {},
-            k.name,
-            k.change ? el("span", { class: k.change === "added" ? "muted" : "level-WARN" }, ` (${k.change})`) : null,
-          ),
-          el("td", {}, `${k.size} B${k.binary ? ", binary" : ""}`),
-          cell,
-        );
-      }),
+            el(
+              "td",
+              {},
+              k.name,
+              k.change ? el("span", { class: k.change === "added" ? "muted" : "level-WARN" }, ` (${k.change})`) : null,
+            ),
+            el("td", {}, `${k.size} B${k.binary ? ", binary" : ""}`),
+            cell,
+          );
+        }),
+      ),
     ),
   );
 }

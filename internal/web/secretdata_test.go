@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -43,6 +44,10 @@ func TestSecretData(t *testing.T) {
 		{"4", map[string][]byte{"password": []byte(sentinel), "tls.key": {0xff, 0x00}}, id},
 		// Another key (rotated): not decrypted.
 		{"5", map[string][]byte{"password": []byte(sentinel)}, other},
+		// The same as 4, after one not decrypted: not left out, changes not known.
+		{"6", map[string][]byte{"password": []byte(sentinel), "tls.key": {0xff, 0x00}}, id},
+		// Empty.
+		{"7", map[string][]byte{}, id},
 	}
 	ref := store.ObjectRef{
 		GVR: schema.GroupVersionResource{Version: "v1", Resource: "secrets"}, Kind: "Secret",
@@ -79,7 +84,7 @@ func TestSecretData(t *testing.T) {
 	}
 	var d SecretData
 	get(t, h, "/api/objects/uid-db/secretdata", &d)
-	if d.Decrypt || len(d.Versions) != 5 || d.Versions[0].ResourceVersion != "5" {
+	if d.Decrypt || len(d.Versions) != 7 || d.Versions[0].ResourceVersion != "7" || d.Versions[0].Keys != nil {
 		t.Errorf("without identity: %+v", d)
 	}
 	if rec := get(t, h, "/api/objects/uid-db/secretdata/2?key=password", nil); rec.Code != http.StatusNotFound {
@@ -101,12 +106,19 @@ func TestSecretData(t *testing.T) {
 	for _, v := range d.Versions {
 		rvs = append(rvs, v.ResourceVersion)
 	}
-	if !d.Decrypt || strings.Join(rvs, ",") != "5,4,2,1" {
+	if !d.Decrypt || strings.Join(rvs, ",") != "7,6,5,4,2,1" {
 		t.Fatalf("versions %v: %+v", rvs, d)
 	}
-	if d.Versions[0].Error == "" || d.Versions[0].Keys != nil {
-		t.Errorf("other key: %+v", d.Versions[0])
+	if v7 := d.Versions[0]; v7.Keys == nil || len(v7.Keys) != 0 || strings.Join(v7.Removed, ",") != "password,tls.key" {
+		t.Errorf("empty: %+v", v7)
 	}
+	if v6 := d.Versions[1]; len(v6.Keys) != 2 || v6.Keys[0].Change != "" || v6.Keys[1].Change != "" || v6.Removed != nil {
+		t.Errorf("after not decrypted: %+v", v6)
+	}
+	if d.Versions[2].Error == "" || d.Versions[2].Keys != nil {
+		t.Errorf("other key: %+v", d.Versions[2])
+	}
+	d.Versions = d.Versions[2:]
 	v4 := d.Versions[1]
 	if len(v4.Keys) != 2 || v4.Keys[0] != (SecretKey{Name: "password", Size: len(sentinel)}) ||
 		v4.Keys[1] != (SecretKey{Name: "tls.key", Size: 2, Binary: true, Change: "added"}) ||
@@ -144,5 +156,34 @@ func TestSecretData(t *testing.T) {
 	// Another Secret: nothing.
 	if rec := get(t, h, "/api/objects/uid-other/secretdata/2?key=password", nil); rec.Code != http.StatusNotFound {
 		t.Errorf("other uid: %d", rec.Code)
+	}
+}
+
+func TestSecretDataTruncated(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "konmon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	err = st.Update(ctx, func(tx *store.Tx) error {
+		for i := range maxSecretVersions + 5 {
+			if _, err := tx.AddSecretData(&store.SecretData{
+				UID: "u", Namespace: "n", Name: "s",
+				ResourceVersion: strconv.Itoa(i), ObservedAt: t0.Add(time.Duration(i) * time.Minute),
+				Ciphertext: []byte("x"),
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d SecretData
+	get(t, (&Server{Store: st}).Handler(), "/api/objects/u/secretdata", &d)
+	if !d.Truncated || len(d.Versions) != maxSecretVersions || d.Versions[0].ResourceVersion != strconv.Itoa(maxSecretVersions+4) {
+		t.Errorf("truncated %t, %d versions, newest %+v", d.Truncated, len(d.Versions), d.Versions[0])
 	}
 }

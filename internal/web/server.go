@@ -146,7 +146,12 @@ func (s *Server) timed(next http.Handler) http.Handler {
 		start := time.Now()
 		next.ServeHTTP(w, r)
 		if d := time.Since(start); d > slowRequest && strings.HasPrefix(r.URL.Path, "/api/") {
-			s.Log.Info("slow web request", "path", r.URL.Path, "query", r.URL.RawQuery, "duration", d.Round(time.Millisecond))
+			query := r.URL.RawQuery
+			// The name of a key of a Secret.
+			if strings.Contains(r.URL.Path, "/secretdata/") {
+				query = ""
+			}
+			s.Log.Info("slow web request", "path", r.URL.Path, "query", query, "duration", d.Round(time.Millisecond))
 		}
 	})
 }

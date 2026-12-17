@@ -129,7 +129,7 @@ func runWeb(ctx context.Context, cmd *cobra.Command) error {
 			_ = ln.Close()
 			return errors.New("--secrets-age-identity needs a loopback --listen: it would serve the data of Secrets to the network")
 		}
-		if srv.SecretIdentities, err = loadSecretIdentities(cmd, webOpts.secretIdentities); err != nil {
+		if srv.SecretIdentities, err = loadSecretIdentities(ctx, cmd, webOpts.secretIdentities); err != nil {
 			_ = ln.Close()
 			return err
 		}
@@ -155,8 +155,8 @@ func runWeb(ctx context.Context, cmd *cobra.Command) error {
 }
 
 // loadSecretIdentities reads the identity files; a passphrase is read from
-// the terminal.
-func loadSecretIdentities(cmd *cobra.Command, files []string) ([]age.Identity, error) {
+// the terminal (Ctrl-C ends it: ctx).
+func loadSecretIdentities(ctx context.Context, cmd *cobra.Command, files []string) ([]age.Identity, error) {
 	var ids []age.Identity
 	for _, file := range files {
 		passphrase := func() (string, error) {
@@ -164,10 +164,30 @@ func loadSecretIdentities(cmd *cobra.Command, files []string) ([]age.Identity, e
 			if !term.IsTerminal(fd) {
 				return "", fmt.Errorf("%s is encrypted with a passphrase, but the input is not a terminal", file)
 			}
+			state, err := term.GetState(fd)
+			if err != nil {
+				return "", err
+			}
 			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Passphrase for %s: ", file)
-			b, err := term.ReadPassword(fd)
-			_, _ = fmt.Fprintln(cmd.ErrOrStderr())
-			return string(b), err
+			type read struct {
+				b   []byte
+				err error
+			}
+			done := make(chan read, 1)
+			go func() {
+				b, err := term.ReadPassword(fd)
+				done <- read{b, err}
+			}()
+			select {
+			case r := <-done:
+				_, _ = fmt.Fprintln(cmd.ErrOrStderr())
+				return string(r.b), r.err
+			case <-ctx.Done():
+				// ReadPassword still waits; echo on again.
+				_ = term.Restore(fd, state)
+				_, _ = fmt.Fprintln(cmd.ErrOrStderr())
+				return "", ctx.Err()
+			}
 		}
 		got, err := secretdata.LoadIdentities(file, passphrase)
 		if err != nil {
