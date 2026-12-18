@@ -62,6 +62,7 @@ const positiveAnyResource = [
   "DataCleanable", // Longhorn: informational, not a problem
   "NoDiskPressure", // Rancher clusters: the "No" negates the Pressure suffix
   "NoMemoryPressure",
+  "NoConflict", // not a Conflict (negative suffix): False is the problem
   "Resolved", // dependency resolution succeeded (e.g. crossplane locks)
   "Responsive", // watch circuit closed / responsive
   "ValidPipeline", // crossplane composition pipeline is valid
