@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"os/signal"
 	"path"
 	"regexp"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"golang.org/x/term"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
@@ -161,7 +163,8 @@ resource types or API groups could not be listed (other than forbidden
 ones, which are printed); 3 konmon could not check (invalid flags, cluster
 not reachable, --timeout). A glob pattern does not name a check: 'konmon
 check orphaned' exits 1 on orphans (a CI gate), 'konmon check' and
-'konmon check "*"' do not.
+'konmon check "*"' do not. When the output goes to a file or a pipe,
+a line on stderr says why the exit code is 1 or 2.
 
 --repeat runs the check again and again, --while until no warning or
 critical finding matches a regular expression: 'konmon check --while StillProvisioning;
@@ -321,7 +324,7 @@ func runChecks(ctx context.Context, o *checkOptions, only []string) (*checkRun, 
 		if r, err := apihealth.Read(ctx, disc.RESTClient(), time.Now()); err == nil {
 			snap.SetAPIServerReadyz(r)
 		} else {
-			log.Warn("cannot read the readiness of the API server (/readyz)", "err", err)
+			log.Warn("cannot read the readiness of the API server (/readyz); apiserver-not-ready does not check", "err", err)
 		}
 	}
 	if engine.UsesServerVersion() {
@@ -497,7 +500,26 @@ func check(ctx context.Context, cmd *cobra.Command, only []string) error {
 	case runCtx.Err() != nil:
 		return fmt.Errorf("timeout after %s", l.timeout)
 	}
+	// Into a file or pipe the findings are not seen: say why the exit
+	// code is not 0 (stderr, not part of the output). --repeat and --while
+	// do not end with these.
+	if !isTerminal(out) {
+		switch {
+		case errors.Is(err, errFindings) && len(only) > 0:
+			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "konmon check: exit code 1: there are findings (see the output).")
+		case errors.Is(err, errFindings):
+			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "konmon check: exit code 1: there are warning or critical findings (see the output).")
+		case errors.Is(err, errIncomplete):
+			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "konmon check: exit code 2: some resource types or API groups could not be listed (see the output).")
+		}
+	}
 	return err
+}
+
+// isTerminal reports whether w is a terminal.
+func isTerminal(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	return ok && term.IsTerminal(int(f.Fd()))
 }
 
 // retryCheck calls once, and again on network errors, up to retries times
