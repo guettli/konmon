@@ -46,10 +46,14 @@ func ParseSeverity(s string) string {
 
 // Level is the label of the finding in text output: INFO, WARN or CRIT by
 // its severity, UNKNOWN for a condition whose status is Unknown (whether
-// the object is healthy is not known).
+// the object is healthy is not known), GUESS for a condition whose type
+// konmon does not know (Guessed).
 func (f *Finding) Level() string {
 	if f.Condition != "" && f.Details["status"] == "Unknown" {
 		return "UNKNOWN"
+	}
+	if f.Guessed() {
+		return "GUESS"
 	}
 	switch f.Severity {
 	case SeverityCritical:
@@ -59,6 +63,18 @@ func (f *Finding) Level() string {
 	}
 	return "INFO"
 }
+
+// Guessed reports whether the finding is a condition of a type konmon
+// does not know whether True or False is healthy for (the conditions
+// check reports it as info with details polarity=guessed): shown, but it
+// does not alert, is not escalated and does not make konmon check fail
+// (unless the check is named).
+func (f *Finding) Guessed() bool {
+	return f.Condition != "" && f.Details["polarity"] == PolarityGuessed
+}
+
+// PolarityGuessed: details["polarity"] of a Guessed finding.
+const PolarityGuessed = "guessed"
 
 // Alerts reports whether findings of this severity are sent as alerts.
 func Alerts(severity string) bool { return SeverityRank(severity) >= SeverityRank(SeverityWarning) }

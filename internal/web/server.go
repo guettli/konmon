@@ -914,7 +914,7 @@ func quietYAML(data []byte) (string, error) {
 // sortFindings orders findings like the text output: by level (CRIT
 // first), then namespace, resource, name.
 func sortFindings(fs []Finding) {
-	rank := map[string]int{"CRIT": 0, "UNKNOWN": 1, "WARN": 2, "INFO": 3}
+	rank := levelRank
 	slices.SortFunc(fs, func(a, b Finding) int {
 		return cmp.Or(cmp.Compare(rank[a.Level], rank[b.Level]), cmp.Compare(a.Namespace, b.Namespace),
 			cmp.Compare(a.Resource, b.Resource), cmp.Compare(a.Name, b.Name), cmp.Compare(a.Check, b.Check))

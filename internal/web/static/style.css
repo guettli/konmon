@@ -241,6 +241,9 @@ tr.ignored td {
 .level-UNKNOWN {
   color: var(--unknown);
 }
+.level-GUESS {
+  color: var(--muted);
+}
 .badges {
   display: inline-flex;
   gap: 10px;

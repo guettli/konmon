@@ -14,6 +14,7 @@ async function viewNamespaces(params) {
           (n.levels.CRIT || 0) * 1e9 +
           (n.levels.UNKNOWN || 0) * 1e6 +
           (n.levels.WARN || 0) * 1e3 +
+          (n.levels.GUESS || 0) * 10 +
           (n.levels.INFO || 0),
       }));
     const link = (view, params, text) => el("a", { href: hashFor(view, [], new URLSearchParams(params)) }, text);

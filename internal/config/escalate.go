@@ -76,9 +76,10 @@ func (r *EscalateRule) AfterDuration() time.Duration { return r.after }
 // Match reports whether the rule escalates the finding, open for openFor.
 // An info finding (best practice, never alerts) is escalated only by a rule
 // which names its check (no glob pattern): a rule for every finding, or
-// for a namespace, must not make best practice alert.
+// for a namespace, must not make best practice alert. A guessed condition
+// is never escalated: teach its polarity instead (konmon triage).
 func (r *EscalateRule) Match(f *checks.Finding, openFor time.Duration, now time.Time) bool {
-	if openFor < r.after {
+	if openFor < r.after || f.Guessed() {
 		return false
 	}
 	if f.Severity == checks.SeverityInfo && (r.Check != f.Check || strings.ContainsAny(r.Check, `*?[\`)) {

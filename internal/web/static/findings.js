@@ -46,7 +46,7 @@ async function viewFindings(params) {
       )
         return false;
       // CRIT also shows UNKNOWN: a condition which is not known may be critical.
-      if (minLevel !== "all" && LEVEL_RANK[f.level] > Math.max(LEVEL_RANK[minLevel] ?? 3, 1)) {
+      if (!levelShown(f.level, minLevel)) {
         hidden++;
         return false;
       }
@@ -58,7 +58,7 @@ async function viewFindings(params) {
       (f) =>
         (showIgnored || !f.ignored) &&
         (!newWithin || ref - Date.parse(f.firstSeen) <= newWithin) &&
-        (minLevel === "all" || LEVEL_RANK[f.level] <= Math.max(LEVEL_RANK[minLevel] ?? 3, 1)),
+        levelShown(f.level, minLevel),
     );
     const columns = [
       {
@@ -190,7 +190,7 @@ async function viewFindings(params) {
           minLevel,
           [
             ["all", "all"],
-            ["WARN", "WARN and above"],
+            ["WARN", "WARN, GUESS and above"],
             ["CRIT", "CRIT and UNKNOWN"],
           ],
           (v) => update({ level: v === "WARN" ? null : v }),

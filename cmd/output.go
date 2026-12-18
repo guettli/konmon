@@ -93,12 +93,18 @@ func (o *findingFilter) match(f *checks.Finding, only []string) bool {
 	return o.matchExceptSeverity(f) && !o.belowMin(f, only)
 }
 
-// belowMin reports whether --min-severity hides a finding.
+// belowMin reports whether --min-severity hides a finding. A guessed
+// condition (info) counts as warning: it is shown by default, so that its
+// polarity can be taught.
 func (o *findingFilter) belowMin(f *checks.Finding, only []string) bool {
 	if f.Check == checks.ErrorCheck || slices.Contains(only, f.Check) {
 		return false
 	}
-	return checks.SeverityRank(f.Severity) < checks.SeverityRank(checks.ParseSeverity(cmp.Or(o.minSeverity, checks.SeverityWarning)))
+	sev := f.Severity
+	if f.Guessed() {
+		sev = checks.SeverityWarning
+	}
+	return checks.SeverityRank(sev) < checks.SeverityRank(checks.ParseSeverity(cmp.Or(o.minSeverity, checks.SeverityWarning)))
 }
 
 func (o *findingFilter) matchExceptSeverity(f *checks.Finding) bool {
@@ -171,12 +177,16 @@ func groupLines(shown []shownFinding, now time.Time) (lines []shownFinding, coun
 	return lines, counts
 }
 
+// lineCounts are numbers of findings shown: alerting (warning, critical),
+// info, and of those guessed conditions.
+type lineCounts struct{ alerting, info, guessed int }
+
 // printFindingLines prints one line per finding, each with its level
-// (levelLine): INFO first, then UNKNOWN, WARN and CRIT, so the most severe
-// are last, next to the prompt; sorted within a level. With group,
-// findings of one Group are one line (groupLines). It returns the numbers
-// of findings, not lines: alerting (warning, critical) and info.
-func printFindingLines(w io.Writer, shown []shownFinding, group bool, now time.Time) (alerting, info int) {
+// (levelLine): INFO first, then GUESS, UNKNOWN, WARN and CRIT, so the
+// most severe are last, next to the prompt; sorted within a level. With
+// group, findings of one Group are one line (groupLines). It returns the
+// numbers of findings, not lines.
+func printFindingLines(w io.Writer, shown []shownFinding, group bool, now time.Time) (c lineCounts) {
 	counts := make([]int, len(shown))
 	for i := range counts {
 		counts[i] = 1
@@ -192,10 +202,13 @@ func printFindingLines(w io.Writer, shown []shownFinding, group bool, now time.T
 	}
 	rows := make([]row, 0, len(shown))
 	for i, s := range shown {
-		if checks.Alerts(s.finding.Severity) {
-			alerting += counts[i]
-		} else {
-			info += counts[i]
+		switch {
+		case checks.Alerts(s.finding.Severity):
+			c.alerting += counts[i]
+		case s.finding.Guessed():
+			c.guessed += counts[i]
+		default:
+			c.info += counts[i]
 		}
 		rows = append(rows, row{levelRank(s.finding), levelLine(s.finding, s.line)})
 	}
@@ -206,7 +219,7 @@ func printFindingLines(w io.Writer, shown []shownFinding, group bool, now time.T
 	if grouped {
 		_, _ = fmt.Fprintln(w, "Lines with \"(n objects)\" stand for several findings: --group=false lists each.")
 	}
-	return alerting, info
+	return c
 }
 
 // levelLine is the line of a finding with its level in front:
@@ -215,22 +228,28 @@ func levelLine(f *checks.Finding, line string) string {
 	return fmt.Sprintf("%-7s %s", f.Level(), strings.TrimLeft(line, " "))
 }
 
-// levelRank orders the lines: by severity, and an unknown condition before
-// the known ones of its severity.
+// levelRank orders the lines: by severity, an unknown condition before the
+// known ones of its severity, a guessed one after info.
 func levelRank(f *checks.Finding) int {
-	r := 2 * checks.SeverityRank(f.Severity)
-	if f.Level() == "UNKNOWN" {
-		r--
+	r := 4 * checks.SeverityRank(f.Severity)
+	switch f.Level() {
+	case "UNKNOWN":
+		r -= 2
+	case "GUESS":
+		r++
 	}
 	return r
 }
 
 // countText is "2 findings, 1 info finding, 5 hidden by --min-severity
 // warning": info only if there is some, hidden only if any.
-func (o *findingFilter) countText(alerting, info, hidden int) string {
-	parts := []string{plural(alerting, "finding")}
-	if info > 0 {
-		parts = append(parts, plural(info, "info finding"))
+func (o *findingFilter) countText(c lineCounts, hidden int) string {
+	parts := []string{plural(c.alerting, "finding")}
+	if c.guessed > 0 {
+		parts = append(parts, plural(c.guessed, "guessed condition"))
+	}
+	if c.info > 0 {
+		parts = append(parts, plural(c.info, "info finding"))
 	}
 	if hidden > 0 {
 		parts = append(parts, fmt.Sprintf("%d hidden by --min-severity %s", hidden, cmp.Or(o.minSeverity, checks.SeverityWarning)))

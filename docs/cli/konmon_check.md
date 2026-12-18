@@ -8,8 +8,11 @@ List all objects of the cluster once, run the checks and print the
 findings, like check-conditions does. Nothing is stored. Severities are
 like log levels: crit (critical) and warn (warning) alert in 'konmon run',
 info (best practice) never alerts and is hidden unless --min-severity info.
-Each line starts with its level: INFO, UNKNOWN (a condition whose status
-is Unknown), WARN, CRIT, in that order, so the most severe come last.
+Each line starts with its level: INFO, GUESS (a condition of a type konmon
+does not know whether True or False is healthy for: shown, never alerts,
+not counted for exit code 1 unless the check is named; 'konmon triage'
+teaches it), UNKNOWN (a condition whose status is Unknown), WARN, CRIT,
+in that order, so the most severe come last.
 
 With CHECK arguments (names, glob patterns allowed) only these checks run,
 and only the resource types they need are listed. A check which is off by

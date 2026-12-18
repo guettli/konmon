@@ -75,29 +75,42 @@ func TestPrintFindingLines(t *testing.T) {
 	d := testFinding("node-down", "critical", "", "n")
 	u := testFinding("conditions", "warning", "a", "u")
 	u.Condition, u.Details = "Ready", map[string]string{"status": "Unknown"}
+	g := testFinding("conditions", "info", "a", "g")
+	g.Condition, g.Details = "cilium.io/Odd", map[string]string{"status": "False", "polarity": checks.PolarityGuessed}
 	var buf bytes.Buffer
-	alerting, info := printFindingLines(&buf, []shownFinding{
-		{finding: &d, line: "  d"}, {finding: &c, line: "  c"}, {finding: &a, line: "  b"}, {finding: &u, line: "  u"}, {finding: &b, line: "  a"},
+	lc := printFindingLines(&buf, []shownFinding{
+		{finding: &d, line: "  d"},
+		{finding: &c, line: "  c"},
+		{finding: &a, line: "  b"},
+		{finding: &u, line: "  u"},
+		{finding: &g, line: "  g"},
+		{finding: &b, line: "  a"},
 	}, true, time.Now())
-	if alerting != 4 || info != 1 {
-		t.Errorf("counts %d %d", alerting, info)
+	if lc != (lineCounts{alerting: 4, info: 1, guessed: 1}) {
+		t.Errorf("counts %+v", lc)
 	}
-	if got, want := buf.String(), "INFO    c\nUNKNOWN u\nWARN    a\nWARN    b\nCRIT    d\n"; got != want {
+	if got, want := buf.String(), "INFO    c\nGUESS   g\nUNKNOWN u\nWARN    a\nWARN    b\nCRIT    d\n"; got != want {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
 
 	f := findingFilter{}
 	for _, c := range []struct {
-		alerting, info, hidden int
-		want                   string
+		counts lineCounts
+		hidden int
+		want   string
 	}{
-		{0, 0, 0, "0 findings"},
-		{1, 2, 0, "1 finding, 2 info findings"},
-		{2, 0, 5, "2 findings, 5 hidden by --min-severity warning"},
+		{lineCounts{}, 0, "0 findings"},
+		{lineCounts{alerting: 1, info: 2}, 0, "1 finding, 2 info findings"},
+		{lineCounts{alerting: 2}, 5, "2 findings, 5 hidden by --min-severity warning"},
+		{lineCounts{alerting: 1, guessed: 3}, 0, "1 finding, 3 guessed conditions"},
 	} {
-		if got := f.countText(c.alerting, c.info, c.hidden); got != c.want {
-			t.Errorf("countText(%d, %d, %d) = %q, want %q", c.alerting, c.info, c.hidden, got, c.want)
+		if got := f.countText(c.counts, c.hidden); got != c.want {
+			t.Errorf("countText(%+v, %d) = %q, want %q", c.counts, c.hidden, got, c.want)
 		}
+	}
+	// A guessed condition is shown by default, hidden by --min-severity critical.
+	if f.belowMin(&g, nil) || !(&findingFilter{minSeverity: "critical"}).belowMin(&g, nil) || !f.belowMin(&c, nil) {
+		t.Error("belowMin of a guessed condition")
 	}
 }
 
@@ -281,9 +294,9 @@ func TestPrintFindingLinesGroups(t *testing.T) {
 		mk("f", rel, "warning", time.Hour), // other severity: not grouped with a, b, c
 	}
 	var buf bytes.Buffer
-	alerting, info := printFindingLines(&buf, shown, true, now)
-	if alerting != 1 || info != 5 {
-		t.Errorf("counts %d %d, want the number of findings", alerting, info)
+	lc := printFindingLines(&buf, shown, true, now)
+	if lc.alerting != 1 || lc.info != 5 {
+		t.Errorf("counts %+v, want the number of findings", lc)
 	}
 	want := "INFO    app x d\nINFO    app x e\n" +
 		"INFO    helm release app/web is not managed (3 objects) (2h0m0s) [orphaned]\nWARN    app x f\n" +
@@ -292,7 +305,7 @@ func TestPrintFindingLinesGroups(t *testing.T) {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
 	buf.Reset()
-	if _, info := printFindingLines(&buf, shown, false, now); info != 5 || strings.Contains(buf.String(), "objects)") {
+	if lc := printFindingLines(&buf, shown, false, now); lc.info != 5 || strings.Contains(buf.String(), "objects)") {
 		t.Errorf("--group=false must list each finding:\n%s", buf.String())
 	}
 	first := now.Add(-3 * time.Hour)

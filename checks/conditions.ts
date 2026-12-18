@@ -1,4 +1,4 @@
-// Reports unhealthy entries of status.conditions; a failed Job of a CronJob (and its Pod) only until a newer run succeeded.
+// Reports unhealthy entries of status.conditions; a failed Job of a CronJob (and its Pod) only until a newer run succeeded; a type whose polarity konmon does not know is info with details.polarity=guessed (level GUESS: shown, never alerts).
 //
 // Ported from check-conditions (github.com/guettli/check-conditions). The
 // hard part of a generic condition check is polarity: for most condition
@@ -7,7 +7,7 @@
 // collect that knowledge. If a condition is reported wrongly, teach konmon
 // in the "conditions" section of the config file (param "rules"), add it
 // here, or override this check with your own file of the same name.
-import { defineCheck, parseTime, Condition, KubeObject } from "konmon";
+import { defineCheck, parseTime, Condition, Finding, KubeObject } from "konmon";
 
 // Condition types which can be True or False, and both values are fine.
 const typesToSkip = [
@@ -307,6 +307,9 @@ interface Row {
   reason: string;
   message: string;
   since?: Date;
+  // guessed: konmon does not know whether True or False is healthy for
+  // the type (no table, suffix, group rule or config rule decided).
+  guessed: boolean;
 }
 
 function hasRestarts(pod: KubeObject): boolean {
@@ -399,17 +402,23 @@ export default defineCheck({
       const status = typeof c.status === "string" ? c.status : "";
       const healthy = taught(ctx.params.rules, fullResource, type);
       if (healthy === "skip" || healthy === status) continue;
+      let guessed = false;
       if (healthy === undefined) {
         if (typesToSkip.includes(type)) continue;
-        if (status === "True" && positive(resource, ctx.resource.group, type)) continue;
-        if (status === "False" && negative(resource, type)) continue;
+        const isPositive = positive(resource, ctx.resource.group, type);
+        const isNegative = negative(resource, type);
+        if (status === "True" && isPositive) continue;
+        if (status === "False" && isNegative) continue;
+        // Only True or False: Unknown keeps its own level (UNKNOWN), and
+        // another status (liqo: Error, Running) is no polarity to guess.
+        guessed = !isPositive && !isNegative && (status === "True" || status === "False");
       }
       const reason = typeof c.reason === "string" ? c.reason : "";
       const message = typeof c.message === "string" ? c.message : "";
       const line = `${resource} ${type}=${status} ${reason} ${JSON.stringify(message)}`;
       if (ignore.some((r) => r.test(line))) continue;
       if (done(type, status, reason)) continue;
-      rows.push({ type, status, reason, message, since: parseTime(c.lastTransitionTime) });
+      rows.push({ type, status, reason, message, since: parseTime(c.lastTransitionTime), guessed });
     }
 
     // A Pod which starts for the first time is expected to be not ready.
@@ -448,6 +457,8 @@ export default defineCheck({
         continue;
       }
       g.types.push(r.type);
+      // Guessed only if all its types are.
+      g.row.guessed &&= r.guessed;
       if (r.since && (!g.row.since || r.since < g.row.since)) g.row.since = r.since;
     }
 
@@ -468,13 +479,19 @@ export default defineCheck({
         const available = obj.status?.availableReplicas ?? 0;
         message += ` available ${available}/${desired}`;
       }
-      return {
+      const finding: Finding = {
         key,
         condition,
         message,
         since: row.since,
         details: { status: row.status, reason: row.reason, message: row.message },
       };
+      // A guess is shown (level GUESS) but does not alert: info.
+      if (row.guessed) {
+        finding.severity = "info";
+        finding.details = { ...finding.details, polarity: "guessed" };
+      }
+      return finding;
     });
   },
 });

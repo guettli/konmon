@@ -75,3 +75,21 @@ func TestEscalateErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestEscalateGuessed(t *testing.T) {
+	cfg, err := Parse([]byte("escalate:\n  - check: conditions\n    after: 1m\n    severity: warning\n"), "konmon.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	guessed := &checks.Finding{
+		Check: "conditions", Severity: "info", Condition: "Frobnicated",
+		Details: map[string]string{"status": "False", "polarity": checks.PolarityGuessed},
+	}
+	if sev, r := cfg.Escalated(guessed, time.Hour, time.Now()); sev != "info" || r != nil {
+		t.Errorf("guessed escalated to %s", sev)
+	}
+	known := &checks.Finding{Check: "conditions", Severity: "info", Condition: "Frobnicated", Details: map[string]string{"status": "False"}}
+	if sev, _ := cfg.Escalated(known, time.Hour, time.Now()); sev != "warning" {
+		t.Errorf("info not escalated: %s", sev)
+	}
+}

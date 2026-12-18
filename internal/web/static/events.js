@@ -33,8 +33,7 @@ async function viewEvents(params) {
     const hidden = new Set((p.get("hide") || "").split(",").filter(Boolean));
     const update = (u) => setParams(u, render);
     // Findings below the level are left out, like on the findings page.
-    const levelOK = (e) =>
-      !e.level || minLevel === "all" || LEVEL_RANK[e.level] <= Math.max(LEVEL_RANK[minLevel] ?? 3, 1);
+    const levelOK = (e) => !e.level || levelShown(e.level, minLevel);
     const rows = data.events
       .filter(
         (e) =>
@@ -185,7 +184,7 @@ async function viewEvents(params) {
             minLevel,
             [
               ["all", "all"],
-              ["WARN", "WARN and above"],
+              ["WARN", "WARN, GUESS and above"],
               ["CRIT", "CRIT and UNKNOWN"],
             ],
             (v) => update({ level: v === "WARN" ? null : v }),
