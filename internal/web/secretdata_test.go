@@ -1,9 +1,18 @@
 package web
 
 import (
+	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"math/big"
 	"net/http"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -120,8 +129,8 @@ func TestSecretData(t *testing.T) {
 	}
 	d.Versions = d.Versions[2:]
 	v4 := d.Versions[1]
-	if len(v4.Keys) != 2 || v4.Keys[0] != (SecretKey{Name: "password", Size: len(sentinel)}) ||
-		v4.Keys[1] != (SecretKey{Name: "tls.key", Size: 2, Binary: true, Change: "added"}) ||
+	if len(v4.Keys) != 2 || !reflect.DeepEqual(v4.Keys[0], SecretKey{Name: "password", Size: len(sentinel)}) ||
+		!reflect.DeepEqual(v4.Keys[1], SecretKey{Name: "tls.key", Size: 2, Binary: true, Change: "added"}) ||
 		strings.Join(v4.Removed, ",") != "user" {
 		t.Errorf("version 4: %+v", v4)
 	}
@@ -185,5 +194,116 @@ func TestSecretDataTruncated(t *testing.T) {
 	get(t, (&Server{Store: st}).Handler(), "/api/objects/u/secretdata", &d)
 	if !d.Truncated || len(d.Versions) != maxSecretVersions || d.Versions[0].ResourceVersion != strconv.Itoa(maxSecretVersions+4) {
 		t.Errorf("truncated %t, %d versions, newest %+v", d.Truncated, len(d.Versions), d.Versions[0])
+	}
+}
+
+func TestDescribeSecretKey(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "shop.example.com"},
+		NotBefore: t0, NotAfter: t0.Add(90 * 24 * time.Hour), DNSNames: []string{"shop.example.com"},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	crt := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	pkcs8, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8})
+
+	k := SecretKey{Name: "tls.crt"}
+	describe(&k, crt)
+	if len(k.Certs) != 1 || k.Certs[0].Subject != "CN=shop.example.com" || !k.Certs[0].NotAfter.Equal(tmpl.NotAfter) ||
+		k.Certs[0].DNSNames[0] != "shop.example.com" || k.PrivateKey != "" {
+		t.Errorf("tls.crt: %+v", k)
+	}
+	k = SecretKey{Name: "tls.key"}
+	describe(&k, keyPEM)
+	if k.Certs != nil || k.PrivateKey != "PRIVATE KEY" {
+		t.Errorf("tls.key: %+v", k)
+	}
+	// Combined: both.
+	k = SecretKey{Name: "tls-combined.pem"}
+	describe(&k, append(append([]byte{}, keyPEM...), crt...))
+	if len(k.Certs) != 1 || k.PrivateKey != "PRIVATE KEY" {
+		t.Errorf("combined: %+v", k)
+	}
+	k = SecretKey{Name: ".dockerconfigjson"}
+	describe(&k, []byte(`{"auths":{"ghcr.io":{"auth":"c2VjcmV0"},"docker.io":{"auth":"c2VjcmV0"}}}`))
+	if strings.Join(k.Registries, ",") != "docker.io,ghcr.io" {
+		t.Errorf("dockerconfigjson: %+v", k)
+	}
+	k = SecretKey{Name: ".dockercfg"}
+	describe(&k, []byte(`{"quay.io":{"auth":"c2VjcmV0"}}`))
+	if strings.Join(k.Registries, ",") != "quay.io" {
+		t.Errorf("dockercfg: %+v", k)
+	}
+	// Credentials in the names: left out.
+	k = SecretKey{Name: ".dockerconfigjson"}
+	userinfo := "https://user" + ":" + "x@ghcr.io"
+	describe(&k, []byte(`{"auths":{"`+userinfo+`":{},"https://index.docker.io/v1/":{},"tokenvalue123":{},"admin:123456":{},"localhost:5000":{}}}`))
+	if strings.Join(k.Registries, ",") != "index.docker.io/v1/,localhost:5000" {
+		t.Errorf("credentials in names: %+v", k)
+	}
+	// A CA bundle: the first 5, the others counted.
+	bundle := bytes.Repeat(crt, 7)
+	k = SecretKey{Name: "ca.crt"}
+	describe(&k, bundle)
+	if len(k.Certs) != 5 || k.MoreCerts != 2 || !k.MoreExpire.Equal(tmpl.NotAfter) {
+		t.Errorf("bundle: %d certs, %d more, %v", len(k.Certs), k.MoreCerts, k.MoreExpire)
+	}
+	k = SecretKey{Name: "password"}
+	describe(&k, []byte("hunter2"))
+	if !reflect.DeepEqual(k, SecretKey{Name: "password"}) {
+		t.Errorf("password: %+v", k)
+	}
+}
+
+func TestSecretDataDescribedOnce(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "konmon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	id, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := []byte(`{"auths":{"ghcr.io":{}}}`)
+	err = st.Update(ctx, func(tx *store.Tx) error {
+		for i, pw := range []string{"a", "b"} {
+			rv := strconv.Itoa(i + 1)
+			sealed, err := secretdata.Seal(&secretdata.Plain{
+				UID: "u", ResourceVersion: rv,
+				Data: map[string][]byte{".dockerconfigjson": cfg, "pw": []byte(pw)},
+			}, []age.Recipient{id.Recipient()})
+			if err != nil {
+				return err
+			}
+			if _, err := tx.AddSecretData(&store.SecretData{
+				UID: "u", Namespace: "n", Name: "s", ResourceVersion: rv,
+				ObservedAt: t0.Add(time.Duration(i) * time.Minute), Ciphertext: sealed,
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d SecretData
+	get(t, (&Server{Store: st, SecretIdentities: []age.Identity{id}}).Handler(), "/api/objects/u/secretdata", &d)
+	for _, v := range d.Versions {
+		if len(v.Keys) != 2 || strings.Join(v.Keys[0].Registries, ",") != "ghcr.io" {
+			t.Errorf("version %s: %+v", v.ResourceVersion, v.Keys)
+		}
 	}
 }
