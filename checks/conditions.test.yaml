@@ -656,3 +656,26 @@ cases:
         conditions: [{type: Denied, status: "True", reason: AdminDenied}]
     expect:
       - {condition: Denied}
+
+  - name: Cilium LB IP pools carry their counts as Unknown conditions
+    resource: ciliumloadbalancerippools.cilium.io
+    object:
+      metadata: {name: mgmt-lb-pool}
+      status:
+        conditions:
+          - {type: cilium.io/IPsTotal, status: "Unknown", reason: noreason, message: "3"}
+          - {type: cilium.io/IPsAvailable, status: "Unknown", reason: noreason, message: "2"}
+          - {type: cilium.io/IPsUsed, status: "Unknown", reason: noreason, message: "1"}
+          - {type: cilium.io/PoolConflict, status: "False", reason: resolved, message: ""}
+    expect: []
+
+  - name: Cilium LB IP pool with a conflict is reported
+    resource: ciliumloadbalancerippools.cilium.io
+    object:
+      metadata: {name: mgmt-lb-pool}
+      status:
+        conditions:
+          - {type: cilium.io/IPsTotal, status: "Unknown", reason: noreason, message: "3"}
+          - {type: cilium.io/PoolConflict, status: "True", reason: cidr_overlap, message: "Pool overlaps with CIDR of other-pool"}
+    expect:
+      - {condition: cilium.io/PoolConflict, message: 'Condition cilium.io/PoolConflict=True cidr_overlap "Pool overlaps with CIDR of other-pool"'}
