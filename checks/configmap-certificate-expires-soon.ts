@@ -69,7 +69,7 @@ export default defineCheck({
         earlier = ctx
           .list("namespaces")
           .map((ns: KubeObject) => ns.metadata.name as string)
-          .filter((ns) => namespaceOrder(ns, cm.metadata.namespace) < 0 && ctx.coversNamespace(ns))
+          .filter((ns) => namespaceOrder(ns, cm.metadata.namespace ?? "") < 0 && ctx.coversNamespace(ns))
           .sort(namespaceOrder);
       }
       return earlier.some((ns) => ctx.get("configmaps", ns, cm.metadata.name)?.[field]?.[key] === value);
