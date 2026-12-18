@@ -23,7 +23,8 @@ resource types or API groups could not be listed (other than forbidden
 ones, which are printed); 3 konmon could not check (invalid flags, cluster
 not reachable, --timeout). A glob pattern does not name a check: 'konmon
 check orphaned' exits 1 on orphans (a CI gate), 'konmon check' and
-'konmon check "*"' do not.
+'konmon check "*"' do not. When the output goes to a file or a pipe,
+a line on stderr says why the exit code is 1 or 2.
 
 --repeat runs the check again and again, --while until no warning or
 critical finding matches a regular expression: 'konmon check --while StillProvisioning;
