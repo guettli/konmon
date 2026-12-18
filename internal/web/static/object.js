@@ -2699,6 +2699,14 @@ function secretKeyInfo(k) {
       ),
     );
   });
+  if (k.moreCerts)
+    lines.push(
+      el(
+        "div",
+        { class: "secret-info" },
+        `and ${k.moreCerts} more certificates, the first of them expires ${k.moreExpire.slice(0, 10)} (${ago(k.moreExpire)})`,
+      ),
+    );
   if (k.privateKey) lines.push(el("div", { class: "secret-info" }, k.privateKey.toLowerCase()));
   if (k.registries?.length) lines.push(el("div", { class: "secret-info" }, `registries: ${k.registries.join(", ")}`));
   return lines;

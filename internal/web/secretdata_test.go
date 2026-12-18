@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -243,9 +244,66 @@ func TestDescribeSecretKey(t *testing.T) {
 	if strings.Join(k.Registries, ",") != "quay.io" {
 		t.Errorf("dockercfg: %+v", k)
 	}
+	// Credentials in the names: left out.
+	k = SecretKey{Name: ".dockerconfigjson"}
+	userinfo := "https://user" + ":" + "x@ghcr.io"
+	describe(&k, []byte(`{"auths":{"`+userinfo+`":{},"https://index.docker.io/v1/":{},"tokenvalue123":{},"localhost:5000":{}}}`))
+	if strings.Join(k.Registries, ",") != "index.docker.io/v1/,localhost:5000" {
+		t.Errorf("credentials in names: %+v", k)
+	}
+	// A CA bundle: the first 5, the others counted.
+	bundle := bytes.Repeat(crt, 7)
+	k = SecretKey{Name: "ca.crt"}
+	describe(&k, bundle)
+	if len(k.Certs) != 5 || k.MoreCerts != 2 || !k.MoreExpire.Equal(tmpl.NotAfter) {
+		t.Errorf("bundle: %d certs, %d more, %v", len(k.Certs), k.MoreCerts, k.MoreExpire)
+	}
 	k = SecretKey{Name: "password"}
 	describe(&k, []byte("hunter2"))
 	if !reflect.DeepEqual(k, SecretKey{Name: "password"}) {
 		t.Errorf("password: %+v", k)
+	}
+}
+
+func TestSecretDataDescribedOnce(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "konmon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	id, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := []byte(`{"auths":{"ghcr.io":{}}}`)
+	err = st.Update(ctx, func(tx *store.Tx) error {
+		for i, pw := range []string{"a", "b"} {
+			rv := strconv.Itoa(i + 1)
+			sealed, err := secretdata.Seal(&secretdata.Plain{
+				UID: "u", ResourceVersion: rv,
+				Data: map[string][]byte{".dockerconfigjson": cfg, "pw": []byte(pw)},
+			}, []age.Recipient{id.Recipient()})
+			if err != nil {
+				return err
+			}
+			if _, err := tx.AddSecretData(&store.SecretData{
+				UID: "u", Namespace: "n", Name: "s", ResourceVersion: rv,
+				ObservedAt: t0.Add(time.Duration(i) * time.Minute), Ciphertext: sealed,
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d SecretData
+	get(t, (&Server{Store: st, SecretIdentities: []age.Identity{id}}).Handler(), "/api/objects/u/secretdata", &d)
+	for _, v := range d.Versions {
+		if len(v.Keys) != 2 || strings.Join(v.Keys[0].Registries, ",") != "ghcr.io" {
+			t.Errorf("version %s: %+v", v.ResourceVersion, v.Keys)
+		}
 	}
 }

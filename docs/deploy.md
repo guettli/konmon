@@ -181,8 +181,8 @@ konmon web --db konmon.db --secrets-age-identity konmon-secrets.key
 The page of a Secret then shows under "Data" each stored version (newest first) with its keys, their sizes and what
 changed against the version before (keys added, changed, removed); a click on "show" decrypts and shows one value
 (binary ones as base64). Without a click it shows what can be read from a value without showing it: the
-certificates in it (subject, issuer, DNS names, expiry; expired and expiring within 30 days marked), the type of a PEM
-private key, and the registries of a docker config (`.dockerconfigjson`, `.dockercfg`). Versions stored again unchanged after a restart of konmon run are left out; a version
+certificates in it (subject, issuer, DNS names, expiry; expired and expiring within 30 days marked; of a bundle the first 5 and the earliest expiry of the others), the type of a PEM
+private key, and the registries of a docker config (`.dockerconfigjson`, `.dockercfg`; host names only, an entry with anything else in its name is left out). Versions stored again unchanged after a restart of konmon run are left out; a version
 encrypted to another key says so (what changed in the version after it is then not known). The newest 100
 versions are shown. `--secrets-age-identity` can be given several times (the old and the new key
 after a change of the recipient); a file encrypted with a passphrase (`age -p`, armored or not) asks for it on the
