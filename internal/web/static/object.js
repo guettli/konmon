@@ -2682,9 +2682,13 @@ function secretKeyTable(base, v) {
 // certificates (subject, issuer, expiry), the type of a private key, the
 // registries of a docker config.
 function secretKeyInfo(k) {
-  const lines = (k.certs ?? []).map((c) => {
-    const left = new Date(c.notAfter) - Date.now();
+  // expiry: "expires DATE (in …)", marked when expired or within 30 days.
+  const expiry = (t, title) => {
+    const left = new Date(t) - Date.now();
     const cls = left < 0 ? "level-CRIT" : left < 30 * 86400e3 ? "level-WARN" : "muted";
+    return el("span", { class: cls, title }, `${left < 0 ? "expired" : "expires"} ${t.slice(0, 10)} (${ago(t)})`);
+  };
+  const lines = (k.certs ?? []).map((c) => {
     return el(
       "div",
       { class: "secret-info" },
@@ -2692,11 +2696,7 @@ function secretKeyInfo(k) {
       c.issuer && c.issuer !== c.subject ? `, issued by ${c.issuer}` : c.issuer ? ", self-signed" : "",
       c.dnsNames?.length ? `, for ${c.dnsNames.join(", ")}` : "",
       " · ",
-      el(
-        "span",
-        { class: cls, title: `valid ${c.notBefore} to ${c.notAfter}` },
-        `${left < 0 ? "expired" : "expires"} ${c.notAfter.slice(0, 10)} (${ago(c.notAfter)})`,
-      ),
+      expiry(c.notAfter, `valid ${c.notBefore} to ${c.notAfter}`),
     );
   });
   if (k.moreCerts)
@@ -2704,7 +2704,8 @@ function secretKeyInfo(k) {
       el(
         "div",
         { class: "secret-info" },
-        `and ${k.moreCerts} more certificates, the first of them expires ${k.moreExpire.slice(0, 10)} (${ago(k.moreExpire)})`,
+        `and ${k.moreCerts} more ${k.moreCerts === 1 ? "certificate" : "certificates"}, the earliest `,
+        expiry(k.moreExpire),
       ),
     );
   if (k.privateKey) lines.push(el("div", { class: "secret-info" }, k.privateKey.toLowerCase()));

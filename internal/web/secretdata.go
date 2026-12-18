@@ -146,9 +146,11 @@ func registries(entries map[string]json.RawMessage) []string {
 		for _, scheme := range []string{"https://", "http://"} {
 			host = strings.TrimPrefix(host, scheme)
 		}
-		// A host name has a dot or a port (or is localhost): a token has not.
+		// A host name has a dot (or is localhost): a token or user:password
+		// has not.
 		hostname, _, _ := strings.Cut(host, "/")
-		if !registryHost.MatchString(host) || (!strings.ContainsAny(hostname, ".:") && hostname != "localhost") {
+		hostname, _, _ = strings.Cut(hostname, ":")
+		if !registryHost.MatchString(host) || (!strings.Contains(hostname, ".") && hostname != "localhost") {
 			continue
 		}
 		result = append(result, host)

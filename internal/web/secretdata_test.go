@@ -247,7 +247,7 @@ func TestDescribeSecretKey(t *testing.T) {
 	// Credentials in the names: left out.
 	k = SecretKey{Name: ".dockerconfigjson"}
 	userinfo := "https://user" + ":" + "x@ghcr.io"
-	describe(&k, []byte(`{"auths":{"`+userinfo+`":{},"https://index.docker.io/v1/":{},"tokenvalue123":{},"localhost:5000":{}}}`))
+	describe(&k, []byte(`{"auths":{"`+userinfo+`":{},"https://index.docker.io/v1/":{},"tokenvalue123":{},"admin:123456":{},"localhost:5000":{}}}`))
 	if strings.Join(k.Registries, ",") != "index.docker.io/v1/,localhost:5000" {
 		t.Errorf("credentials in names: %+v", k)
 	}
