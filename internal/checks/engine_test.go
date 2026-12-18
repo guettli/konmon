@@ -480,6 +480,32 @@ func TestLoadParamsGlob(t *testing.T) {
 			t.Errorf("%v: got error %v, want %q", tc.params, err, tc.err)
 		}
 	}
+	// A pattern and a literal name which set different params of one check.
+	e, err = Load(core.Sources, nil, Options{Params: P{"*-expires-soon": {"warningDays": "21"}, "ca-bundle-expires-soon": {"criticalDays": "2"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range e.Checks() {
+		if d.Name == "ca-bundle-expires-soon" && (d.Params["warningDays"] != float64(21) || d.Params["criticalDays"] != float64(2)) {
+			t.Errorf("ca-bundle-expires-soon params: %v", d.Params)
+		}
+	}
+	// A pattern which matches only disabled checks is no error.
+	if _, err := Load(core.Sources, nil, Options{Disabled: []string{"ca-bundle-*"}, Params: P{"ca-bundle-*": {"warningDays": "21"}}}); err != nil {
+		t.Errorf("pattern of a disabled check: %v", err)
+	}
+	// A user check which replaces a core check without the param: the
+	// pattern skips it.
+	mine := `export default { name: "ca-bundle-expires-soon", match: { resources: ["pods"] }, check() {} };`
+	e, err = Load(core.Sources, []Source{{Path: "mine.js", Code: mine}}, Options{Params: P{"*-expires-soon": {"warningDays": "21"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range e.Checks() {
+		if d.Name == "ca-bundle-expires-soon" && len(d.Params) != 0 {
+			t.Errorf("user check got params: %v", d.Params)
+		}
+	}
 	// Two patterns with the same value do not conflict.
 	if _, err := Load(core.Sources, nil, Options{Params: P{"*-expires-soon": {"warningDays": "1"}, "*certificate*": {"warningDays": "1"}}}); err != nil {
 		t.Error(err)
@@ -526,7 +552,7 @@ func TestWatchAndStore(t *testing.T) {
 	}{
 		{"pods", true, true},
 		{"secrets", true, true},                         // metadata, matched by secret-credential-expires-soon
-		{"configmaps", true, true},                      // matched by configmap-certificate-expires-soon
+		{"configmaps", true, false},                     // matched by configmap-certificate-expires-soon with store: false
 		{"endpointslices.discovery.k8s.io", true, true}, // conditions matches "*"
 		{"cronjobs.batch", true, true},
 		{"events", false, false},

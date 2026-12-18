@@ -158,7 +158,9 @@ const expiryDay = 24 * 3600 * 1000;
 export function expirySeverity(notBefore, notAfter, now, t) {
   const left = notAfter.getTime() - now.getTime();
   if (left <= 0) return "critical";
-  const life = notBefore ? notAfter.getTime() - notBefore.getTime() : 0;
+  // Not valid yet (clock skew, a renewal issued ahead): the share of the
+  // lifetime means nothing, only the days count.
+  const life = notBefore && notBefore.getTime() <= now.getTime() ? notAfter.getTime() - notBefore.getTime() : 0;
   const elapsed = life > 0 ? (100 * (now.getTime() - notBefore.getTime())) / life : 100;
   if (elapsed >= t.criticalPercent && left <= t.criticalDays * expiryDay) return "critical";
   if (elapsed >= t.warningPercent && left <= t.warningDays * expiryDay) return "warning";

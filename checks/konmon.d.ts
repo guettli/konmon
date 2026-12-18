@@ -345,6 +345,13 @@ declare module "konmon" {
     category?: "health" | "hygiene";
     /** false: the check is off by default and runs only with --enable-check. */
     enabled?: boolean;
+    /**
+     * false: the objects the check matches are checked from memory, but not
+     * stored in the database on its account (no revisions, not in the web
+     * UI unless another check stores them). For types which are large or
+     * change often, like ConfigMaps. Default: true.
+     */
+    store?: boolean;
     match: {
       /**
        * "*", "pods", "deployments.apps", "ingresses.networking.k8s.io", ...
@@ -408,7 +415,8 @@ declare module "konmon" {
    * likewise with warningPercent and warningDays. Both conditions must hold:
    * the percentage makes short-lived credentials which are renewed on time
    * quiet, the days keep a 10-year CA quiet for years. Without notBefore
-   * (or with an empty lifetime) only the days count.
+   * (or with an empty lifetime, or before notBefore) only the
+   * days count.
    */
   export function expirySeverity(
     notBefore: Date | null | undefined,

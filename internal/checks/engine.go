@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"path"
 	"runtime"
 	"slices"
@@ -189,10 +190,11 @@ func (e *Engine) matches(d *Definition, gr schema.GroupResource) bool {
 }
 
 // Store reports whether objects of a type are checked, and so worth keeping
-// in the database. Types which are only read by checks stay in memory.
+// in the database. Types which are only read by checks, or matched only by
+// checks with store: false, stay in memory.
 func (e *Engine) Store(gr schema.GroupResource) bool {
 	for _, d := range e.defs {
-		if e.matches(d, gr) {
+		if d.StoreObjects && e.matches(d, gr) {
 			return true
 		}
 	}
@@ -477,7 +479,9 @@ func resolveParams(order []string, byName map[string]*Definition, params map[str
 	sort.Strings(patterns)
 	fromPattern := map[[2]string]string{} // check, param → pattern
 	for _, p := range patterns {
-		for param, value := range params[p] {
+		names := slices.Sorted(maps.Keys(params[p]))
+		for _, param := range names {
+			value := params[p][param]
 			matched := false
 			for _, name := range order {
 				if ok, _ := path.Match(p, name); !ok {

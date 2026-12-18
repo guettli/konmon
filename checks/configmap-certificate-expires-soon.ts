@@ -7,7 +7,11 @@
 // while one of them expires. The same certificate in several keys is
 // reported once. A ConfigMap which is copied into many namespaces
 // (kube-root-ca.crt, trust-manager targets) is reported once: in
-// kube-system if it is there, else in the first namespace by name.
+// kube-system if it is there, else in the first namespace by name. Note: a
+// trust store which mixes public CAs with a private one (trust-manager with
+// useDefaultCAs) counts as long as its longest-living CA: the private CA
+// expiring is not reported. ConfigMaps are checked from memory and not
+// stored in konmon's database (store: false).
 //
 // The thresholds are the same in all *-expires-soon checks
 // (expirySeverity): warning once 75% of the lifetime (notBefore to
@@ -41,39 +45,48 @@ function relevant(certs: readonly Certificate[], now: Date): Certificate | undef
 function mayHoldCertificate(field: "data" | "binaryData", value: string): boolean {
   if (field === "data") return value.includes("-----BEGIN CERTIFICATE-----");
   // base64 of PEM ("-----BEGIN CERTIFICATE") or of DER (a SEQUENCE).
-  return value.startsWith("LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS") || value.startsWith("MII");
-}
-
-// namespaceOrder sorts kube-system first, then by name.
-function namespaceOrder(a: string, b: string): number {
-  if (a === b) return 0;
-  if (a === "kube-system") return -1;
-  if (b === "kube-system") return 1;
-  return a < b ? -1 : 1;
+  return value.startsWith("LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS") || value.startsWith("MI");
 }
 
 export default defineCheck({
   name: "configmap-certificate-expires-soon",
   match: { resources: ["configmaps"] },
   reads: ["namespaces"],
+  // ConfigMaps are checked from memory, not stored: many are large
+  // (dashboards, Helm charts) or change every few seconds (status and
+  // leader-election ConfigMaps), and some hold credentials.
+  store: false,
+  // Certificates expire in days: parsing them every evaluation would cost
+  // CPU for nothing.
+  intervalSeconds: 600,
   params: { warningPercent: 75, warningDays: 30, criticalPercent: 85, criticalDays: 7 },
   check(cm, ctx) {
     if (cm.metadata.deletionTimestamp) return [];
+    const own = cm.metadata.namespace ?? "";
+    const name = cm.metadata.name;
+    let others: string[] | undefined;
+    // isCopy reports whether the ConfigMap of the same name in namespace ns
+    // has the same value: it reports the certificate.
+    const isCopy = (ns: string, field: string, key: string, value: string): boolean => {
+      if (!ctx.coversNamespace(ns)) return false;
+      const other = ctx.get("configmaps", ns, name);
+      return !!other && !other.metadata.deletionTimestamp && other[field]?.[key] === value;
+    };
+    // copied reports whether a copy in a namespace which comes first
+    // (kube-system, then by name) reports the certificate.
+    const copied = (field: string, key: string, value: string): boolean => {
+      if (own === "kube-system") return false;
+      if (isCopy("kube-system", field, key, value)) return true;
+      // Without the namespaces, only kube-system is known to come first.
+      if (!ctx.has("namespaces")) return false;
+      others ??= ctx
+        .list("namespaces")
+        .map((ns: KubeObject) => ns.metadata.name as string)
+        .filter((ns) => ns < own && ns !== "kube-system");
+      return others.some((ns) => isCopy(ns, field, key, value));
+    };
     const findings: Finding[] = [];
     const seen = new Set<string>();
-    let earlier: string[] | undefined;
-    // copied reports whether the same value is in a ConfigMap of the same
-    // name in a namespace which comes first: that one reports it.
-    const copied = (field: string, key: string, value: string): boolean => {
-      if (!earlier) {
-        earlier = ctx
-          .list("namespaces")
-          .map((ns: KubeObject) => ns.metadata.name as string)
-          .filter((ns) => namespaceOrder(ns, cm.metadata.namespace ?? "") < 0 && ctx.coversNamespace(ns))
-          .sort(namespaceOrder);
-      }
-      return earlier.some((ns) => ctx.get("configmaps", ns, cm.metadata.name)?.[field]?.[key] === value);
-    };
     for (const field of ["data", "binaryData"] as const) {
       const entries = Object.entries((cm[field] ?? {}) as Record<string, unknown>).sort(([a], [b]) =>
         a < b ? -1 : a > b ? 1 : 0,

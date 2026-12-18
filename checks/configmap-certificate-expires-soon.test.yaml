@@ -321,6 +321,111 @@ cases:
               -----END CERTIFICATE-----
     expect:
       - {key: data/ca.crt, severity: warning}
+  - name: without access to namespaces, a copy in kube-system still counts
+    resource: configmaps
+    object:
+      metadata: {name: kube-root-ca.crt, namespace: default}
+      data:
+        ca.crt: |
+          -----BEGIN CERTIFICATE-----
+          MIIBSjCB8aADAgECAgEBMAoGCCqGSM49BAMCMBUxEzARBgNVBAMTCmt1YmVybmV0
+          ZXMwHhcNMTYwMTExMDAwMDAwWhcNMjYwMTExMDAwMDAwWjAVMRMwEQYDVQQDEwpr
+          dWJlcm5ldGVzMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAESNlNJf0cpFzI3d3+
+          8a5LryNytk67oeKDfTbKbkNB5sWb/KKtkfLVN6Y2bv9SYhKEkYEqbsZ4BpE8ZLgI
+          W//AJ6MyMDAwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQU0wCbXOInofLd13nJ
+          6nvd0vsVWtQwCgYIKoZIzj0EAwIDSAAwRQIgQlxciTlISVNjX1RQuIfPq/sZBxMd
+          5JY27Ll0l7yrrvwCIQDh1bEsWlZSOTWaCAW+qZBhDjZGKL40PUKdWt4Q+jwA/Q==
+          -----END CERTIFICATE-----
+    related:
+      - resource: configmaps
+        object:
+          metadata: {name: kube-root-ca.crt, namespace: kube-system}
+          data:
+            ca.crt: |
+              -----BEGIN CERTIFICATE-----
+              MIIBSjCB8aADAgECAgEBMAoGCCqGSM49BAMCMBUxEzARBgNVBAMTCmt1YmVybmV0
+              ZXMwHhcNMTYwMTExMDAwMDAwWhcNMjYwMTExMDAwMDAwWjAVMRMwEQYDVQQDEwpr
+              dWJlcm5ldGVzMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAESNlNJf0cpFzI3d3+
+              8a5LryNytk67oeKDfTbKbkNB5sWb/KKtkfLVN6Y2bv9SYhKEkYEqbsZ4BpE8ZLgI
+              W//AJ6MyMDAwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQU0wCbXOInofLd13nJ
+              6nvd0vsVWtQwCgYIKoZIzj0EAwIDSAAwRQIgQlxciTlISVNjX1RQuIfPq/sZBxMd
+              5JY27Ll0l7yrrvwCIQDh1bEsWlZSOTWaCAW+qZBhDjZGKL40PUKdWt4Q+jwA/Q==
+              -----END CERTIFICATE-----
+    expect: []
+  - name: without access to namespaces, other copies are not known
+    resource: configmaps
+    object:
+      metadata: {name: bundle, namespace: b}
+      data:
+        ca.crt: |
+          -----BEGIN CERTIFICATE-----
+          MIIBQjCB6aADAgECAgEBMAoGCCqGSM49BAMCMBExDzANBgNVBAMTBmFwcC1jYTAe
+          Fw0yNTAxMTAwMDAwMDBaFw0yNjAxMTAwMDAwMDBaMBExDzANBgNVBAMTBmFwcC1j
+          YTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABAxYblAotoURBvQiLnoU72aAS3D1
+          wD8dpBiwNBgKY4Yvh+ZYJqMwCTpDD9UDMKe95txKFxbn9KlmFUooTkd0H0ejMjAw
+          MA8GA1UdEwEB/wQFMAMBAf8wHQYDVR0OBBYEFA7z6AtbfvvRI90+Z2JBdm3p6z7z
+          MAoGCCqGSM49BAMCA0gAMEUCIDhS6aFjhZ51q36DgRKr5ycfa3H8U0UUd+XSuH2g
+          74AzAiEAiBw0GroPKX83j9YX++V1Y1/IoVopQXBVNX5L9nsft2o=
+          -----END CERTIFICATE-----
+    related:
+      - resource: configmaps
+        object:
+          metadata: {name: bundle, namespace: a}
+          data:
+            ca.crt: |
+              -----BEGIN CERTIFICATE-----
+              MIIBQjCB6aADAgECAgEBMAoGCCqGSM49BAMCMBExDzANBgNVBAMTBmFwcC1jYTAe
+              Fw0yNTAxMTAwMDAwMDBaFw0yNjAxMTAwMDAwMDBaMBExDzANBgNVBAMTBmFwcC1j
+              YTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABAxYblAotoURBvQiLnoU72aAS3D1
+              wD8dpBiwNBgKY4Yvh+ZYJqMwCTpDD9UDMKe95txKFxbn9KlmFUooTkd0H0ejMjAw
+              MA8GA1UdEwEB/wQFMAMBAf8wHQYDVR0OBBYEFA7z6AtbfvvRI90+Z2JBdm3p6z7z
+              MAoGCCqGSM49BAMCA0gAMEUCIDhS6aFjhZ51q36DgRKr5ycfa3H8U0UUd+XSuH2g
+              74AzAiEAiBw0GroPKX83j9YX++V1Y1/IoVopQXBVNX5L9nsft2o=
+              -----END CERTIFICATE-----
+    expect:
+      - {key: data/ca.crt, severity: warning}
+  - name: a copy which is being deleted does not report, so this one does
+    resource: configmaps
+    object:
+      metadata: {name: bundle, namespace: b}
+      data:
+        ca.crt: |
+          -----BEGIN CERTIFICATE-----
+          MIIBQjCB6aADAgECAgEBMAoGCCqGSM49BAMCMBExDzANBgNVBAMTBmFwcC1jYTAe
+          Fw0yNTAxMTAwMDAwMDBaFw0yNjAxMTAwMDAwMDBaMBExDzANBgNVBAMTBmFwcC1j
+          YTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABAxYblAotoURBvQiLnoU72aAS3D1
+          wD8dpBiwNBgKY4Yvh+ZYJqMwCTpDD9UDMKe95txKFxbn9KlmFUooTkd0H0ejMjAw
+          MA8GA1UdEwEB/wQFMAMBAf8wHQYDVR0OBBYEFA7z6AtbfvvRI90+Z2JBdm3p6z7z
+          MAoGCCqGSM49BAMCA0gAMEUCIDhS6aFjhZ51q36DgRKr5ycfa3H8U0UUd+XSuH2g
+          74AzAiEAiBw0GroPKX83j9YX++V1Y1/IoVopQXBVNX5L9nsft2o=
+          -----END CERTIFICATE-----
+    related:
+      - {resource: namespaces, object: {metadata: {name: a}}}
+      - {resource: namespaces, object: {metadata: {name: b}}}
+      - resource: configmaps
+        object:
+          metadata: {name: bundle, namespace: a, deletionTimestamp: "2025-12-31T00:00:00Z"}
+          data:
+            ca.crt: |
+              -----BEGIN CERTIFICATE-----
+              MIIBQjCB6aADAgECAgEBMAoGCCqGSM49BAMCMBExDzANBgNVBAMTBmFwcC1jYTAe
+              Fw0yNTAxMTAwMDAwMDBaFw0yNjAxMTAwMDAwMDBaMBExDzANBgNVBAMTBmFwcC1j
+              YTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABAxYblAotoURBvQiLnoU72aAS3D1
+              wD8dpBiwNBgKY4Yvh+ZYJqMwCTpDD9UDMKe95txKFxbn9KlmFUooTkd0H0ejMjAw
+              MA8GA1UdEwEB/wQFMAMBAf8wHQYDVR0OBBYEFA7z6AtbfvvRI90+Z2JBdm3p6z7z
+              MAoGCCqGSM49BAMCA0gAMEUCIDhS6aFjhZ51q36DgRKr5ycfa3H8U0UUd+XSuH2g
+              74AzAiEAiBw0GroPKX83j9YX++V1Y1/IoVopQXBVNX5L9nsft2o=
+              -----END CERTIFICATE-----
+    expect:
+      - {key: data/ca.crt, severity: warning}
+  - name: PEM in binaryData
+    resource: configmaps
+    object:
+      metadata: {name: pem-binary, namespace: default}
+      binaryData:
+        ca.pem: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJRakNCNmFBREFnRUNBZ0VCTUFvR0NDcUdTTTQ5QkFNQ01CRXhEekFOQmdOVkJBTVRCbUZ3Y0MxallUQWUKRncweU5UQXhNVEF3TURBd01EQmFGdzB5TmpBeE1UQXdNREF3TURCYU1CRXhEekFOQmdOVkJBTVRCbUZ3Y0MxagpZVEJaTUJNR0J5cUdTTTQ5QWdFR0NDcUdTTTQ5QXdFSEEwSUFCQXhZYmxBb3RvVVJCdlFpTG5vVTcyYUFTM0QxCndEOGRwQml3TkJnS1k0WXZoK1pZSnFNd0NUcEREOVVETUtlOTV0eEtGeGJuOUtsbUZVb29Ua2QwSDBlak1qQXcKTUE4R0ExVWRFd0VCL3dRRk1BTUJBZjh3SFFZRFZSME9CQllFRkE3ejZBdGJmdnZSSTkwK1oySkJkbTNwNno3egpNQW9HQ0NxR1NNNDlCQU1DQTBnQU1FVUNJRGhTNmFGamhaNTFxMzZEZ1JLcjV5Y2ZhM0g4VTBVVWQrWFN1SDJnCjc0QXpBaUVBaUJ3MEdyb1BLWDgzajlZWCsrVjFZMS9Jb1ZvcFFYQlZOWDVMOW5zZnQybz0KLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=
+    expect:
+      - {key: binaryData/ca.pem, message: "certificate (key ca.pem) expires 2026-01-10 00:00 UTC: CN=app-ca", severity: warning}
   - name: thresholds are params
     resource: configmaps
     params: {warningDays: 5, criticalDays: 1}
