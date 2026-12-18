@@ -501,13 +501,16 @@ func check(ctx context.Context, cmd *cobra.Command, only []string) error {
 		return fmt.Errorf("timeout after %s", l.timeout)
 	}
 	// Into a file or pipe the findings are not seen: say why the exit
-	// code is not 0 (stderr, not part of the output).
+	// code is not 0 (stderr, not part of the output). --repeat and --while
+	// do not end with these.
 	if !isTerminal(out) {
 		switch {
+		case errors.Is(err, errFindings) && len(only) > 0:
+			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "konmon check: exit code 1: there are findings (see the output).")
 		case errors.Is(err, errFindings):
-			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "konmon check: exit code 1: there are warning or critical findings (in the output).")
+			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "konmon check: exit code 1: there are warning or critical findings (see the output).")
 		case errors.Is(err, errIncomplete):
-			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "konmon check: exit code 2: some resource types could not be listed (in the output).")
+			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "konmon check: exit code 2: some resource types or API groups could not be listed (see the output).")
 		}
 	}
 	return err

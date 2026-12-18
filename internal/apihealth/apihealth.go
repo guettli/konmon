@@ -48,7 +48,7 @@ func Parse(body []byte) (failed []checks.ReadyzFailure, healthz bool) {
 }
 
 // ErrNotServed: the server of the kubeconfig answers 404 for /readyz.
-// Every API server serves it (also to anonymous users), so the kubeconfig
+// An API server (1.16 or newer) serves it, so the kubeconfig probably
 // points to something in front of it, e.g. the proxy of Rancher
 // (https://rancher/k8s/clusters/ID), which passes only API paths on.
 var ErrNotServed = errors.New("the server of the kubeconfig does not serve /readyz (404): " +
