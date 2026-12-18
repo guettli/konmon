@@ -3,15 +3,20 @@ package web
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"maps"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 
 	"filippo.io/age"
+	corev1 "k8s.io/api/core/v1"
 
+	"github.com/guettli/konmon/internal/certs"
 	"github.com/guettli/konmon/internal/secretdata"
 )
 
@@ -55,6 +60,61 @@ type SecretKey struct {
 	Binary bool `json:"binary,omitempty"`
 	// Change: "added" or "changed" against the version before.
 	Change string `json:"change,omitempty"`
+	// Certs: the certificates in the value (PEM, base64 of PEM, DER):
+	// public parts only.
+	Certs []SecretCert `json:"certs,omitempty"`
+	// PrivateKey: the value holds a PEM private key (its type, e.g. "RSA
+	// PRIVATE KEY"; nothing of the key).
+	PrivateKey string `json:"privateKey,omitempty"`
+	// Registries: the registries of a docker config (.dockerconfigjson,
+	// .dockercfg), sorted.
+	Registries []string `json:"registries,omitempty"`
+}
+
+// SecretCert is a certificate in the value of a key.
+type SecretCert struct {
+	Subject   string    `json:"subject"`
+	Issuer    string    `json:"issuer"`
+	NotBefore time.Time `json:"notBefore"`
+	NotAfter  time.Time `json:"notAfter"`
+	IsCA      bool      `json:"isCA,omitempty"`
+	DNSNames  []string  `json:"dnsNames,omitempty"`
+}
+
+// describe adds to key what can be shown of value without showing it:
+// certificates, the type of a private key, the registries of a docker
+// config.
+func describe(key *SecretKey, value []byte) {
+	for _, c := range certs.Parse(value) {
+		key.Certs = append(key.Certs, SecretCert{
+			Subject: c.Subject, Issuer: c.Issuer, NotBefore: c.NotBefore, NotAfter: c.NotAfter, IsCA: c.IsCA,
+			DNSNames: c.DNSNames,
+		})
+	}
+	for rest := value; ; {
+		var block *pem.Block
+		if block, rest = pem.Decode(rest); block == nil {
+			break
+		}
+		if strings.HasSuffix(block.Type, "PRIVATE KEY") {
+			key.PrivateKey = block.Type
+			break
+		}
+	}
+	switch key.Name {
+	case corev1.DockerConfigJsonKey:
+		var cfg struct {
+			Auths map[string]json.RawMessage `json:"auths"`
+		}
+		if json.Unmarshal(value, &cfg) == nil && len(cfg.Auths) > 0 {
+			key.Registries = slices.Sorted(maps.Keys(cfg.Auths))
+		}
+	case corev1.DockerConfigKey:
+		var cfg map[string]json.RawMessage
+		if json.Unmarshal(value, &cfg) == nil && len(cfg) > 0 {
+			key.Registries = slices.Sorted(maps.Keys(cfg))
+		}
+	}
 }
 
 // SecretValue is the value of one key of a stored version.
@@ -131,6 +191,7 @@ func (s *Server) secretData(w http.ResponseWriter, r *http.Request) {
 		v.Type, v.Keys = p.Type, []SecretKey{}
 		for _, k := range slices.Sorted(maps.Keys(p.Data)) {
 			key := SecretKey{Name: k, Size: len(p.Data[k]), Binary: !utf8.Valid(p.Data[k])}
+			describe(&key, p.Data[k])
 			if prev != nil {
 				if old, ok := prev.Data[k]; !ok {
 					key.Change = "added"

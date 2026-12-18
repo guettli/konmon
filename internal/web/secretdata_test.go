@@ -2,8 +2,16 @@ package web
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"math/big"
 	"net/http"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -120,8 +128,8 @@ func TestSecretData(t *testing.T) {
 	}
 	d.Versions = d.Versions[2:]
 	v4 := d.Versions[1]
-	if len(v4.Keys) != 2 || v4.Keys[0] != (SecretKey{Name: "password", Size: len(sentinel)}) ||
-		v4.Keys[1] != (SecretKey{Name: "tls.key", Size: 2, Binary: true, Change: "added"}) ||
+	if len(v4.Keys) != 2 || !reflect.DeepEqual(v4.Keys[0], SecretKey{Name: "password", Size: len(sentinel)}) ||
+		!reflect.DeepEqual(v4.Keys[1], SecretKey{Name: "tls.key", Size: 2, Binary: true, Change: "added"}) ||
 		strings.Join(v4.Removed, ",") != "user" {
 		t.Errorf("version 4: %+v", v4)
 	}
@@ -185,5 +193,59 @@ func TestSecretDataTruncated(t *testing.T) {
 	get(t, (&Server{Store: st}).Handler(), "/api/objects/u/secretdata", &d)
 	if !d.Truncated || len(d.Versions) != maxSecretVersions || d.Versions[0].ResourceVersion != strconv.Itoa(maxSecretVersions+4) {
 		t.Errorf("truncated %t, %d versions, newest %+v", d.Truncated, len(d.Versions), d.Versions[0])
+	}
+}
+
+func TestDescribeSecretKey(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "shop.example.com"},
+		NotBefore: t0, NotAfter: t0.Add(90 * 24 * time.Hour), DNSNames: []string{"shop.example.com"},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	crt := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	pkcs8, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8})
+
+	k := SecretKey{Name: "tls.crt"}
+	describe(&k, crt)
+	if len(k.Certs) != 1 || k.Certs[0].Subject != "CN=shop.example.com" || !k.Certs[0].NotAfter.Equal(tmpl.NotAfter) ||
+		k.Certs[0].DNSNames[0] != "shop.example.com" || k.PrivateKey != "" {
+		t.Errorf("tls.crt: %+v", k)
+	}
+	k = SecretKey{Name: "tls.key"}
+	describe(&k, keyPEM)
+	if k.Certs != nil || k.PrivateKey != "PRIVATE KEY" {
+		t.Errorf("tls.key: %+v", k)
+	}
+	// Combined: both.
+	k = SecretKey{Name: "tls-combined.pem"}
+	describe(&k, append(append([]byte{}, keyPEM...), crt...))
+	if len(k.Certs) != 1 || k.PrivateKey != "PRIVATE KEY" {
+		t.Errorf("combined: %+v", k)
+	}
+	k = SecretKey{Name: ".dockerconfigjson"}
+	describe(&k, []byte(`{"auths":{"ghcr.io":{"auth":"c2VjcmV0"},"docker.io":{"auth":"c2VjcmV0"}}}`))
+	if strings.Join(k.Registries, ",") != "docker.io,ghcr.io" {
+		t.Errorf("dockerconfigjson: %+v", k)
+	}
+	k = SecretKey{Name: ".dockercfg"}
+	describe(&k, []byte(`{"quay.io":{"auth":"c2VjcmV0"}}`))
+	if strings.Join(k.Registries, ",") != "quay.io" {
+		t.Errorf("dockercfg: %+v", k)
+	}
+	k = SecretKey{Name: "password"}
+	describe(&k, []byte("hunter2"))
+	if !reflect.DeepEqual(k, SecretKey{Name: "password"}) {
+		t.Errorf("password: %+v", k)
 	}
 }

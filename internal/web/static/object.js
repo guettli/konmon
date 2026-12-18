@@ -2522,7 +2522,11 @@ function secretDataBox(o) {
       if (!d.decrypt) {
         fill(
           box,
-          el("h2", {}, `Data (${d.versions.length}${more} stored versions, encrypted)`),
+          el(
+            "h2",
+            {},
+            `Data (${d.versions.length}${more} stored ${d.versions.length === 1 ? "version" : "versions"}, encrypted)`,
+          ),
           el(
             "p",
             { class: "muted" },
@@ -2549,7 +2553,7 @@ function secretDataBox(o) {
       const opened = d.versions.findIndex((v) => !v.error);
       fill(
         box,
-        el("h2", {}, `Data (${d.versions.length}${more} versions)`),
+        el("h2", {}, `Data (${d.versions.length}${more} ${d.versions.length === 1 ? "version" : "versions"})`),
         el(
           "p",
           { class: "muted" },
@@ -2589,7 +2593,7 @@ function secretChanges(v) {
   if (added.length) parts.push(`added: ${added.join(", ")}`);
   if (v.removed?.length) parts.push(`removed: ${v.removed.join(", ")}`);
   // The oldest, only the type changed, or the one before was not decrypted.
-  return parts.length ? parts.join(" · ") : `${keys.length} keys, ${v.type}`;
+  return parts.length ? parts.join(" · ") : `${keys.length} ${keys.length === 1 ? "key" : "keys"}, ${v.type}`;
 }
 
 // secretKeyTable: the keys of a version with their size; a click shows a
@@ -2609,13 +2613,23 @@ function secretKeyTable(base, v) {
         {},
         v.keys.map((k) => {
           const cell = el("td", {});
-          const hide = () => fill(cell, el("button", { onclick: show }, "show"));
+          // The value, in a row of its own: a long one does not widen the table.
+          const valueRow = el(
+            "tr",
+            { class: "secret-value-row", hidden: true },
+            el("td", { colspan: "3", class: "wrap secret-value-cell" }),
+          );
+          const hide = () => {
+            valueRow.hidden = true;
+            fill(valueRow.firstChild);
+            fill(cell, el("button", { onclick: show }, "show"));
+          };
           async function show() {
             fill(cell, el("span", { class: "muted" }, "decrypting…"));
             try {
               const r = await api(url(k));
               fill(
-                cell,
+                valueRow.firstChild,
                 el("pre", { class: "logs secret-value" }, r.value),
                 r.base64 ? el("span", { class: "muted" }, "binary, shown as base64 ") : null,
                 el(
@@ -2632,27 +2646,60 @@ function secretKeyTable(base, v) {
                   },
                   "copy",
                 ),
-                el("button", { onclick: hide }, "hide"),
               );
+              valueRow.hidden = false;
+              fill(cell, el("button", { onclick: hide }, "hide"));
             } catch (err) {
               fill(cell, el("span", { class: "error" }, err.message), el("button", { onclick: show }, "retry"));
             }
           }
           hide();
-          return el(
-            "tr",
-            {},
+          return [
             el(
-              "td",
+              "tr",
               {},
-              k.name,
-              k.change ? el("span", { class: k.change === "added" ? "muted" : "level-WARN" }, ` (${k.change})`) : null,
+              el(
+                "td",
+                { class: "wrap" },
+                k.name,
+                k.change
+                  ? el("span", { class: k.change === "added" ? "muted" : "level-WARN" }, ` (${k.change})`)
+                  : null,
+                secretKeyInfo(k),
+              ),
+              el("td", { class: "nowrap" }, `${k.size} B${k.binary ? ", binary" : ""}`),
+              cell,
             ),
-            el("td", {}, `${k.size} B${k.binary ? ", binary" : ""}`),
-            cell,
-          );
+            valueRow,
+          ];
         }),
       ),
     ),
   );
+}
+
+// secretKeyInfo: what konmon web read from a value without showing it:
+// certificates (subject, issuer, expiry), the type of a private key, the
+// registries of a docker config.
+function secretKeyInfo(k) {
+  const lines = (k.certs ?? []).map((c) => {
+    const left = new Date(c.notAfter) - Date.now();
+    const cls = left < 0 ? "level-CRIT" : left < 30 * 86400e3 ? "level-WARN" : "muted";
+    return el(
+      "div",
+      { class: "secret-info" },
+      `${c.isCA ? "CA certificate" : "certificate"} ${c.subject || "(no subject)"}`,
+      c.issuer && c.issuer !== c.subject ? `, issued by ${c.issuer}` : c.issuer ? ", self-signed" : "",
+      c.dnsNames?.length ? `, for ${c.dnsNames.join(", ")}` : "",
+      " · ",
+      el(
+        "span",
+        { class: cls, title: `valid ${c.notBefore} to ${c.notAfter}` },
+        `${left < 0 ? "expired" : "expires"} ${c.notAfter.slice(0, 10)} (${ago(c.notAfter)})`,
+      ),
+    );
+  });
+  if (k.privateKey) lines.push(el("div", { class: "secret-info" }, k.privateKey.toLowerCase()));
+  if (k.registries?.length) lines.push(el("div", { class: "secret-info" }, `registries: ${k.registries.join(", ")}`));
+  return lines;
 }
