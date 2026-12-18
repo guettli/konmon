@@ -52,8 +52,9 @@ Binaries for Linux, macOS and Windows are attached to every [release](https://gi
 
 ```console
 # What is wrong in the cluster right now? Severities are like log levels,
-# each line starts with one: INFO, UNKNOWN, WARN, CRIT, the most severe last.
-# crit and warn alert, info (best practice) is hidden by default.
+# each line starts with one: INFO, GUESS, UNKNOWN, WARN, CRIT, the most severe last.
+# crit and warn alert, info (best practice) is hidden by default; GUESS is a
+# condition type konmon does not know the healthy value of (never alerts).
 # Exit code 1: warning or critical findings (or any finding of a named
 # check); 2: some resource types could not be listed; 3: konmon could not check.
 konmon check --context prod

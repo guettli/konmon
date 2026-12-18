@@ -243,6 +243,7 @@ tr.ignored td {
 }
 .level-GUESS {
   color: var(--muted);
+  font-style: italic;
 }
 .badges {
   display: inline-flex;
