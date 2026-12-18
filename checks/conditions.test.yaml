@@ -329,7 +329,8 @@ cases:
       - key: Broken
         condition: Broken
         message: 'Condition Broken=True X ""'
-        details: {status: "True", reason: X, message: ""}
+        severity: info
+        details: {status: "True", reason: X, message: "", polarity: guessed}
 
   - name: taught types are reported with status Unknown, the rule of the resource wins over "*"
     resource: widgets.example.com
@@ -679,3 +680,43 @@ cases:
           - {type: cilium.io/PoolConflict, status: "True", reason: cidr_overlap, message: "Pool overlaps with CIDR of other-pool"}
     expect:
       - {condition: cilium.io/PoolConflict, message: 'Condition cilium.io/PoolConflict=True cidr_overlap "Pool overlaps with CIDR of other-pool"'}
+
+  - name: a type konmon does not know is guessed (info, polarity guessed), a known one is not
+    resource: widgets.example.com
+    object:
+      metadata: {name: w1, namespace: team-a}
+      status:
+        conditions:
+          - {type: Frobnicated, status: "False", reason: Nope, message: "a"}
+          - {type: Ready, status: "False", reason: Down, message: "b"}
+          - {type: Frobnicated2, status: "Unknown", reason: Hm, message: "c"}
+          - {type: Frobnicated3, status: "Error", reason: Bad, message: "d"}
+    expect:
+      - {condition: Frobnicated, severity: info, details: {status: "False", reason: Nope, message: "a", polarity: guessed}}
+      - {condition: Ready, severity: warning, details: {status: "False", reason: Down, message: "b"}}
+      - {condition: Frobnicated2, severity: warning, details: {status: "Unknown", reason: Hm, message: "c"}}
+      - {condition: Frobnicated3, severity: warning, details: {status: "Error", reason: Bad, message: "d"}}
+
+  - name: a group with a known type is not guessed
+    resource: widgets.example.com
+    object:
+      metadata: {name: w1, namespace: team-a}
+      status:
+        conditions:
+          - {type: Frobnicated, status: "False", reason: Down, message: "same"}
+          - {type: Available, status: "False", reason: Down, message: "same"}
+    expect:
+      - {condition: Available/Frobnicated, severity: warning, details: {status: "False", reason: Down, message: "same"}}
+
+  - name: a type taught in the config is not guessed
+    resource: widgets.example.com
+    params:
+      rules:
+        "*": {healthyWhenTrue: [Frobnicated]}
+    object:
+      metadata: {name: w1, namespace: team-a}
+      status:
+        conditions:
+          - {type: Frobnicated, status: "False", reason: Nope, message: ""}
+    expect:
+      - {condition: Frobnicated, severity: warning, details: {status: "False", reason: Nope, message: ""}}

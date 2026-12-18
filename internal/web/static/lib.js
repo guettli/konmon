@@ -2,8 +2,16 @@
 // text (never as HTML), so object content cannot inject markup.
 "use strict";
 
-const LEVELS = ["CRIT", "UNKNOWN", "WARN", "INFO"];
-const LEVEL_RANK = { CRIT: 0, UNKNOWN: 1, WARN: 2, INFO: 3 };
+const LEVELS = ["CRIT", "UNKNOWN", "WARN", "GUESS", "INFO"];
+const LEVEL_RANK = { CRIT: 0, UNKNOWN: 1, WARN: 2, GUESS: 3, INFO: 4 };
+
+// levelShown: whether the level filter min ("all", "WARN": WARN and above
+// with GUESS, "CRIT": CRIT and UNKNOWN) shows a finding of level.
+function levelShown(level, min) {
+  if (min === "all") return true;
+  const limit = min === "CRIT" ? LEVEL_RANK.UNKNOWN : LEVEL_RANK.GUESS;
+  return LEVEL_RANK[level] <= limit;
+}
 
 // el creates an element: el("a", {href: "#"}, "text", child, ...).
 function el(tag, attrs, ...children) {

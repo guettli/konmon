@@ -130,6 +130,10 @@ const helpLevels = [
     "A condition whose status is Unknown: whether the object is healthy is not known. It alerts by the severity of the finding.",
   ],
   ["WARN", "Warning: alerts. Something will break or is degraded."],
+  [
+    "GUESS",
+    "A condition of a type konmon does not know whether True or False is healthy for: shown, but it never alerts. 'konmon triage' teaches it.",
+  ],
   ["INFO", "Best practice: recorded, never alerts, hidden unless the level filter shows it."],
 ];
 

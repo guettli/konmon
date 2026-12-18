@@ -148,8 +148,11 @@ var checkCmd = &cobra.Command{
 findings, like check-conditions does. Nothing is stored. Severities are
 like log levels: crit (critical) and warn (warning) alert in 'konmon run',
 info (best practice) never alerts and is hidden unless --min-severity info.
-Each line starts with its level: INFO, UNKNOWN (a condition whose status
-is Unknown), WARN, CRIT, in that order, so the most severe come last.
+Each line starts with its level: INFO, GUESS (a condition of a type konmon
+does not know whether True or False is healthy for: shown, never alerts,
+not counted for exit code 1 unless the check is named; 'konmon triage'
+teaches it), UNKNOWN (a condition whose status is Unknown), WARN, CRIT,
+in that order, so the most severe come last.
 
 With CHECK arguments (names, glob patterns allowed) only these checks run,
 and only the resource types they need are listed. A check which is off by
@@ -749,14 +752,14 @@ func checkOnce(ctx context.Context, cmd *cobra.Command, only []string, while *re
 			return false, err
 		}
 	} else {
-		alerting, info := printFindingLines(out, shown, checkOpts.filter.grouped(), now)
+		lc := printFindingLines(out, shown, checkOpts.filter.grouped(), now)
 		notes.print(out, l.notes(run.uncovered))
 		for _, s := range l.notChecked {
 			_, _ = fmt.Fprintf(out, "Not checked: %s\n", s)
 		}
-		counts := checkOpts.filter.countText(alerting, info, run.hidden)
+		counts := checkOpts.filter.countText(lc, run.hidden)
 		if while != nil {
-			counts = plural(alerting, "finding") + " matching --while"
+			counts = plural(lc.alerting, "finding") + " matching --while"
 		}
 		name := ""
 		if checkLoopOpts.name != "" {
@@ -765,8 +768,11 @@ func checkOnce(ctx context.Context, cmd *cobra.Command, only []string, while *re
 		_, _ = fmt.Fprintf(out, "%s Checked %s of %s with %s in %s: %s.%s\n", now.Format(time.TimeOnly),
 			plural(res.Objects, "object"), plural(len(available), "type"), plural(len(engine.Checks()), "check"), took.Round(time.Millisecond),
 			counts+ignoredText(ignored), name)
-		if slices.ContainsFunc(shown, func(s shownFinding) bool { return s.finding.Check == "conditions" }) {
-			// stderr: not part of the output which scripts read.
+		// stderr: not part of the output which scripts read.
+		if lc.guessed > 0 {
+			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "GUESS: konmon does not know whether True or False is healthy for these condition types; "+
+				"they do not alert. 'konmon triage' teaches it in your config; 'konmon report false-positive' tells the maintainers.")
+		} else if slices.ContainsFunc(shown, func(s shownFinding) bool { return s.finding.Check == "conditions" }) {
 			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "A finding is wrong? 'konmon triage' fixes it in your config; 'konmon report false-positive' tells the maintainers.")
 		}
 	}

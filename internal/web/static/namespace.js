@@ -37,7 +37,9 @@ async function viewNamespace(args, params) {
   const windowMs = parseDuration(since) ?? 3600000;
   const from = Date.now() - windowMs;
   const link = (view, p, text) => el("a", { href: hashFor(view, [], new URLSearchParams(p)) }, text);
-  const open = (findings.findings || []).filter((f) => f.namespace === ns && !f.ignored && f.level !== "INFO");
+  const open = (findings.findings || []).filter(
+    (f) => f.namespace === ns && !f.ignored && f.level !== "INFO" && f.level !== "GUESS",
+  );
   const podList = Array.isArray(pods) ? pods : [];
   const groups = podGroups(podList, podHealthy);
   const terminated = podList.filter((p) => p.lastTerminatedAt && Date.parse(p.lastTerminatedAt) >= from);

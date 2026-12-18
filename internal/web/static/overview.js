@@ -98,11 +98,12 @@ async function viewOverview() {
           "p",
           { class: "big" },
           alerting
-            ? LEVELS.filter((l) => l !== "INFO" && o.levels[l]).map((l, i) => [
+            ? LEVELS.filter((l) => l !== "INFO" && l !== "GUESS" && o.levels[l]).map((l, i) => [
                 i ? " " : "",
                 el("span", { class: `level level-${l}` }, `${o.levels[l]} ${l}`),
               ])
             : "no open WARN, CRIT or UNKNOWN findings",
+          o.levels.GUESS ? el("span", { class: "muted" }, ` · ${o.levels.GUESS} GUESS`) : null,
           o.levels.INFO ? el("span", { class: "muted" }, ` · ${o.levels.INFO} INFO`) : null,
         ),
         el(
