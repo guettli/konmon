@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"time"
 
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 
 	"github.com/guettli/konmon/internal/checks"
 	"github.com/guettli/konmon/internal/config"
