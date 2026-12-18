@@ -435,6 +435,57 @@ func TestLoadErrorsAndOverrides(t *testing.T) {
 	}
 }
 
+func TestLoadParamsGlob(t *testing.T) {
+	core := CoreFiles()
+	type P = map[string]map[string]string
+	e, err := Load(core.Sources, nil, Options{Params: P{
+		"*-expires-soon":           {"warningDays": "21"},
+		"certificate-expires-soon": {"warningDays": "10"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]float64{
+		"ca-bundle-expires-soon":             21,
+		"certificate-expires-soon":           10, // named literally: wins
+		"configmap-certificate-expires-soon": 21,
+		"secret-credential-expires-soon":     21,
+	}
+	for _, d := range e.Checks() {
+		if w, ok := want[d.Name]; ok {
+			if d.Params["warningDays"] != w {
+				t.Errorf("%s.warningDays = %v, want %v", d.Name, d.Params["warningDays"], w)
+			}
+			delete(want, d.Name)
+		}
+	}
+	if len(want) > 0 {
+		t.Errorf("checks not loaded: %v", want)
+	}
+	// "*" matches checks without the param: they are left alone.
+	if _, err := Load(core.Sources, nil, Options{Params: P{"*": {"criticalDays": "5"}}}); err != nil {
+		t.Errorf("a pattern which matches checks without the param: %v", err)
+	}
+	for _, tc := range []struct {
+		params P
+		err    string
+	}{
+		{P{"*-expires-soon": {"nope": "1"}}, `no check matches "*-expires-soon" and has param "nope"`},
+		{P{"nothing-*": {"warningDays": "1"}}, `no check matches "nothing-*"`},
+		{P{"[": {"warningDays": "1"}}, "syntax error in pattern"},
+		{P{"*-expires-soon": {"warningDays": "abc"}}, "want a value like"},
+		{P{"*-expires-soon": {"warningDays": "1"}, "*certificate*": {"warningDays": "2"}}, "both set"},
+	} {
+		if _, err := Load(core.Sources, nil, Options{Params: tc.params}); err == nil || !strings.Contains(err.Error(), tc.err) {
+			t.Errorf("%v: got error %v, want %q", tc.params, err, tc.err)
+		}
+	}
+	// Two patterns with the same value do not conflict.
+	if _, err := Load(core.Sources, nil, Options{Params: P{"*-expires-soon": {"warningDays": "1"}, "*certificate*": {"warningDays": "1"}}}); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestLoadOnly(t *testing.T) {
 	core := CoreFiles()
 	e, err := Load(core.Sources, nil, Options{Only: []string{"pv-*", "conditions"}, Disabled: []string{"pv-released"}})
@@ -475,7 +526,7 @@ func TestWatchAndStore(t *testing.T) {
 	}{
 		{"pods", true, true},
 		{"secrets", true, true},                         // metadata, matched by secret-credential-expires-soon
-		{"configmaps", true, false},                     // read by configmap-key-missing only
+		{"configmaps", true, true},                      // matched by configmap-certificate-expires-soon
 		{"endpointslices.discovery.k8s.io", true, true}, // conditions matches "*"
 		{"cronjobs.batch", true, true},
 		{"events", false, false},

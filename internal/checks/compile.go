@@ -154,6 +154,16 @@ export function schedulableOn(spec, node) {
   }
   return matchesNodeAffinity(spec, node);
 }
+const expiryDay = 24 * 3600 * 1000;
+export function expirySeverity(notBefore, notAfter, now, t) {
+  const left = notAfter.getTime() - now.getTime();
+  if (left <= 0) return "critical";
+  const life = notBefore ? notAfter.getTime() - notBefore.getTime() : 0;
+  const elapsed = life > 0 ? (100 * (now.getTime() - notBefore.getTime())) / life : 100;
+  if (elapsed >= t.criticalPercent && left <= t.criticalDays * expiryDay) return "critical";
+  if (elapsed >= t.warningPercent && left <= t.warningDays * expiryDay) return "warning";
+  return null;
+}
 export function podLabels(obj, resource) {
   if (resource === "pods") return (obj.metadata && obj.metadata.labels) || {};
   if (resource === "cronjobs") return (((obj.spec || {}).jobTemplate || {}).spec || {}).template?.metadata?.labels || {};

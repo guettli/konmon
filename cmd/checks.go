@@ -41,7 +41,7 @@ func (c *checkFlags) register(f *pflag.FlagSet) {
 	f.StringArrayVar(&c.dirs, "checks", nil, "Directory with own checks (*.ts, *.js). A check with the name of a core check replaces it. Can be given multiple times.")
 	f.StringSliceVar(&c.disabled, "disable-check", nil, "Checks to disable, by name. Comma-separated, glob patterns allowed. Wins over --enable-check.")
 	f.StringSliceVar(&c.enabled, "enable-check", nil, "Checks to enable which are off by default, by name. Comma-separated, glob patterns allowed. 'konmon checks list --all' shows them.")
-	f.StringArrayVar(&c.params, "check-param", nil, "Override a check parameter: check.param=value, e.g. pod-container-restarts.restarts=10. Can be given multiple times.")
+	f.StringArrayVar(&c.params, "check-param", nil, "Override a check parameter: check.param=value, e.g. pod-container-restarts.restarts=10. The check may be a glob pattern: it sets the param on every matching check which has it, e.g. '*-expires-soon.warningDays=21'. Can be given multiple times.")
 	f.StringArrayVar(&c.ignoreFindings, "ignore-finding-regex", nil, "Drop findings matching this regex (Go syntax). Matched against: 'check resource namespace/name message'. Can be given multiple times.")
 	f.StringSliceVar(&c.excludeNamespaces, "exclude-namespace", nil, "Namespaces to ignore (not stored, not checked). Comma-separated, glob patterns allowed.")
 	f.StringSliceVar(&c.excludeResources, "exclude-resource", []string{"leases.coordination.k8s.io", "endpointslices.discovery.k8s.io", "events.events.k8s.io"},
