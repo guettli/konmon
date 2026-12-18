@@ -62,6 +62,7 @@ const positiveAnyResource = [
   "DataCleanable", // Longhorn: informational, not a problem
   "NoDiskPressure", // Rancher clusters: the "No" negates the Pressure suffix
   "NoMemoryPressure",
+  "NoConflict", // not a Conflict (negative suffix): False is the problem
   "Resolved", // dependency resolution succeeded (e.g. crossplane locks)
   "Responsive", // watch circuit closed / responsive
   "ValidPipeline", // crossplane composition pipeline is valid
@@ -172,6 +173,7 @@ const negativeSuffixes = [
   "Failed",
   "Degraded",
   "Canceled", // e.g. operations.cattle.io (certificate rotation, etcd snapshot)
+  "Conflict", // e.g. cilium.io/PoolConflict of Cilium LB IP pools
 ];
 
 // Healthy states which the rules above would report. Matched against
@@ -218,6 +220,11 @@ const ignore: RegExp[] = [
   // Rancher: PreBootstrapped stays Unknown without reason and message on
   // every cluster (also "local"). With a message it is still reported.
   /^clusters PreBootstrapped=Unknown  ""$/,
+
+  // Cilium: the LB IP pools carry their IP counts as conditions with
+  // status Unknown, reason "noreason" and the number as message. Other
+  // conditions of a pool (cilium.io/PoolConflict) are still reported.
+  /^ciliumloadbalancerippools cilium\.io\/IPs(Total|Used|Available)=Unknown noreason "\d+"$/,
 
   // Tigera / Calico operator
   /tigerastatuses Progressing=False AllObjectsAvailable/,
