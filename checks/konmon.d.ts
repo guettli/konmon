@@ -345,6 +345,13 @@ declare module "konmon" {
     category?: "health" | "hygiene";
     /** false: the check is off by default and runs only with --enable-check. */
     enabled?: boolean;
+    /**
+     * false: the objects the check matches are checked from memory, but not
+     * stored in the database on its account (no revisions, not in the web
+     * UI unless another check stores them). For types which are large or
+     * change often, like ConfigMaps. Default: true.
+     */
+    store?: boolean;
     match: {
       /**
        * "*", "pods", "deployments.apps", "ingresses.networking.k8s.io", ...
@@ -388,6 +395,35 @@ declare module "konmon" {
   }
 
   export function defineCheck<P>(check: CheckDefinition<P>): CheckDefinition<P>;
+
+  /** The thresholds of expirySeverity, the params of the *-expires-soon checks. */
+  export interface ExpiryThresholds {
+    /** Warning once this share (0-100) of the lifetime has passed ... */
+    readonly warningPercent: number;
+    /** ... and at most this many days are left. */
+    readonly warningDays: number;
+    /** Critical once this share (0-100) of the lifetime has passed ... */
+    readonly criticalPercent: number;
+    /** ... and at most this many days are left. */
+    readonly criticalDays: number;
+  }
+
+  /**
+   * The severity of a certificate or token valid from notBefore to notAfter
+   * at now, or null: critical once expired; critical once criticalPercent
+   * of the lifetime has passed and at most criticalDays are left; warning
+   * likewise with warningPercent and warningDays. Both conditions must hold:
+   * the percentage makes short-lived credentials which are renewed on time
+   * quiet, the days keep a 10-year CA quiet for years. Without notBefore
+   * (or with an empty lifetime, or before notBefore) only the
+   * days count.
+   */
+  export function expirySeverity(
+    notBefore: Date | null | undefined,
+    notAfter: Date,
+    now: Date,
+    thresholds: ExpiryThresholds,
+  ): "critical" | "warning" | null;
 
   /**
    * Parses an RFC3339 timestamp like Kubernetes writes them. Unlike

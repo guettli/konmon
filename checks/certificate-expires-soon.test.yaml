@@ -16,26 +16,66 @@ cases:
         message: 'certificate expires 2026-01-10 00:00 UTC, renewal was due 2025-12-11 00:00 UTC: Ready=False DoesNotExist "Issuing certificate as Secret does not exist"'
         severity: warning
         details: {notAfter: "2026-01-10T00:00:00.000Z", secretName: web-tls}
-  - name: exactly 14 days left is a warning
+  - name: exactly 30 days left is a warning (lifetime unknown, only the days count)
     resource: certificates.cert-manager.io
     object:
       metadata: {name: web, namespace: default}
-      status: {notAfter: "2026-01-15T00:00:00Z"}
+      status: {notAfter: "2026-01-31T00:00:00Z"}
     expect:
-      - {key: expiry, message: "certificate expires 2026-01-15 00:00 UTC", severity: warning, details: {notAfter: "2026-01-15T00:00:00.000Z", secretName: ""}}
-  - name: a minute more than 14 days is fine
+      - {key: expiry, message: "certificate expires 2026-01-31 00:00 UTC", severity: warning, details: {notAfter: "2026-01-31T00:00:00.000Z", secretName: ""}}
+  - name: a minute more than 30 days is fine
     resource: certificates.cert-manager.io
     object:
       metadata: {name: web, namespace: default}
-      status: {notAfter: "2026-01-15T00:01:00Z"}
+      status: {notAfter: "2026-01-31T00:01:00Z"}
     expect: []
-  - name: exactly 3 days left is critical
+  - name: exactly 7 days left is critical
     resource: certificates.cert-manager.io
     object:
       metadata: {name: web, namespace: default}
-      status: {notAfter: "2026-01-04T00:00:00Z"}
+      status: {notAfter: "2026-01-08T00:00:00Z"}
     expect:
-      - {key: expiry, message: "certificate expires 2026-01-04 00:00 UTC", severity: critical, details: {notAfter: "2026-01-04T00:00:00.000Z", secretName: ""}}
+      - {key: expiry, message: "certificate expires 2026-01-08 00:00 UTC", severity: critical, details: {notAfter: "2026-01-08T00:00:00.000Z", secretName: ""}}
+  - name: a minute more than 7 days is a warning
+    resource: certificates.cert-manager.io
+    object:
+      metadata: {name: web, namespace: default}
+      status: {notAfter: "2026-01-08T00:01:00Z"}
+    expect:
+      - {key: expiry, message: "certificate expires 2026-01-08 00:01 UTC", severity: warning, details: {notAfter: "2026-01-08T00:01:00.000Z", secretName: ""}}
+  - name: a 100-day certificate at 74% of its lifetime is fine
+    resource: certificates.cert-manager.io
+    object:
+      metadata: {name: web, namespace: default}
+      status: {notBefore: "2025-10-19T00:00:00Z", notAfter: "2026-01-27T00:00:00Z"}
+    expect: []
+  - name: a 100-day certificate at 75% of its lifetime is a warning
+    resource: certificates.cert-manager.io
+    object:
+      metadata: {name: web, namespace: default}
+      status: {notBefore: "2025-10-18T00:00:00Z", notAfter: "2026-01-26T00:00:00Z"}
+    expect:
+      - {key: expiry, message: "certificate expires 2026-01-26 00:00 UTC", severity: warning, details: {notAfter: "2026-01-26T00:00:00.000Z", secretName: ""}}
+  - name: a 100-day certificate at 85% with 15 days left is still a warning
+    resource: certificates.cert-manager.io
+    object:
+      metadata: {name: web, namespace: default}
+      status: {notBefore: "2025-10-08T00:00:00Z", notAfter: "2026-01-16T00:00:00Z"}
+    expect:
+      - {key: expiry, message: "certificate expires 2026-01-16 00:00 UTC", severity: warning, details: {notAfter: "2026-01-16T00:00:00.000Z", secretName: ""}}
+  - name: a 10-year CA with 20 days left is a warning, not for years before
+    resource: certificates.cert-manager.io
+    object:
+      metadata: {name: ca, namespace: default}
+      status: {notBefore: "2016-01-21T00:00:00Z", notAfter: "2026-01-21T00:00:00Z"}
+    expect:
+      - {key: expiry, message: "certificate expires 2026-01-21 00:00 UTC", severity: warning, details: {notAfter: "2026-01-21T00:00:00.000Z", secretName: ""}}
+  - name: a 10-year CA with a year left is fine
+    resource: certificates.cert-manager.io
+    object:
+      metadata: {name: ca, namespace: default}
+      status: {notBefore: "2017-01-01T00:00:00Z", notAfter: "2027-01-01T00:00:00Z"}
+    expect: []
   - name: expires in 5 minutes
     resource: certificates.cert-manager.io
     object:
@@ -78,6 +118,13 @@ cases:
       status: {notBefore: "2025-12-31T02:00:00Z", notAfter: "2026-01-01T02:00:00Z"}
     expect:
       - {key: expiry, message: "certificate expires 2026-01-01 02:00 UTC", severity: critical, details: {notAfter: "2026-01-01T02:00:00.000Z", secretName: ""}}
+  - name: not valid yet (a renewal issued ahead, clock skew), 5 days left is critical
+    resource: certificates.cert-manager.io
+    object:
+      metadata: {name: web, namespace: default}
+      status: {notBefore: "2026-01-02T00:00:00Z", notAfter: "2026-01-06T00:00:00Z"}
+    expect:
+      - {key: expiry, message: "certificate expires 2026-01-06 00:00 UTC", severity: critical, details: {notAfter: "2026-01-06T00:00:00.000Z", secretName: ""}}
   - name: being deleted
     resource: certificates.cert-manager.io
     object:
@@ -98,9 +145,9 @@ cases:
     expect: []
   - name: thresholds are params
     resource: certificates.cert-manager.io
-    params: {warningDays: 30}
+    params: {warningPercent: 50, warningDays: 60}
     object:
       metadata: {name: web, namespace: default}
-      status: {notAfter: "2026-01-25T00:00:00Z"}
+      status: {notBefore: "2025-10-23T00:00:00Z", notAfter: "2026-01-31T00:00:00Z"}
     expect:
-      - {key: expiry, message: "certificate expires 2026-01-25 00:00 UTC", severity: warning, details: {notAfter: "2026-01-25T00:00:00.000Z", secretName: ""}}
+      - {key: expiry, message: "certificate expires 2026-01-31 00:00 UTC", severity: warning, details: {notAfter: "2026-01-31T00:00:00.000Z", secretName: ""}}

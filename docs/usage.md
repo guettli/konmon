@@ -222,7 +222,7 @@ EXPIRES           LEFT  NAMESPACE    OBJECT                                     
 - The same certificate in the CA bundles of several webhooks or CRDs of one kind is one row (`-o json`: `name` is the first object, all are in `objects`, and `whats` says where: "object: CA bundle of webhook x").
 - `-n` selects namespaces (glob patterns allowed); with it the CA bundles, which are cluster-scoped, are left out. `-o json` prints everything.
 - `--within 30d` (or `12h`) lists only those which expire within that time or have expired, for scripts and CI: exit code 1 if there is one, 2 if there is none but something could not be listed, 3 if konmon could not check.
-- The checks `certificate-expires-soon`, `ca-bundle-expires-soon` and `secret-credential-expires-soon` alert on them.
+- The checks `certificate-expires-soon`, `ca-bundle-expires-soon` and `secret-credential-expires-soon` alert on them, and `configmap-certificate-expires-soon` on the certificates in ConfigMaps (CA bundles like `kube-root-ca.crt` and those of trust-manager; a ConfigMap copied into many namespaces once). All use the same thresholds: warning once 75% of the lifetime has passed and at most 30 days are left, critical once 85% has passed and at most 7 days are left, or when expired. Change them for all at once, e.g. `--check-param '*-expires-soon.warningPercent=80'`.
 
 ## Suggesting resource requests
 

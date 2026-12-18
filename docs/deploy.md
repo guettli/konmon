@@ -68,7 +68,7 @@ Triage on your machine, with the config you deployed, and put the result back in
 | `--checks` | none | directory with own checks, repeatable |
 | `--disable-check` | none | check names, globs; wins over `--enable-check` |
 | `--enable-check` | none | check names, globs; for the checks which are off by default (see [checks](checks.md)) |
-| `--check-param` | none | `check.param=value`, repeatable |
+| `--check-param` | none | `check.param=value`, repeatable; the check may be a glob (`*-expires-soon.warningDays=21`) |
 | `--config` | none | config file with ignore rules (below), repeatable |
 | `--ignore-finding-regex` | none | drop findings; matched against `check resource namespace/name message`. Prefer `--config` |
 | `--alertmanager-url` | none | repeatable; without it konmon only records |

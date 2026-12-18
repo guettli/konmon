@@ -30,6 +30,10 @@ type Definition struct {
 	// EnabledByDefault is false for a check with enabled: false: it runs
 	// only if --enable-check names it.
 	EnabledByDefault bool
+	// StoreObjects is false for a check with store: false: the objects it
+	// matches are checked from memory but not written to the database on
+	// its account (another check may still store them).
+	StoreObjects bool
 
 	MatchResources []string
 	ExcludeTypes   []string
@@ -86,7 +90,9 @@ type rawDefinition struct {
 	Severity string `json:"severity"`
 	// Enabled is a pointer: unset means true.
 	Enabled *bool `json:"enabled"`
-	Match   struct {
+	// Store is a pointer: unset means true.
+	Store *bool `json:"store"`
+	Match struct {
 		Resources []string `json:"resources"`
 		Exclude   []string `json:"exclude"`
 	} `json:"match"`
@@ -120,6 +126,7 @@ func define(src Source, prg *goja.Program, core bool) (*Definition, error) {
 	d := &Definition{
 		Name: raw.Name, LegacyCategory: raw.Category, Severity: raw.Severity, Path: src.Path, Core: core,
 		EnabledByDefault: raw.Enabled == nil || *raw.Enabled,
+		StoreObjects:     raw.Store == nil || *raw.Store,
 		MatchResources:   raw.Match.Resources, ExcludeTypes: raw.Match.Exclude, ReadsResources: raw.Reads,
 		Uses: raw.Uses, Params: raw.Params, program: prg, For: time.Duration(raw.For * float64(time.Second)),
 		Interval: time.Duration(raw.Interval * float64(time.Second)),
