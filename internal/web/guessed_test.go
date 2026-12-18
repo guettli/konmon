@@ -47,7 +47,7 @@ func TestGuessedLevel(t *testing.T) {
 		Findings []Finding `json:"findings"`
 	}
 	get(t, h, "/api/findings", &fs)
-	var levels []string
+	levels := make([]string, 0, len(fs.Findings))
 	for _, f := range fs.Findings {
 		levels = append(levels, f.Level)
 	}
