@@ -31,6 +31,7 @@ False positives: 'konmon triage' fixes them in your config file, and
 * [konmon drain-check](konmon_drain-check.md)	 - Tell whether draining a Node is safe: PodDisruptionBudgets and room for its Pods elsewhere
 * [konmon findings](konmon_findings.md)	 - Show the findings which are open now, or were open at a given time
 * [konmon history](konmon_history.md)	 - Show the condition changes and findings of one object over time
+* [konmon orphaned](konmon_orphaned.md)	 - List resources which neither a controller nor a GitOps tool manages (created by hand, not in git)
 * [konmon report](konmon_report.md)	 - Tell the maintainers about a false positive, an idea or a bug
 * [konmon run](konmon_run.md)	 - Watch the cluster, record history and send alerts
 * [konmon secrets-keygen](konmon_secrets-keygen.md)	 - Create a post-quantum age key pair for --secrets-age-recipient
