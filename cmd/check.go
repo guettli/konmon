@@ -509,11 +509,11 @@ func check(ctx context.Context, cmd *cobra.Command, only []string) error {
 	if !isTerminal(out) {
 		switch {
 		case errors.Is(err, errFindings) && len(only) > 0:
-			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "konmon check: exit code 1: there are findings (see the output).")
+			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), cmd.CommandPath()+": exit code 1: there are findings (see the output).")
 		case errors.Is(err, errFindings):
-			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "konmon check: exit code 1: there are warning or critical findings (see the output).")
+			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), cmd.CommandPath()+": exit code 1: there are warning or critical findings (see the output).")
 		case errors.Is(err, errIncomplete):
-			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "konmon check: exit code 2: some resource types or API groups could not be listed (see the output).")
+			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), cmd.CommandPath()+": exit code 2: some resource types or API groups could not be listed (see the output).")
 		}
 	}
 	return err
