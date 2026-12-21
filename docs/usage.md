@@ -157,9 +157,9 @@ Example `history` output:
 ```
 kustomizations.kustomize.toolkit.fluxcd.io flux-system/infra uid=10cb7e5c-… first seen 2026-10-24 15:48:41
   2026-10-24 15:49:11  condition Ready=Unknown Progressing "Reconciliation in progress" [lastTransitionTime 2026-10-24 15:49:10]
-  2026-10-24 15:49:19  finding opened:   flux-system kustomizations infra Condition Ready=Unknown Progressing "Reconciliation in progress" (9s) [conditions]
+  2026-10-24 15:49:19  finding opened:   flux-system kustomizations infra Condition Ready=Unknown Progressing: Reconciliation in progress (9s) [conditions]
   2026-10-24 15:49:20  condition Ready=True ReconciliationSucceeded "Applied revision: released@sha1:ad79e3d…" [lastTransitionTime 2026-10-24 15:49:20]
-  2026-10-24 15:49:29  finding resolved: flux-system kustomizations infra Condition Ready=Unknown Progressing "Reconciliation in progress" (19s) [conditions]
+  2026-10-24 15:49:29  finding resolved: flux-system kustomizations infra Condition Ready=Unknown Progressing: Reconciliation in progress (19s) [conditions]
 ```
 
 
@@ -268,7 +268,7 @@ konmon contains all checks of [check-conditions](https://github.com/guettli/chec
 | `-v/--verbose` | `--log-level debug` |
 | `logs` | not ported: use `kubectl logs` |
 
-`--ignore-finding-regex` is matched against `check resource namespace/name message`, for example `conditions pods default/web-1 Condition Ready=False PodFailed "…"`. Condition types with the same status, reason and message are one finding (`Condition Failed/FailureTarget=True …`), so a regex for one type has to allow the others, and it hides the whole finding. `--while` tries each type on its own too, so `--while Failed=True` matches that finding. The age of a finding of several types is the age of the oldest.
+`--ignore-finding-regex` is matched against `check resource namespace/name message`, for example `conditions pods default/web-1 Condition Ready=False PodFailed: …`. Condition types with the same status, reason and message are one finding (`Condition Failed/FailureTarget=True …`), so a regex for one type has to allow the others, and it hides the whole finding. `--while` tries each type on its own too, so `--while Failed=True` matches that finding. The age of a finding of several types is the age of the oldest.
 
 Differences:
 

@@ -76,9 +76,15 @@ var globSpecial = regexp.MustCompile(`[*?\[\\]`)
 
 // ConditionMessage is a message rule which matches the findings of the
 // conditions check with this condition status and reason: their message
-// starts with it.
+// starts with it ('Condition Ready=False Reason: message', 'Condition
+// Ready=False Reason' without a message). Without a reason it matches all
+// findings of the condition with this status.
 func ConditionMessage(condition, status, reason string) string {
-	return "^" + regexp.QuoteMeta(fmt.Sprintf("Condition %s=%s %s ", condition, status, reason))
+	prefix := "^" + regexp.QuoteMeta(fmt.Sprintf("Condition %s=%s", condition, status))
+	if reason == "" {
+		return prefix + "( |$)"
+	}
+	return prefix + " " + regexp.QuoteMeta(reason) + "(:| |$)"
 }
 
 // Load reads and merges config files. No paths: an empty config.
@@ -274,7 +280,10 @@ func (r *IgnoreRule) Match(f *checks.Finding, now time.Time) bool {
 		return false
 	}
 	if r.message != nil && !r.message.MatchString(f.Message) {
-		return false
+		// A rule written for the message of an older konmon.
+		if legacy := f.LegacyMessage(); legacy == "" || !r.message.MatchString(legacy) {
+			return false
+		}
 	}
 	return true
 }

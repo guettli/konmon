@@ -86,7 +86,7 @@ func TestRetryCheck(t *testing.T) {
 
 func TestWhileLinesMatchEachConditionType(t *testing.T) {
 	f := &checks.Finding{Check: "conditions", Condition: "Failed/FailureTarget"}
-	line := `  ns jobs j Condition Failed/FailureTarget=True BackoffLimitExceeded "Job has reached the specified backoff limit" [conditions]`
+	line := `  ns jobs j Condition Failed/FailureTarget=True BackoffLimitExceeded: Job has reached the specified backoff limit [conditions]`
 	re := regexp.MustCompile(`Failed=True`)
 	if !slices.ContainsFunc(whileLines(f, line), re.MatchString) {
 		t.Errorf("Failed=True does not match %v", whileLines(f, line))

@@ -25,3 +25,39 @@ func TestFindingLine(t *testing.T) {
 		t.Errorf("WideLine of the core group:\n got %q\nwant %q", got, want)
 	}
 }
+
+func TestLegacyMessage(t *testing.T) {
+	cases := []struct {
+		f    Finding
+		want string
+	}{
+		{
+			Finding{
+				Check: "conditions", Condition: "Progressing", Message: `Condition Progressing=False ProgressDeadlineExceeded: ReplicaSet "rs" <timed out>`,
+				Details: map[string]string{"status": "False", "reason": "ProgressDeadlineExceeded", "message": `ReplicaSet "rs" <timed out>`},
+			},
+			`Condition Progressing=False ProgressDeadlineExceeded "ReplicaSet \"rs\" <timed out>"`,
+		},
+		{
+			Finding{
+				Check: "conditions", Condition: "Available", Message: "Condition Available=False MinimumReplicasUnavailable: no (available 1/3)",
+				Details: map[string]string{"status": "False", "reason": "MinimumReplicasUnavailable", "message": "no"},
+			},
+			`Condition Available=False MinimumReplicasUnavailable "no" available 1/3`,
+		},
+		{
+			Finding{
+				Check: "conditions", Condition: "Ready", Message: "Condition Ready=False",
+				Details: map[string]string{"status": "False"},
+			},
+			`Condition Ready=False  ""`,
+		},
+		{Finding{Check: "orphaned", Message: "not managed"}, ""},
+		{Finding{Check: "conditions", Message: "no condition"}, ""},
+	}
+	for _, c := range cases {
+		if got := c.f.LegacyMessage(); got != c.want {
+			t.Errorf("LegacyMessage of %q = %q, want %q", c.f.Message, got, c.want)
+		}
+	}
+}
