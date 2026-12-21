@@ -1,7 +1,10 @@
 package checks
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -146,3 +149,68 @@ func (f *Finding) line(now time.Time, resource string) string {
 func (f *Finding) Subject() string {
 	return fmt.Sprintf("%s %s %s/%s %s", f.Check, f.GVR.Resource, f.Namespace, f.Name, f.Message)
 }
+
+// LegacySubject is Subject with LegacyMessage, "" if there is none.
+func (f *Finding) LegacySubject() string {
+	m := f.LegacyMessage()
+	if m == "" {
+		return ""
+	}
+	return fmt.Sprintf("%s %s %s/%s %s", f.Check, f.GVR.Resource, f.Namespace, f.Name, m)
+}
+
+// LegacyMessage is the message of a finding of the core conditions check
+// as konmon wrote it until 2026-12, with the condition message quoted:
+//
+//	Condition Ready=False Reason "message"
+//
+// since then it is 'Condition Ready=False Reason: message'. Ignore rules
+// and --ignore-finding-regex written for the old message match it too. ""
+// for other findings.
+func (f *Finding) LegacyMessage() string {
+	if f.Check != "conditions" || f.Condition == "" || f.Details == nil {
+		return ""
+	}
+	status, ok := f.Details["status"]
+	if !ok {
+		return ""
+	}
+	m := fmt.Sprintf("Condition %s=%s %s %s", f.Condition, status, f.Details["reason"], jsonStringify(f.Details["message"]))
+	if a := availableSuffix.FindStringSubmatch(f.Message); a != nil {
+		m += " available " + a[1]
+	}
+	return m
+}
+
+// jsonStringify quotes s like JSON.stringify of goja: no HTML escapes, and
+// U+2028 and U+2029 unescaped (Go's encoder always escapes them).
+func jsonStringify(s string) string {
+	var out strings.Builder
+	out.WriteByte('"')
+	start := 0
+	for i, r := range s {
+		if r == '\u2028' || r == '\u2029' {
+			out.WriteString(jsonBody(s[start:i]))
+			out.WriteRune(r)
+			start = i + len(string(r))
+		}
+	}
+	out.WriteString(jsonBody(s[start:]))
+	out.WriteByte('"')
+	return out.String()
+}
+
+// jsonBody is the JSON string of s without the quotes.
+func jsonBody(s string) string {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(s); err != nil {
+		return ""
+	}
+	return strings.TrimSuffix(strings.TrimPrefix(strings.TrimSuffix(b.String(), "\n"), `"`), `"`)
+}
+
+// availableSuffix is the replica count of a Deployment without minimum
+// availability, which the old message had without parentheses.
+var availableSuffix = regexp.MustCompile(` \(available (\d+/\d+)\)$`)

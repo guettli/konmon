@@ -289,6 +289,18 @@ function negative(resource: string, t: string): boolean {
 }
 
 // A finished object (completed Pod, deleted Machine) is not unhealthy.
+// " Reason: message" for the finding: plain, as kubectl describe shows it.
+// Without a reason ": message", so a message is never taken for a reason
+// (the ignore rules of triage match the reason). A message with a line
+// break or another control character is quoted, to keep the finding on one
+// line.
+function reasonAndMessage(reason: string, message: string): string {
+  const t = message.trim();
+  const m = /[\x00-\x1f\x7f]/.test(t) ? JSON.stringify(t) : t;
+  const r = reason ? ` ${reason}` : "";
+  return m ? `${r}: ${m}` : r;
+}
+
 function done(t: string, status: string, reason: string): boolean {
   if (t === "MachinesReady") {
     // machinesets ... MachinesReady=False Deleted @ Machine/name
@@ -473,11 +485,11 @@ export default defineCheck({
       if (used.has(key)) key = `${condition} ${row.status} ${row.reason}`;
       for (let i = 2; used.has(key); i++) key = `${condition} ${row.status} ${row.reason} ${i}`;
       used.add(key);
-      let message = `Condition ${condition}=${row.status} ${row.reason} ${JSON.stringify(row.message)}`;
+      let message = `Condition ${condition}=${row.status}${reasonAndMessage(row.reason, row.message)}`;
       if (resource === "deployments" && row.reason === "MinimumReplicasUnavailable") {
         const desired = obj.spec?.replicas ?? 1;
         const available = obj.status?.availableReplicas ?? 0;
-        message += ` available ${available}/${desired}`;
+        message += ` (available ${available}/${desired})`;
       }
       const finding: Finding = {
         key,

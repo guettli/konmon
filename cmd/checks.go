@@ -162,7 +162,8 @@ func (ig *ignorer) ignored(f *checks.Finding, now time.Time) string {
 		return "" // a failing check is never hidden by a regex
 	}
 	for _, re := range ig.regexps {
-		if re.MatchString(f.Subject()) {
+		// LegacySubject: a regex written for the message of an older konmon.
+		if re.MatchString(f.Subject()) || (f.LegacySubject() != "" && re.MatchString(f.LegacySubject())) {
 			return "--ignore-finding-regex " + re.String()
 		}
 	}

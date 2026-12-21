@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -54,7 +55,7 @@ ignore:
 		at   time.Time
 		want int // index of the matching rule, -1 none
 	}{
-		{widget("team-a", "Stalled", `Condition Stalled=True Error "boom"`), now, -1}, // message must match
+		{widget("team-a", "Stalled", `Condition Stalled=True Error: boom`), now, -1}, // message must match
 		{widget("team-a", "Stalled", "Waiting for upstream"), now, 0},
 		{widget("team-a", "Failed/Stalled", "Waiting for upstream"), now, 0},               // one of the grouped types
 		{widget("team-a", "Stalled", "Waiting for upstream"), now.Add(12 * time.Hour), -1}, // expired
@@ -202,5 +203,49 @@ conditions:
 	}
 	if _, err := Load([]string{a, b}); err == nil {
 		t.Error("want an error for a conflict between files")
+	}
+}
+
+// A rule written for the quoted message of konmon until 2026-12, and the
+// rules ConditionMessage writes now, match the findings of today.
+func TestConditionMessageRules(t *testing.T) {
+	f := func(reason, message, text string) *checks.Finding {
+		return &checks.Finding{
+			Check: "conditions", Condition: "Progressing", Message: text,
+			Details: map[string]string{"status": "False", "reason": reason, "message": message},
+		}
+	}
+	timedOut := f("ProgressDeadlineExceeded", `ReplicaSet "web-1" has timed out progressing.`,
+		`Condition Progressing=False ProgressDeadlineExceeded: ReplicaSet "web-1" has timed out progressing.`)
+	other := f("Other", "x", "Condition Progressing=False Other: x")
+	prefix := f("ProgressDeadline", "", "Condition Progressing=False ProgressDeadline")
+	noReason := f("", "Error syncing", "Condition Progressing=False: Error syncing")
+	errReason := f("Error", "x", "Condition Progressing=False Error: x")
+	// Stored by an older konmon run (triage --from-db).
+	old := f("ProgressDeadlineExceeded", "y", `Condition Progressing=False ProgressDeadlineExceeded "y"`)
+	oldNoReason := f("", "z", `Condition Progressing=False  "z"`)
+	all := []*checks.Finding{timedOut, other, prefix, noReason, errReason, old, oldNoReason}
+	cases := []struct {
+		message string
+		want    []*checks.Finding
+	}{
+		{`^Condition Progressing=False ProgressDeadlineExceeded "ReplicaSet \\"web-1\\" has timed out`, []*checks.Finding{timedOut}},
+		{`^Condition Progressing=False ProgressDeadlineExceeded `, []*checks.Finding{timedOut, old}}, // written by an old triage
+		{ConditionMessage("Progressing", "False", "ProgressDeadlineExceeded"), []*checks.Finding{timedOut, old}},
+		{ConditionMessage("Progressing", "False", "ProgressDeadline"), []*checks.Finding{prefix}},
+		{ConditionMessage("Progressing", "False", "Error"), []*checks.Finding{errReason}},
+		{ConditionMessage("Progressing", "False", ""), []*checks.Finding{noReason, oldNoReason}},
+		{`has timed out progressing\.$`, []*checks.Finding{timedOut}},
+	}
+	for _, c := range cases {
+		cfg, err := Parse([]byte("ignore:\n  - message: '"+strings.ReplaceAll(c.message, "'", "''")+"'\n    comment: test\n"), "c.yaml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range all {
+			if got, want := cfg.Ignored(x, time.Now()) != nil, slices.Contains(c.want, x); got != want {
+				t.Errorf("rule %q on %q: %v, want %v", c.message, x.Message, got, want)
+			}
+		}
 	}
 }

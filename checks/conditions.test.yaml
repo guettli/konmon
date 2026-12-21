@@ -27,7 +27,7 @@ cases:
     expect:
       - key: Available
         condition: Available
-        message: 'Condition Available=False MinimumReplicasUnavailable "Deployment does not have minimum availability." available 1/3'
+        message: 'Condition Available=False MinimumReplicasUnavailable: Deployment does not have minimum availability. (available 1/3)'
         since: "2026-01-01T00:00:00Z"
         details: {status: "False", reason: MinimumReplicasUnavailable, message: Deployment does not have minimum availability.}
 
@@ -42,7 +42,7 @@ cases:
           - {type: Ready, status: "True"}
           - {type: DiskPressure, status: "True", reason: KubeletHasDiskPressure}
     expect:
-      - {condition: DiskPressure, message: 'Condition DiskPressure=True KubeletHasDiskPressure ""'}
+      - {condition: DiskPressure, message: 'Condition DiskPressure=True KubeletHasDiskPressure'}
 
   - name: unknown condition type is reported when not True
     resource: widgets.example.com
@@ -281,7 +281,7 @@ cases:
     expect:
       - key: Synced
         condition: Synced
-        message: 'Condition Synced=True Weird ""'
+        message: 'Condition Synced=True Weird'
         details: {status: "True", reason: Weird, message: ""}
 
   - name: a taught condition is still reported with its bad status
@@ -297,8 +297,24 @@ cases:
     expect:
       - key: Stalled
         condition: Stalled
-        message: 'Condition Stalled=True Stuck "no progress"'
+        message: 'Condition Stalled=True Stuck: no progress'
         details: {status: "True", reason: Stuck, message: no progress}
+
+  - name: a message with a line break is quoted, to stay on one line
+    resource: widgets.example.com
+    params:
+      rules:
+        widgets.example.com: {healthyWhenFalse: [Stalled]}
+    object:
+      metadata: {name: w1, namespace: team-a}
+      status:
+        conditions:
+          - {type: Stalled, status: "True", reason: Stuck, message: "no progress\nsee logs\n"}
+    expect:
+      - key: Stalled
+        condition: Stalled
+        message: 'Condition Stalled=True Stuck: "no progress\nsee logs"'
+        details: {status: "True", reason: Stuck, message: "no progress\nsee logs\n"}
 
   - name: rules for any resource and for the core group
     resource: pods
@@ -328,7 +344,7 @@ cases:
     expect:
       - key: Broken
         condition: Broken
-        message: 'Condition Broken=True X ""'
+        message: 'Condition Broken=True X'
         severity: info
         details: {status: "True", reason: X, message: "", polarity: guessed}
 
@@ -347,7 +363,7 @@ cases:
     expect:
       - key: Synced
         condition: Synced
-        message: 'Condition Synced=Unknown Pending ""'
+        message: 'Condition Synced=Unknown Pending'
         details: {status: Unknown, reason: Pending, message: ""}
 
   - name: rules which are not lists are ignored
@@ -363,7 +379,7 @@ cases:
     expect:
       - key: Ready
         condition: Ready
-        message: 'Condition Ready=False X ""'
+        message: 'Condition Ready=False X'
         details: {status: "False", reason: X, message: ""}
 
   - name: PVC condition Unused is informational
@@ -401,7 +417,7 @@ cases:
     expect:
       - key: Multipathd
         condition: Multipathd
-        message: 'Condition Multipathd=False MultipathdIsRunning "multipathd is running with a known issue"'
+        message: 'Condition Multipathd=False MultipathdIsRunning: multipathd is running with a known issue'
         details: {status: "False", reason: MultipathdIsRunning, message: multipathd is running with a known issue}
 
   - name: healthy system-upgrade-controller plan
@@ -451,7 +467,7 @@ cases:
       - {key: Started, condition: Started}
       - key: HasErrors
         condition: HasErrors
-        message: 'Condition HasErrors=True  "import job failed: 1 error"'
+        message: 'Condition HasErrors=True: import job failed: 1 error'
         details: {status: "True", reason: "", message: "import job failed: 1 error"}
 
   - name: healthy Keycloak
@@ -509,7 +525,7 @@ cases:
     expect:
       - key: RollingUpdate
         condition: RollingUpdate
-        message: 'Condition RollingUpdate=True  "Rolling out deployment update"'
+        message: 'Condition RollingUpdate=True: Rolling out deployment update'
         details: {status: "True", reason: "", message: Rolling out deployment update}
 
   - name: healthy ExternalSecret
@@ -539,7 +555,7 @@ cases:
         conditions:
           - {type: Stalled, status: "True", reason: Stalled, message: git clone failed}
     expect:
-      - {condition: Stalled, message: 'Condition Stalled=True Stalled "git clone failed"'}
+      - {condition: Stalled, message: 'Condition Stalled=True Stalled: git clone failed'}
 
   - name: kstatus Stalled outside of Rancher
     resource: kustomizations.kustomize.toolkit.fluxcd.io
@@ -575,8 +591,8 @@ cases:
           - {type: Updated, status: "False", reason: Error, message: "cluster agent disconnected"}
           - {type: PreBootstrapped, status: "Unknown", message: "waiting for bootstrap"}
     expect:
-      - {condition: Updated, message: 'Condition Updated=False Error "cluster agent disconnected"'}
-      - {condition: PreBootstrapped, message: 'Condition PreBootstrapped=Unknown  "waiting for bootstrap"'}
+      - {condition: Updated, message: 'Condition Updated=False Error: cluster agent disconnected'}
+      - {condition: PreBootstrapped, message: 'Condition PreBootstrapped=Unknown: waiting for bootstrap'}
 
   - name: Rancher fleet and RBAC steps
     resource: globalroles.management.cattle.io
@@ -679,7 +695,7 @@ cases:
           - {type: cilium.io/IPsTotal, status: "Unknown", reason: noreason, message: "3"}
           - {type: cilium.io/PoolConflict, status: "True", reason: cidr_overlap, message: "Pool overlaps with CIDR of other-pool"}
     expect:
-      - {condition: cilium.io/PoolConflict, message: 'Condition cilium.io/PoolConflict=True cidr_overlap "Pool overlaps with CIDR of other-pool"'}
+      - {condition: cilium.io/PoolConflict, message: 'Condition cilium.io/PoolConflict=True cidr_overlap: Pool overlaps with CIDR of other-pool'}
 
   - name: a type konmon does not know is guessed (info, polarity guessed), a known one is not
     resource: widgets.example.com

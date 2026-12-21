@@ -86,13 +86,20 @@ func TestRetryCheck(t *testing.T) {
 
 func TestWhileLinesMatchEachConditionType(t *testing.T) {
 	f := &checks.Finding{Check: "conditions", Condition: "Failed/FailureTarget"}
-	line := `  ns jobs j Condition Failed/FailureTarget=True BackoffLimitExceeded "Job has reached the specified backoff limit" [conditions]`
+	line := `  ns jobs j Condition Failed/FailureTarget=True BackoffLimitExceeded: Job has reached the specified backoff limit [conditions]`
 	re := regexp.MustCompile(`Failed=True`)
 	if !slices.ContainsFunc(whileLines(f, line), re.MatchString) {
 		t.Errorf("Failed=True does not match %v", whileLines(f, line))
 	}
 	if got := whileLines(&checks.Finding{Condition: "Ready"}, "x"); len(got) != 1 {
 		t.Errorf("one condition type: %v", got)
+	}
+	// A pattern written for the quoted message of an older konmon.
+	f.Message = "Condition Failed/FailureTarget=True BackoffLimitExceeded: Job has reached the specified backoff limit"
+	f.Details = map[string]string{"status": "True", "reason": "BackoffLimitExceeded", "message": "Job has reached the specified backoff limit"}
+	re = regexp.MustCompile(`Failed=True BackoffLimitExceeded "Job`)
+	if !slices.ContainsFunc(whileLines(f, line), re.MatchString) {
+		t.Errorf("old pattern does not match %v", whileLines(f, line))
 	}
 }
 
