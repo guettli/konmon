@@ -120,7 +120,8 @@ const managers: { name: string; labels: string[]; annotations: string[]; require
 // Custom resources an operator creates without ownerReference or label:
 // liqo's peering state, Calico's IPAM state, Cilium's security identities
 // (the agent allocates one per set of Pod labels, the operator collects the
-// unused ones). More with the param skipKinds.
+// unused ones) and endpoint slices (the operator batches CiliumEndpoints
+// into them). More with the param skipKinds.
 const operatorKinds: Record<string, string[]> = {
   "cilium.io": ["CiliumIdentity", "CiliumEndpointSlice"],
   "crd.projectcalico.org": ["IPAMBlock", "BlockAffinity", "IPAMHandle"],

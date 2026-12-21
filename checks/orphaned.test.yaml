@@ -800,6 +800,14 @@ cases:
         labels: {io.kubernetes.pod.namespace: istio-gateway}
       security-labels: {k8s:app: istio-ingressgateway}
     expect: []
+  - name: Cilium endpoint slice
+    resource: ciliumendpointslices.cilium.io
+    object:
+      kind: CiliumEndpointSlice
+      metadata: {name: ces-2xk9fd8gz-q4lzm}
+      namespace: app
+      endpoints: []
+    expect: []
   - name: Istio leader name without the annotation
     resource: configmaps
     available: [gateways.networking.istio.io]
