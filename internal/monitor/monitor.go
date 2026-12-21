@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"path"
 	"sync/atomic"
 	"time"
@@ -337,7 +338,7 @@ func (m *Monitor) apply(ctx context.Context, batch []any, now time.Time) error {
 
 func (m *Monitor) upsert(tx *store.Tx, e watch.Upsert, now time.Time) (changed bool, historyRows int, err error) {
 	obj := e.Obj
-	data, err := json.Marshal(obj.Object)
+	data, err := json.Marshal(withoutManagedFields(obj.Object))
 	if err != nil {
 		return false, 0, fmt.Errorf("encode %s %s/%s: %w", e.GVR.Resource, obj.GetNamespace(), obj.GetName(), err)
 	}
@@ -355,6 +356,30 @@ func (m *Monitor) upsert(tx *store.Tx, e watch.Upsert, now time.Time) (changed b
 	}
 	historyRows, err = tx.UpdateConditions(ref.UID, Conditions(obj, e.GVR), now)
 	return changed, historyRows, err
+}
+
+// withoutManagedFields returns a shallow copy of the object without
+// metadata.managedFields, for the database: the watcher keeps their
+// managers for checks (orphaned), but contentHash ignores them, so a stored
+// copy would go stale.
+func withoutManagedFields(obj map[string]any) map[string]any {
+	meta, ok := obj["metadata"].(map[string]any)
+	if !ok {
+		return obj
+	}
+	if _, ok := meta["managedFields"]; !ok {
+		return obj
+	}
+	m := make(map[string]any, len(meta))
+	for k, v := range meta {
+		if k != "managedFields" {
+			m[k] = v
+		}
+	}
+	o := make(map[string]any, len(obj))
+	maps.Copy(o, obj)
+	o["metadata"] = m
+	return o
 }
 
 // volatileConditionFields change without anything happening (heartbeats).

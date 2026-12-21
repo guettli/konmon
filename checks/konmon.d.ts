@@ -20,7 +20,18 @@ declare module "konmon" {
     readonly deletionTimestamp?: string;
     readonly finalizers?: readonly string[];
     readonly ownerReferences?: readonly OwnerReference[];
+    /** Who wrote the object: konmon keeps only manager, operation and subresource, each once. */
+    readonly managedFields?: readonly ManagedFieldsEntry[];
     readonly [key: string]: any;
+  }
+
+  export interface ManagedFieldsEntry {
+    /** The field manager, e.g. argocd-controller, kubectl-client-side-apply. */
+    readonly manager?: string;
+    /** Apply (server-side apply) or Update. */
+    readonly operation?: string;
+    /** Set for a write to a subresource, e.g. status. */
+    readonly subresource?: string;
   }
 
   export interface OwnerReference {

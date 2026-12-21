@@ -343,6 +343,64 @@ cases:
       metadata: {name: kube-apiserver-cp, namespace: app, annotations: {kubernetes.io/config.mirror: abc}}
     expect: []
 
+  # Field managers (metadata.managedFields, slimmed by konmon).
+  - name: CRD written by argocd-controller without tracking annotation
+    resource: customresourcedefinitions.apiextensions.k8s.io
+    object:
+      kind: CustomResourceDefinition
+      metadata:
+        name: apiinstances.gateway.mulesoft.com
+        annotations: {kubectl.kubernetes.io/last-applied-configuration: "{}"}
+        managedFields:
+          - {manager: argocd-controller, operation: Update}
+          - {manager: kube-apiserver, operation: Update, subresource: status}
+    expect: []
+  - name: Flux server-side apply without labels
+    resource: configmaps
+    object:
+      kind: ConfigMap
+      metadata:
+        name: x
+        namespace: app
+        managedFields: [{manager: kustomize-controller, operation: Apply}]
+    expect: []
+  - name: a GitOps manager of the status only does not count
+    resource: configmaps
+    object:
+      kind: ConfigMap
+      metadata:
+        name: x
+        namespace: app
+        managedFields: [{manager: argocd-controller, operation: Update, subresource: status}]
+    expect:
+      - {message: not managed by a controller or GitOps tool}
+  - name: field managers give hints
+    resource: configmaps
+    object:
+      kind: ConfigMap
+      metadata:
+        name: x
+        namespace: app
+        managedFields:
+          - {manager: kubectl-client-side-apply, operation: Update}
+          - {manager: kubectl-edit, operation: Update}
+          - {manager: kube-controller-manager, operation: Update}
+          - {manager: k3s, operation: Update}
+          - {manager: k3s-supervisor@node-1, operation: Update}
+    expect:
+      - {message: "not managed by a controller or GitOps tool; likely: kubectl apply, manager kubectl-edit"}
+  - name: the field manager helm adds no second helm hint
+    resource: configmaps
+    object:
+      kind: ConfigMap
+      metadata:
+        name: x
+        namespace: app
+        annotations: {meta.helm.sh/release-name: web, meta.helm.sh/release-namespace: app}
+        managedFields: [{manager: helm, operation: Update}]
+    expect:
+      - message: "not managed by a controller or GitOps tool; likely: helm release app/web"
+        group: "helm release app/web is not managed by a controller or GitOps tool"
   # Params.
   - name: managerAnnotations accepts plain helm installs
     resource: deployments.apps
@@ -357,6 +415,16 @@ cases:
     object:
       kind: ConfigMap
       metadata: {name: x, namespace: app, labels: {my.company/owned-by: team}}
+    expect: []
+  - name: fieldManagers
+    resource: configmaps
+    params: {fieldManagers: [my-deployer]}
+    object:
+      kind: ConfigMap
+      metadata:
+        name: x
+        namespace: app
+        managedFields: [{manager: my-deployer, operation: Apply}]
     expect: []
   - name: skipKinds
     resource: widgets.example.com
