@@ -16,12 +16,13 @@ konmon run --db konmon.db -n my-app,'team-*'
 # Exit code 1: warning or critical findings (or any finding of a named check);
 # 2: some types could not be listed; 3: konmon could not check.
 konmon check --context prod
-konmon check orphaned -n my-app                 # a named check shows and fails (exit 1) on its info findings too
+konmon check pod-evicted -n my-app              # a named check shows and fails (exit 1) on its info findings too
+konmon orphaned -n my-app                       # resources created by hand, not in git (= konmon check orphaned)
 konmon check -n 'my-app-*' --min-severity info  # one app, also best practice
 konmon check conditions 'pod-*'                 # only some checks (and the types they need)
 konmon check -o json | jq '.findings[] | select(.severity == "critical")'
 konmon check -o wide                            # resource.group (widgets.example.com), as in ignore rules
-konmon check orphaned --group=false             # each object, not one line per Helm release
+konmon orphaned --group=false                   # each object, not one line per Helm release
 
 # Again and again, like check-conditions forever / while.
 konmon check --repeat --interval 30s

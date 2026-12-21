@@ -181,7 +181,7 @@ Examples:
   konmon check --context prod
   konmon check -n my-app --min-severity info   # also best practice
   konmon check conditions 'pod-*'
-  konmon check orphaned -n my-app   # exit code 1 if there are orphans
+  konmon check orphaned -n my-app   # exit code 1 if there are orphans (= konmon orphaned)
   konmon check -o json | jq '.findings[] | select(.severity == "critical")'
   konmon check -o wide   # resource.group, as in ignore rules
   konmon check --while . --timeout 10m   # wait until healthy

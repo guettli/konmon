@@ -62,7 +62,10 @@ konmon check --context prod --min-severity info   # also best practice
 konmon check --context prod --min-severity crit   # only critical
 
 # A check named as an argument shows and fails on its info findings too: a CI gate.
-konmon check orphaned -n my-app
+konmon check pod-evicted -n my-app
+
+# Resources created by hand, not in git (like korphan): exit code 1 if there are any.
+konmon orphaned -n my-app
 
 # Wait until a condition is gone, or until all is healthy.
 konmon check --while StillProvisioning && music
