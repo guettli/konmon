@@ -118,8 +118,11 @@ const managers: { name: string; labels: string[]; annotations: string[]; require
 ];
 
 // Custom resources an operator creates without ownerReference or label:
-// liqo's peering state, Calico's IPAM state. More with the param skipKinds.
-const liqo: Record<string, string[]> = {
+// liqo's peering state, Calico's IPAM state, Cilium's security identities
+// (the agent allocates one per set of Pod labels, the operator collects the
+// unused ones). More with the param skipKinds.
+const operatorKinds: Record<string, string[]> = {
+  "cilium.io": ["CiliumIdentity", "CiliumEndpointSlice"],
   "crd.projectcalico.org": ["IPAMBlock", "BlockAffinity", "IPAMHandle"],
   "core.liqo.io": ["ForeignCluster"],
   "authentication.liqo.io": ["Identity", "Renew", "ResourceSlice", "Tenant"],
@@ -150,7 +153,7 @@ const liqo: Record<string, string[]> = {
     "VkOptionsTemplate",
   ],
 };
-const defaultSkipKinds = new Set(Object.entries(liqo).flatMap(([group, kinds]) => kinds.map((k) => `${group}/${k}`)));
+const defaultSkipKinds = new Set(Object.entries(operatorKinds).flatMap(([group, kinds]) => kinds.map((k) => `${group}/${k}`)));
 
 // Runtime state of an operator in a core kind (a ConfigMap), matched by a
 // distinctive label: the key alone, or key=value when the key is generic.
