@@ -154,7 +154,9 @@ const operatorKinds: Record<string, string[]> = {
     "VkOptionsTemplate",
   ],
 };
-const defaultSkipKinds = new Set(Object.entries(operatorKinds).flatMap(([group, kinds]) => kinds.map((k) => `${group}/${k}`)));
+const defaultSkipKinds = new Set(
+  Object.entries(operatorKinds).flatMap(([group, kinds]) => kinds.map((k) => `${group}/${k}`)),
+);
 
 // Runtime state of an operator in a core kind (a ConfigMap), matched by a
 // distinctive label: the key alone, or key=value when the key is generic.
