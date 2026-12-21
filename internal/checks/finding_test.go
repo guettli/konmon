@@ -61,3 +61,19 @@ func TestLegacyMessage(t *testing.T) {
 		}
 	}
 }
+
+func TestJSONStringify(t *testing.T) {
+	ls, ps := string(rune(0x2028)), string(rune(0x2029))
+	bs := `\`
+	cases := [][2]string{
+		{"a" + ls + "b" + ps + "c", `"a` + ls + "b" + ps + `c"`}, // goja does not escape them
+		{"a" + bs + "u2028", `"a` + bs + bs + `u2028"`},
+		{"<&>\n\"", `"<&>\n\""`},
+		{"", `""`},
+	}
+	for _, c := range cases {
+		if got := jsonStringify(c[0]); got != c[1] {
+			t.Errorf("jsonStringify(%q) = %q, want %q", c[0], got, c[1])
+		}
+	}
+}

@@ -652,7 +652,7 @@ func TestRelatedRulesNamespaces(t *testing.T) {
 	// only this one; in namespace shop; everywhere with the same status and
 	// reason (not db); every finding of the check.
 	if !slices.Equal(matches, []int{1, 1, 2, 3}) || !strings.HasPrefix(rules[0].YAML, "- check: conditions\n") ||
-		!strings.Contains(rules[2].YAML, `message: ^Condition Available=False MinimumReplicasUnavailable(:| |$)`) {
+		!strings.Contains(rules[2].YAML, `message: '^Condition Available=False MinimumReplicasUnavailable(: | \(available |$| ")'`) {
 		t.Errorf("rules: %+v", rules)
 	}
 	// Every rule is valid in a config file.

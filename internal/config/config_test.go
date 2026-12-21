@@ -219,16 +219,22 @@ func TestConditionMessageRules(t *testing.T) {
 		`Condition Progressing=False ProgressDeadlineExceeded: ReplicaSet "web-1" has timed out progressing.`)
 	other := f("Other", "x", "Condition Progressing=False Other: x")
 	prefix := f("ProgressDeadline", "", "Condition Progressing=False ProgressDeadline")
-	noReason := f("", "x", "Condition Progressing=False x")
+	noReason := f("", "Error syncing", "Condition Progressing=False: Error syncing")
+	errReason := f("Error", "x", "Condition Progressing=False Error: x")
+	// Stored by an older konmon run (triage --from-db).
+	old := f("ProgressDeadlineExceeded", "y", `Condition Progressing=False ProgressDeadlineExceeded "y"`)
+	oldNoReason := f("", "z", `Condition Progressing=False  "z"`)
+	all := []*checks.Finding{timedOut, other, prefix, noReason, errReason, old, oldNoReason}
 	cases := []struct {
 		message string
 		want    []*checks.Finding
 	}{
 		{`^Condition Progressing=False ProgressDeadlineExceeded "ReplicaSet \\"web-1\\" has timed out`, []*checks.Finding{timedOut}},
-		{`^Condition Progressing=False ProgressDeadlineExceeded `, []*checks.Finding{timedOut}}, // written by an old triage
-		{ConditionMessage("Progressing", "False", "ProgressDeadlineExceeded"), []*checks.Finding{timedOut}},
+		{`^Condition Progressing=False ProgressDeadlineExceeded `, []*checks.Finding{timedOut, old}}, // written by an old triage
+		{ConditionMessage("Progressing", "False", "ProgressDeadlineExceeded"), []*checks.Finding{timedOut, old}},
 		{ConditionMessage("Progressing", "False", "ProgressDeadline"), []*checks.Finding{prefix}},
-		{ConditionMessage("Progressing", "False", ""), []*checks.Finding{timedOut, other, prefix, noReason}},
+		{ConditionMessage("Progressing", "False", "Error"), []*checks.Finding{errReason}},
+		{ConditionMessage("Progressing", "False", ""), []*checks.Finding{noReason, oldNoReason}},
 		{`has timed out progressing\.$`, []*checks.Finding{timedOut}},
 	}
 	for _, c := range cases {
@@ -236,7 +242,7 @@ func TestConditionMessageRules(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, x := range []*checks.Finding{timedOut, other, prefix, noReason} {
+		for _, x := range all {
 			if got, want := cfg.Ignored(x, time.Now()) != nil, slices.Contains(c.want, x); got != want {
 				t.Errorf("rule %q on %q: %v, want %v", c.message, x.Message, got, want)
 			}

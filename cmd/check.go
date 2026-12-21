@@ -800,13 +800,19 @@ func failing(f *checks.Finding, only []string) bool {
 // type, so that "Failed=True" matches, like in check-conditions.
 func whileLines(f *checks.Finding, line string) []string {
 	lines := []string{line}
+	// A pattern written for the quoted message of an older konmon.
+	if legacy := f.LegacyMessage(); legacy != "" && strings.Contains(line, f.Message) {
+		lines = append(lines, strings.Replace(line, f.Message, legacy, 1))
+	}
 	types := strings.Split(f.Condition, "/")
 	if len(types) < 2 {
 		return lines
 	}
 	merged := "Condition " + f.Condition + "="
-	for _, t := range types {
-		lines = append(lines, strings.Replace(line, merged, "Condition "+t+"=", 1))
+	for _, l := range slices.Clone(lines) {
+		for _, t := range types {
+			lines = append(lines, strings.Replace(l, merged, "Condition "+t+"=", 1))
+		}
 	}
 	return lines
 }

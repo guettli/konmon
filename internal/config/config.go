@@ -75,16 +75,23 @@ func GlobQuote(s string) string {
 var globSpecial = regexp.MustCompile(`[*?\[\\]`)
 
 // ConditionMessage is a message rule which matches the findings of the
-// conditions check with this condition status and reason: their message
-// starts with it ('Condition Ready=False Reason: message', 'Condition
-// Ready=False Reason' without a message). Without a reason it matches all
-// findings of the condition with this status.
+// conditions check with this condition status and reason: 'Condition
+// Ready=False Reason: message', 'Condition Ready=False Reason' without a
+// message, 'Condition Ready=False: message' without a reason.
+//
+// It matches the quoted message of konmon until 2026-12 too ('Condition
+// Ready=False Reason "message"'), which the database of an older
+// 'konmon run' holds (triage --from-db).
 func ConditionMessage(condition, status, reason string) string {
-	prefix := "^" + regexp.QuoteMeta(fmt.Sprintf("Condition %s=%s", condition, status))
+	prefix := "^" + regexp.QuoteMeta(fmt.Sprintf("Condition %s=%s %s", condition, status, reason))
+	// "Reason" ends the message, or ": message" follows, or the replica
+	// count of a Deployment, or the old ' "message"'.
+	end := `(: | \(available |$| ")`
 	if reason == "" {
-		return prefix + "( |$)"
+		prefix = strings.TrimSuffix(prefix, " ")
+		end = `(: |$|  ")`
 	}
-	return prefix + " " + regexp.QuoteMeta(reason) + "(:| |$)"
+	return prefix + end
 }
 
 // Load reads and merges config files. No paths: an empty config.

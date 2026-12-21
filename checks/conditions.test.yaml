@@ -467,7 +467,7 @@ cases:
       - {key: Started, condition: Started}
       - key: HasErrors
         condition: HasErrors
-        message: 'Condition HasErrors=True import job failed: 1 error'
+        message: 'Condition HasErrors=True: import job failed: 1 error'
         details: {status: "True", reason: "", message: "import job failed: 1 error"}
 
   - name: healthy Keycloak
@@ -525,7 +525,7 @@ cases:
     expect:
       - key: RollingUpdate
         condition: RollingUpdate
-        message: 'Condition RollingUpdate=True Rolling out deployment update'
+        message: 'Condition RollingUpdate=True: Rolling out deployment update'
         details: {status: "True", reason: "", message: Rolling out deployment update}
 
   - name: healthy ExternalSecret
@@ -592,7 +592,7 @@ cases:
           - {type: PreBootstrapped, status: "Unknown", message: "waiting for bootstrap"}
     expect:
       - {condition: Updated, message: 'Condition Updated=False Error: cluster agent disconnected'}
-      - {condition: PreBootstrapped, message: 'Condition PreBootstrapped=Unknown waiting for bootstrap'}
+      - {condition: PreBootstrapped, message: 'Condition PreBootstrapped=Unknown: waiting for bootstrap'}
 
   - name: Rancher fleet and RBAC steps
     resource: globalroles.management.cattle.io

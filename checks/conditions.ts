@@ -290,14 +290,15 @@ function negative(resource: string, t: string): boolean {
 
 // A finished object (completed Pod, deleted Machine) is not unhealthy.
 // " Reason: message" for the finding: plain, as kubectl describe shows it.
-// A message with a line break or another control character is quoted, to
-// keep the finding on one line.
+// Without a reason ": message", so a message is never taken for a reason
+// (the ignore rules of triage match the reason). A message with a line
+// break or another control character is quoted, to keep the finding on one
+// line.
 function reasonAndMessage(reason: string, message: string): string {
   const t = message.trim();
   const m = /[\x00-\x1f\x7f]/.test(t) ? JSON.stringify(t) : t;
-  if (reason && m) return ` ${reason}: ${m}`;
-  if (reason || m) return ` ${reason || m}`;
-  return "";
+  const r = reason ? ` ${reason}` : "";
+  return m ? `${r}: ${m}` : r;
 }
 
 function done(t: string, status: string, reason: string): boolean {

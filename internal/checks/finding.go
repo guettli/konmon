@@ -175,17 +175,40 @@ func (f *Finding) LegacyMessage() string {
 	if !ok {
 		return ""
 	}
-	var b bytes.Buffer
-	enc := json.NewEncoder(&b) // like JSON.stringify: no HTML escapes
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(f.Details["message"]); err != nil {
-		return ""
-	}
-	m := fmt.Sprintf("Condition %s=%s %s %s", f.Condition, status, f.Details["reason"], strings.TrimSuffix(b.String(), "\n"))
+	m := fmt.Sprintf("Condition %s=%s %s %s", f.Condition, status, f.Details["reason"], jsonStringify(f.Details["message"]))
 	if a := availableSuffix.FindStringSubmatch(f.Message); a != nil {
 		m += " available " + a[1]
 	}
 	return m
+}
+
+// jsonStringify quotes s like JSON.stringify of goja: no HTML escapes, and
+// U+2028 and U+2029 unescaped (Go's encoder always escapes them).
+func jsonStringify(s string) string {
+	var out strings.Builder
+	out.WriteByte('"')
+	start := 0
+	for i, r := range s {
+		if r == '\u2028' || r == '\u2029' {
+			out.WriteString(jsonBody(s[start:i]))
+			out.WriteRune(r)
+			start = i + len(string(r))
+		}
+	}
+	out.WriteString(jsonBody(s[start:]))
+	out.WriteByte('"')
+	return out.String()
+}
+
+// jsonBody is the JSON string of s without the quotes.
+func jsonBody(s string) string {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(s); err != nil {
+		return ""
+	}
+	return strings.TrimSuffix(strings.TrimPrefix(strings.TrimSuffix(b.String(), "\n"), `"`), `"`)
 }
 
 // availableSuffix is the replica count of a Deployment without minimum
