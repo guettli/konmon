@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"reflect"
 	"slices"
 	"sync"
 	"testing"
@@ -35,8 +36,33 @@ func newJob(name, uid string) *unstructured.Unstructured {
 	u.SetNamespace("ns")
 	u.SetName(name)
 	u.SetUID(types.UID(uid))
-	u.SetManagedFields([]metav1.ManagedFieldsEntry{{Manager: "kubectl"}})
+	u.SetManagedFields(managedFields())
 	return u
+}
+
+// managedFields are two writes of kubectl and one of the API server, with
+// fields and times.
+func managedFields() []metav1.ManagedFieldsEntry {
+	now := metav1.Now()
+	fields := metav1.NewFieldsV1(`{"f:spec":{}}`)
+	return []metav1.ManagedFieldsEntry{
+		{Manager: "kubectl", Operation: metav1.ManagedFieldsOperationUpdate, Time: &now, FieldsType: "FieldsV1", FieldsV1: fields, APIVersion: "v1"},
+		{Manager: "kubectl", Operation: metav1.ManagedFieldsOperationUpdate, Time: &now, FieldsType: "FieldsV1", FieldsV1: fields, APIVersion: "v1"},
+		{Manager: "kube-apiserver", Operation: metav1.ManagedFieldsOperationUpdate, Subresource: "status", Time: &now, FieldsType: "FieldsV1", FieldsV1: fields},
+	}
+}
+
+// checkSlimManagedFields fails unless managedFields hold only the managers
+// of managedFields(), each once.
+func checkSlimManagedFields(t *testing.T, u *unstructured.Unstructured) {
+	t.Helper()
+	want := []metav1.ManagedFieldsEntry{
+		{Manager: "kubectl", Operation: metav1.ManagedFieldsOperationUpdate},
+		{Manager: "kube-apiserver", Operation: metav1.ManagedFieldsOperationUpdate, Subresource: "status"},
+	}
+	if got := u.GetManagedFields(); !reflect.DeepEqual(got, want) {
+		t.Errorf("managedFields = %+v, want %+v", got, want)
+	}
 }
 
 func next(t *testing.T, events <-chan any) any {
@@ -79,9 +105,7 @@ func TestWatcherSendsUpsertSyncedAndDelete(t *testing.T) {
 	if !ok || up.Obj.GetName() != "a" || up.GVR != jobsGVR {
 		t.Fatalf("want Upsert of a, got %#v", up)
 	}
-	if len(up.Obj.GetManagedFields()) != 0 {
-		t.Error("managedFields should be stripped")
-	}
+	checkSlimManagedFields(t, up.Obj)
 	synced, ok := next(t, events).(Synced)
 	if !ok {
 		t.Fatalf("want Synced, got %#v", synced)
@@ -427,7 +451,7 @@ func newSecretMetadata(name, uid string) *metav1.PartialObjectMetadata {
 			Namespace: "ns", Name: name, UID: types.UID(uid),
 			Labels:        map[string]string{"app": "web"},
 			Annotations:   map[string]string{lastApplied: `{"data":{"key":"dmFsdWU="}}`, "keep": "me"},
-			ManagedFields: []metav1.ManagedFieldsEntry{{Manager: "kubectl"}},
+			ManagedFields: managedFields(),
 		},
 	}
 }
@@ -483,8 +507,9 @@ func checkMetadataOnly(t *testing.T, u *unstructured.Unstructured, name string) 
 	if _, ok := u.GetAnnotations()[lastApplied]; ok || u.GetAnnotations()["keep"] != "me" {
 		t.Errorf("annotations %v", u.GetAnnotations())
 	}
-	if len(u.GetManagedFields()) != 0 || u.GetLabels()["app"] != "web" {
-		t.Errorf("managedFields %v, labels %v", u.GetManagedFields(), u.GetLabels())
+	checkSlimManagedFields(t, u)
+	if u.GetLabels()["app"] != "web" {
+		t.Errorf("labels %v", u.GetLabels())
 	}
 }
 

@@ -22,13 +22,19 @@
 // A Pod or Job without owner is only reported once it is older than
 // maxDebugPodAge: `kubectl run` for debugging is fine for a while.
 //
+// A GitOps tool also marks what it writes as the field manager in
+// metadata.managedFields (argocd-controller, kustomize-controller): Argo CD
+// sets no tracking annotation on some objects (CRDs), the field manager is
+// there anyway. A write to a subresource (status) does not count.
+//
 // Unlike korphan: the marks of GitOps tools count even if the tool is not
 // in the cluster. An operator counts as installed if konmon watches one of
 // its types (ctx.resources()), not if discovery lists its group. So
 // with RBAC that hides cert-manager's types, or --exclude-resource of all of
-// them, its TLS Secrets are reported. konmon strips managedFields, so there
-// are no "manager X" hints, and Secrets are metadata only, so a Secret
-// applied with kubectl apply gets no "kubectl apply" hint. Labels which an
+// them, its TLS Secrets are reported. konmon keeps only the managers of
+// managedFields: they give "manager X" hints. Secrets are metadata only, so
+// a Secret applied with kubectl apply gets no "kubectl apply" hint (but a
+// "manager kubectl-client-side-apply" one). Labels which an
 // operator adds to objects it only reads (readMarkerLabels) do not make an
 // object managed; korphan v0.0.15 counts them (#68).
 //
@@ -85,16 +91,25 @@ const systemNamespaces = new Set(["kube-system", "kube-public", "kube-node-lease
 // How a tool marks what it applies. The marks count whether or not the
 // tool's types are in the cluster (a GitOps tool may run in another
 // cluster), unless the tool has requires: the API group it needs here.
-const managers: { name: string; labels: string[]; annotations: string[]; requires?: string }[] = [
+// fieldManagers: the names in metadata.managedFields of what the tool writes.
+const managers: {
+  name: string;
+  labels: string[];
+  annotations: string[];
+  fieldManagers?: string[];
+  requires?: string;
+}[] = [
   {
     name: "flux",
     labels: ["kustomize.toolkit.fluxcd.io/name", "helm.toolkit.fluxcd.io/name"],
     annotations: [],
+    fieldManagers: ["kustomize-controller", "helm-controller"],
   },
   {
     name: "argocd",
     labels: ["argocd.argoproj.io/instance"],
     annotations: ["argocd.argoproj.io/tracking-id"],
+    fieldManagers: ["argocd-controller"],
   },
   {
     name: "fleet",
@@ -443,11 +458,27 @@ const helmCharts = "helmcharts.helm.cattle.io";
 function marked(obj: KubeObject, cl: Cluster, p: Params): boolean {
   const labels: Labels = obj.metadata.labels ?? {};
   const annotations: Labels = obj.metadata.annotations ?? {};
+  const writers = fieldManagers(obj);
   for (const m of cl.managers) {
     if (m.labels.some((k) => k in labels) || m.annotations.some((k) => k in annotations)) return true;
+    if (m.fieldManagers?.some((f) => writers.includes(f))) return true;
   }
-  return p.managerLabels.some((k) => k in labels) || p.managerAnnotations.some((k) => k in annotations);
+  return (
+    p.managerLabels.some((k) => k in labels) ||
+    p.managerAnnotations.some((k) => k in annotations) ||
+    p.fieldManagers.some((f) => writers.includes(f))
+  );
 }
+
+// The field managers which wrote the object itself, not a subresource
+// (status).
+function fieldManagers(obj: KubeObject): string[] {
+  return (obj.metadata.managedFields ?? []).filter((e) => !e.subresource && e.manager).map((e) => e.manager ?? "");
+}
+
+// Field managers which write to every object, or which the other hints
+// name already: no hint.
+const commonFieldManagers = new Set(["kube-apiserver", "kube-controller-manager", "kubectl-client-side-apply"]);
 
 // The release ("namespace/name") a HelmChart installs, if the helm-controller
 // manages it and the HelmChart is managed itself: one of the distribution
@@ -570,6 +601,10 @@ function hints(obj: KubeObject): string[] {
   }
   if (labels["kapp.k14s.io/app"]) add(`kapp (app id ${labels["kapp.k14s.io/app"]})`);
   if ("kubectl.kubernetes.io/last-applied-configuration" in annotations) add("kubectl apply");
+  for (const m of fieldManagers(obj)) {
+    if (m === "kubectl-client-side-apply") add("kubectl apply");
+    else if (!commonFieldManagers.has(m)) add(`manager ${m}`);
+  }
   // Values come from the object: keep the message on one line.
   return out.map((h) => (/[\x00-\x1f\x7f]/.test(h) ? JSON.stringify(h) : h));
 }
@@ -624,6 +659,7 @@ type Params = {
   maxDebugPodAge: string;
   managerLabels: string[];
   managerAnnotations: string[];
+  fieldManagers: string[];
   skipKinds: string[];
   ignoreNames: string[];
 };
@@ -646,6 +682,9 @@ export default defineCheck<Params>({
     // not know. ["meta.helm.sh/release-name"] accepts plain helm installs.
     managerLabels: [],
     managerAnnotations: [],
+    // Field managers (metadata.managedFields) which mark an object as
+    // managed, for tools konmon does not know.
+    fieldManagers: [],
     // More operator kinds as "group/Kind" ("Kind" for the core group).
     skipKinds: [],
     // Globs of object names which are never reported.

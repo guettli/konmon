@@ -613,7 +613,7 @@ func (w *Watcher) list(ctx context.Context, gvr schema.GroupVersionResource, nam
 			return nil
 		}
 		if u, ok := obj.(*unstructured.Unstructured); ok && !metadataOnly {
-			u.SetManagedFields(nil)
+			SlimManagedFields(u)
 			items = append(items, Item{GVR: gvr, Obj: u})
 		}
 		return nil
@@ -644,7 +644,7 @@ var CopyAnnotations = []string{
 }
 
 // StripToMetadata returns a copy of obj with only apiVersion, kind and
-// metadata, without managedFields and the annotations which hold a copy of
+// metadata, with slim managedFields (SlimManagedFields), without the annotations which hold a copy of
 // the object (CopyAnnotations): what konmon knows of a MetadataOnly type.
 func StripToMetadata(obj *unstructured.Unstructured) *unstructured.Unstructured {
 	u := &unstructured.Unstructured{Object: map[string]any{}}
@@ -653,7 +653,7 @@ func StripToMetadata(obj *unstructured.Unstructured) *unstructured.Unstructured 
 			u.Object[k] = runtime.DeepCopyJSONValue(v)
 		}
 	}
-	u.SetManagedFields(nil)
+	SlimManagedFields(u)
 	if a := u.GetAnnotations(); a != nil {
 		n := len(a)
 		for _, k := range CopyAnnotations {
@@ -860,7 +860,7 @@ func (w *Watcher) start(ctx context.Context, gvr schema.GroupVersionResource) {
 		client        listWatcher    = dynamicClient{w.Dynamic.Resource(gvr)}
 		watchListFrom any            = w.Dynamic
 		objType       runtime.Object = &unstructured.Unstructured{}
-		transform                    = stripManagedFields
+		transform                    = slimManagedFields
 	)
 	if w.metadataOnly(gvr.GroupResource()) {
 		client, watchListFrom, objType = metadataClient{w.Metadata.Resource(gvr)}, w.Metadata, &metav1.PartialObjectMetadata{}
@@ -980,15 +980,31 @@ func (m metadataClient) Watch(ctx context.Context, opts metav1.ListOptions) (wat
 	return m.c.Watch(ctx, opts)
 }
 
-// stripManagedFields drops metadata.managedFields: it is large and not
-// interesting for monitoring.
-func stripManagedFields(obj any) (any, error) {
-	if u, ok := obj.(*unstructured.Unstructured); ok {
-		u.SetManagedFields(nil)
-		return u, nil
-	}
+// slimManagedFields is the informer transform of SlimManagedFields.
+func slimManagedFields(obj any) (any, error) {
 	if acc, ok := obj.(metav1.Object); ok {
-		acc.SetManagedFields(nil)
+		SlimManagedFields(acc)
 	}
 	return obj, nil
+}
+
+// SlimManagedFields keeps of metadata.managedFields only who wrote the
+// object: manager, operation and subresource of each entry, once. The
+// fields and times are large, change on every write and are not
+// interesting for monitoring; the managers are (the orphaned check: an
+// object written by argocd-controller is managed by Argo CD, even without
+// its tracking annotation).
+func SlimManagedFields(obj metav1.Object) {
+	mf := obj.GetManagedFields()
+	if len(mf) == 0 {
+		return
+	}
+	out := make([]metav1.ManagedFieldsEntry, 0, len(mf))
+	for _, e := range mf {
+		s := metav1.ManagedFieldsEntry{Manager: e.Manager, Operation: e.Operation, Subresource: e.Subresource}
+		if !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	obj.SetManagedFields(out)
 }
