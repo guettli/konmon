@@ -865,3 +865,16 @@ func TestObservePodAlsoWhenNotStored(t *testing.T) {
 		t.Errorf("forgotten Secrets %v, want [db]", forgotten)
 	}
 }
+
+func TestWithoutManagedFields(t *testing.T) {
+	obj := map[string]any{"kind": "ConfigMap", "metadata": map[string]any{
+		"name": "x", "managedFields": []any{map[string]any{"manager": "kubectl"}},
+	}}
+	got := withoutManagedFields(obj)
+	if _, ok := got["metadata"].(map[string]any)["managedFields"]; ok || got["metadata"].(map[string]any)["name"] != "x" || got["kind"] != "ConfigMap" {
+		t.Errorf("got %v", got)
+	}
+	if _, ok := obj["metadata"].(map[string]any)["managedFields"]; !ok {
+		t.Error("the object itself was changed")
+	}
+}

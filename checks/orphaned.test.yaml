@@ -385,8 +385,22 @@ cases:
           - {manager: kubectl-client-side-apply, operation: Update}
           - {manager: kubectl-edit, operation: Update}
           - {manager: kube-controller-manager, operation: Update}
+          - {manager: k3s, operation: Update}
+          - {manager: k3s-supervisor@node-1, operation: Update}
     expect:
       - {message: "not managed by a controller or GitOps tool; likely: kubectl apply, manager kubectl-edit"}
+  - name: the field manager helm adds no second helm hint
+    resource: configmaps
+    object:
+      kind: ConfigMap
+      metadata:
+        name: x
+        namespace: app
+        annotations: {meta.helm.sh/release-name: web, meta.helm.sh/release-namespace: app}
+        managedFields: [{manager: helm, operation: Update}]
+    expect:
+      - message: "not managed by a controller or GitOps tool; likely: helm release app/web"
+        group: "helm release app/web is not managed by a controller or GitOps tool"
   # Params.
   - name: managerAnnotations accepts plain helm installs
     resource: deployments.apps

@@ -32,9 +32,9 @@
 // its types (ctx.resources()), not if discovery lists its group. So
 // with RBAC that hides cert-manager's types, or --exclude-resource of all of
 // them, its TLS Secrets are reported. konmon keeps only the managers of
-// managedFields: they give "manager X" hints. Secrets are metadata only, so
-// a Secret applied with kubectl apply gets no "kubectl apply" hint (but a
-// "manager kubectl-client-side-apply" one). Labels which an
+// managedFields: they give "manager X" hints. Secrets are metadata only,
+// without the last-applied annotation; a Secret applied with kubectl apply
+// gets the "kubectl apply" hint from its field manager. Labels which an
 // operator adds to objects it only reads (readMarkerLabels) do not make an
 // object managed; korphan v0.0.15 counts them (#68).
 //
@@ -476,9 +476,22 @@ function fieldManagers(obj: KubeObject): string[] {
   return (obj.metadata.managedFields ?? []).filter((e) => !e.subresource && e.manager).map((e) => e.manager ?? "");
 }
 
-// Field managers which write to every object, or which the other hints
-// name already: no hint.
-const commonFieldManagers = new Set(["kube-apiserver", "kube-controller-manager", "kubectl-client-side-apply"]);
+// Field managers which only modify objects others created (the
+// distribution, aggregation, CA injection, restarts, reloads), or which say
+// nothing: no hint.
+const commonFieldManagers = new Set([
+  "kube-apiserver",
+  "kube-controller-manager",
+  "kubelet",
+  "k3s",
+  "rke2",
+  "clusterrole-aggregation-controller",
+  "cert-manager-cainjector",
+  "kubectl-rollout",
+  "Reloader",
+  "before-first-apply",
+  "Go-http-client",
+]);
 
 // The release ("namespace/name") a HelmChart installs, if the helm-controller
 // manages it and the HelmChart is managed itself: one of the distribution
@@ -603,7 +616,9 @@ function hints(obj: KubeObject): string[] {
   if ("kubectl.kubernetes.io/last-applied-configuration" in annotations) add("kubectl apply");
   for (const m of fieldManagers(obj)) {
     if (m === "kubectl-client-side-apply") add("kubectl apply");
-    else if (!commonFieldManagers.has(m)) add(`manager ${m}`);
+    else if (m === "helm") {
+      if (!out.some((h) => h.startsWith("helm"))) add("helm");
+    } else if (!commonFieldManagers.has(m) && !m.startsWith("k3s-supervisor@")) add(`manager ${m}`);
   }
   // Values come from the object: keep the message on one line.
   return out.map((h) => (/[\x00-\x1f\x7f]/.test(h) ? JSON.stringify(h) : h));

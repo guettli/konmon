@@ -636,3 +636,31 @@ func TestServerVersions(t *testing.T) {
 		t.Fatalf("after a failed read: %v", got)
 	}
 }
+
+func TestSlimManagedFieldsUnstructured(t *testing.T) {
+	u := &unstructured.Unstructured{Object: map[string]any{"metadata": map[string]any{
+		"name": "x",
+		"managedFields": []any{
+			map[string]any{"manager": "argocd-controller", "operation": "Update", "fieldsV1": map[string]any{"f:spec": map[string]any{}}, "time": "2026-12-21T13:03:47Z"},
+			map[string]any{"manager": "argocd-controller", "operation": "Update", "time": "2026-12-21T14:00:00Z"},
+			map[string]any{"manager": "kube-apiserver", "operation": "Update", "subresource": "status"},
+			"not an entry",
+			map[string]any{"operation": "Update"}, // no manager
+		},
+	}}}
+	SlimManagedFields(u)
+	want := []any{
+		map[string]any{"manager": "argocd-controller", "operation": "Update"},
+		map[string]any{"manager": "kube-apiserver", "operation": "Update", "subresource": "status"},
+	}
+	if got := u.Object["metadata"].(map[string]any)["managedFields"]; !reflect.DeepEqual(got, want) {
+		t.Errorf("managedFields = %v, want %v", got, want)
+	}
+
+	// Nothing usable: removed, not left as it was.
+	u = &unstructured.Unstructured{Object: map[string]any{"metadata": map[string]any{"name": "x", "managedFields": "garbage"}}}
+	SlimManagedFields(u)
+	if _, ok := u.Object["metadata"].(map[string]any)["managedFields"]; ok {
+		t.Errorf("managedFields kept: %v", u.Object)
+	}
+}
