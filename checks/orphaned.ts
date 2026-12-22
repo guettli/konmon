@@ -19,8 +19,13 @@
 // ownerReference (a label in the domain of an installed operator's API
 // group, cert-manager Secrets, GitOps credentials, leader-election
 // ConfigMaps, istiod's CA, kinds on the skip list).
+// Rancher counts as such an operator for what only Rancher itself wrote
+// (field managers rancher and rancher-v*), unless a user created it through
+// the Rancher API (field.cattle.io/creatorId). A PersistentVolumeClaim of a
+// volumeClaimTemplate of an existing StatefulSet is managed too.
 // A Pod or Job without owner is only reported once it is older than
-// maxDebugPodAge: `kubectl run` for debugging is fine for a while.
+// maxDebugPodAge: `kubectl run` for debugging is fine for a while; a Job
+// with ttlSecondsAfterFinished never (it deletes itself).
 //
 // A GitOps tool also marks what it writes as the field manager in
 // metadata.managedFields (argocd-controller, kustomize-controller): Argo CD
@@ -115,6 +120,8 @@ const managers: {
     name: "fleet",
     labels: ["fleet.cattle.io/bundle-name"],
     annotations: [],
+    // The Fleet controller's own state (migration markers).
+    fieldManagers: ["fleet"],
   },
   {
     // cert-manager sets no ownerReference on the TLS Secret of a Certificate.
@@ -567,6 +574,45 @@ function rancherSystemChart(obj: KubeObject, cl: Cluster): boolean {
   return rancherSystemCharts.has(`${ns}/${name}`);
 }
 
+// Written by Rancher itself and nobody else: its settings, features,
+// drivers, CRDs, built-in roles, migration markers. Rancher writes as
+// "rancher" or "rancher-v2.15.3-<controller>". What a user creates through
+// the Rancher API carries field.cattle.io/creatorId and is reported; an
+// object another writer created (kubectl, curl) and Rancher only annotates
+// (a namespace assigned to a project) has that writer too.
+function rancherWritten(obj: KubeObject, cl: Cluster): boolean {
+  if (!cl.rancher || "field.cattle.io/creatorId" in (obj.metadata.annotations ?? {})) return false;
+  const writers = fieldManagers(obj).filter((m) => !commonFieldManagers.has(m));
+  return writers.length > 0 && writers.every((m) => rancherWriters.has(m) || m.startsWith("rancher-v"));
+}
+
+// Rancher and the operators it deploys (the system-upgrade-controller of
+// its upgrade plans).
+const rancherWriters = new Set(["rancher", "system-upgrade-controller"]);
+
+// Markers Rancher writes at its first start, without field manager.
+const rancherMarkers = new Set(["cattle-system/admincreated"]);
+
+// A PersistentVolumeClaim of a volumeClaimTemplate of a StatefulSet which
+// exists: <template>-<statefulset>-<ordinal>. The StatefulSet sets no
+// ownerReference unless its persistentVolumeClaimRetentionPolicy deletes
+// them. The claim of a deleted StatefulSet is reported: it still costs
+// storage.
+function statefulSetClaim(obj: KubeObject, ctx: Context<Params>): boolean {
+  const { name, namespace } = obj.metadata;
+  const m = /^(.+)-\d+$/.exec(name);
+  if (!m || !namespace || !ctx.has(statefulSets)) return false;
+  const parts = m[1].split("-");
+  for (let i = 1; i < parts.length; i++) {
+    const sts = ctx.get(statefulSets, namespace, parts.slice(i).join("-"));
+    const template = parts.slice(0, i).join("-");
+    if ((sts?.spec?.volumeClaimTemplates ?? []).some((t: KubeObject) => t.metadata?.name === template)) return true;
+  }
+  return false;
+}
+
+const statefulSets = "statefulsets.apps";
+
 // Reconciled by an operator which sets no ownerReference.
 function operatorOwned(obj: KubeObject, group: string, ctx: Context<Params>, cl: Cluster): boolean {
   const labels: Labels = obj.metadata.labels ?? {};
@@ -585,6 +631,15 @@ function operatorOwned(obj: KubeObject, group: string, ctx: Context<Params>, cl:
   if (group === "" && kind === "ConfigMap" && leaderAnnotation in (obj.metadata.annotations ?? {})) return true;
   if (kind === "Secret" && group === "" && cl.istio && obj.metadata.name === istiodCA) return true;
   if (rancherSystemChart(obj, cl) || helmChartRelease(obj, ctx, cl)) return true;
+  if (rancherWritten(obj, cl)) return true;
+  if (
+    cl.rancher &&
+    kind === "ConfigMap" &&
+    group === "" &&
+    rancherMarkers.has(`${obj.metadata.namespace}/${obj.metadata.name}`)
+  )
+    return true;
+  if (kind === "PersistentVolumeClaim" && group === "" && statefulSetClaim(obj, ctx)) return true;
   return operatorLabel(labels, cl) !== null;
 }
 
@@ -689,7 +744,7 @@ export default defineCheck<Params>({
   },
   // Watched even with --exclude-resource, and findings are held while the
   // HelmCharts sync (helmChartRelease).
-  reads: [helmCharts],
+  reads: [helmCharts, statefulSets],
   params: {
     // A Pod or Job without owner younger than this is not reported.
     maxDebugPodAge: "2h",
@@ -727,6 +782,8 @@ export default defineCheck<Params>({
 
     const kind = obj.kind ?? ctx.resource.resource;
     let message = "not managed by a controller or GitOps tool";
+    // A Job with ttlSecondsAfterFinished deletes itself once finished.
+    if (kind === "Job" && group === "batch" && typeof obj.spec?.ttlSecondsAfterFinished === "number") return [];
     if ((kind === "Pod" && group === "") || (kind === "Job" && group === "batch")) {
       const created = meta.creationTimestamp ? Date.parse(meta.creationTimestamp) : NaN;
       if (!isNaN(created) && ctx.now.getTime() - created < maxAge * 1000) return [];
