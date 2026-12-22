@@ -36,10 +36,11 @@ export default defineCheck({
     const ready = (cert.status?.conditions ?? []).find((c: any) => c.type === "Ready");
     if (ready && ready.status !== "True") {
       // Like the conditions check: "Ready=False Reason: message", the
-      // message quoted only if it has a line break.
-      const text = String(ready.message ?? "").trim();
+      // message quoted only if it has a control character (a line break).
+      const reason = typeof ready.reason === "string" ? ready.reason : "";
+      const text = typeof ready.message === "string" ? ready.message.trim() : "";
       const m = /[\x00-\x1f\x7f]/.test(text) ? JSON.stringify(text) : text;
-      message += `; Ready=${ready.status}${ready.reason ? " " + ready.reason : ""}${m ? ": " + m : ""}`;
+      message += `; Ready=${ready.status}${reason ? " " + reason : ""}${m ? ": " + m : ""}`;
     }
     return [
       {
