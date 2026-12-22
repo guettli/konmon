@@ -13,7 +13,39 @@ cases:
           - {type: Ready, status: "False", reason: DoesNotExist, message: "Issuing certificate as Secret does not exist"}
     expect:
       - key: expiry
-        message: 'certificate expires 2026-01-10 00:00 UTC, renewal was due 2025-12-11 00:00 UTC: Ready=False DoesNotExist "Issuing certificate as Secret does not exist"'
+        message: 'certificate expires 2026-01-10 00:00 UTC, renewal was due 2025-12-11 00:00 UTC; Ready=False DoesNotExist: Issuing certificate as Secret does not exist'
+        severity: warning
+        details: {notAfter: "2026-01-10T00:00:00.000Z", secretName: web-tls}
+  - name: Ready=Unknown without reason, a message with a line break
+    resource: certificates.cert-manager.io
+    object:
+      metadata: {name: web, namespace: default}
+      spec: {secretName: web-tls}
+      status:
+        notBefore: "2025-10-12T00:00:00Z"
+        notAfter: "2026-01-10T00:00:00Z"
+        renewalTime: "2025-12-11T00:00:00Z"
+        conditions:
+          - {type: Ready, status: "Unknown", message: "issuer down\nretrying"}
+    expect:
+      - key: expiry
+        message: 'certificate expires 2026-01-10 00:00 UTC, renewal was due 2025-12-11 00:00 UTC; Ready=Unknown: "issuer down\nretrying"'
+        severity: warning
+        details: {notAfter: "2026-01-10T00:00:00.000Z", secretName: web-tls}
+  - name: Ready=False with reason only
+    resource: certificates.cert-manager.io
+    object:
+      metadata: {name: web, namespace: default}
+      spec: {secretName: web-tls}
+      status:
+        notBefore: "2025-10-12T00:00:00Z"
+        notAfter: "2026-01-10T00:00:00Z"
+        renewalTime: "2025-12-11T00:00:00Z"
+        conditions:
+          - {type: Ready, status: "False", reason: Pending}
+    expect:
+      - key: expiry
+        message: 'certificate expires 2026-01-10 00:00 UTC, renewal was due 2025-12-11 00:00 UTC; Ready=False Pending'
         severity: warning
         details: {notAfter: "2026-01-10T00:00:00.000Z", secretName: web-tls}
   - name: exactly 30 days left is a warning (lifetime unknown, only the days count)
