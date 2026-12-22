@@ -2,11 +2,12 @@
 // (kube-root-ca.crt, trust-manager Bundles, istio-ca-root-cert, the CAs of
 // an application), certificate chains, in data (PEM) and binaryData (PEM
 // or DER). Which certificate counts is relevantCertificate: of a chain (a
-// leaf first) the leaf; of a bundle (a CA first) the longest-living private
-// CA which is valid already. Public roots (the Mozilla trust store) count
-// only in a bundle of nothing else, so a trust store with hundreds of
-// public CAs is quiet while one of them expires, but a private CA mixed
-// into it (trust-manager with useDefaultCAs) is reported. The same
+// leaf first) the leaf; of a bundle (a CA first) its private CAs, grouped
+// by subject so that a rotation is quiet, the group which expires first.
+// Publicly trusted CAs (the Mozilla trust store) count only in a bundle of
+// nothing else, so a trust store with hundreds of public CAs is quiet
+// while one of them expires, but a private CA mixed into it (trust-manager
+// with useDefaultCAs) is reported. The same
 // certificate in several keys is reported once. A ConfigMap which is
 // copied into many namespaces (kube-root-ca.crt, trust-manager targets) is
 // reported once: in kube-system if it is there, else in the first

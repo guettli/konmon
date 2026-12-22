@@ -827,7 +827,7 @@ func (rt *jsRuntime) certArray(list []certs.Cert) goja.Value {
 		must(o.Set("notBefore", rt.newDate(c.NotBefore)))
 		must(o.Set("notAfter", rt.newDate(c.NotAfter)))
 		must(o.Set("isCA", c.IsCA))
-		must(o.Set("publicRoot", c.PublicRoot))
+		must(o.Set("publiclyTrusted", c.PubliclyTrusted))
 		names := make([]any, 0, len(c.DNSNames))
 		for _, n := range c.DNSNames {
 			names = append(names, n)

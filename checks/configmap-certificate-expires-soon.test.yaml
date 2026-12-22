@@ -459,6 +459,47 @@ cases:
       - key: data/ca-certificates.crt
         message: "certificate (key ca-certificates.crt) expires 2026-01-10 00:00 UTC: CN=app-ca"
         severity: warning
+  - name: a long-living root which only a distribution ships does not hide a private CA
+    resource: configmaps
+    object:
+      metadata: {name: trust-bundle, namespace: default}
+      data:
+        ca-certificates.crt: |
+          -----BEGIN CERTIFICATE-----
+          MIICGzCCAaGgAwIBAgIQQdKd0XLq7qeAwSxs6S+HUjAKBggqhkjOPQQDAzBPMQsw
+          CQYDVQQGEwJVUzEpMCcGA1UEChMgSW50ZXJuZXQgU2VjdXJpdHkgUmVzZWFyY2gg
+          R3JvdXAxFTATBgNVBAMTDElTUkcgUm9vdCBYMjAeFw0yMDA5MDQwMDAwMDBaFw00
+          MDA5MTcxNjAwMDBaME8xCzAJBgNVBAYTAlVTMSkwJwYDVQQKEyBJbnRlcm5ldCBT
+          ZWN1cml0eSBSZXNlYXJjaCBHcm91cDEVMBMGA1UEAxMMSVNSRyBSb290IFgyMHYw
+          EAYHKoZIzj0CAQYFK4EEACIDYgAEzZvVn4CDCuwJSvMWSj5cz3es3mcFDR0HttwW
+          +1qLFNvicWDEukWVEYmO6gbf9yoWHKS5xcUy4APgHoIYOIvXRdgKam7mAHf7AlF9
+          ItgKbppbd9/w+kHsOdx1ymgHDB/qo0IwQDAOBgNVHQ8BAf8EBAMCAQYwDwYDVR0T
+          AQH/BAUwAwEB/zAdBgNVHQ4EFgQUfEKWrt5LSDv6kviejM9ti6lyN5UwCgYIKoZI
+          zj0EAwMDaAAwZQIwe3lORlCEwkSHRhtFcP9Ymd70/aTSVaYgLXTWNLxBo1BfASdW
+          tL4ndQavEi51mI38AjEAi/V3bNTIZargCyzuFJ0nN6T5U6VR5CmD1/iQMVtCnwr1
+          /q4AaOeMSQ+2b1tbFfLn
+          -----END CERTIFICATE-----
+          -----BEGIN CERTIFICATE-----
+          MIIBVzCB/aADAgECAgEDMAoGCCqGSM49BAMCMBsxGTAXBgNVBAMTEERpc3RybyBP
+          bmx5IFJvb3QwHhcNMTYwMTAxMDAwMDAwWhcNNDMxMDI1MDAwMDAwWjAbMRkwFwYD
+          VQQDExBEaXN0cm8gT25seSBSb290MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE
+          sb0q9YSv/+GIpxxqsVQvjTPXcqahDWILuogz+Gv12R369xN5RT/uNl6GPSdmKELs
+          LafYY71FBzNPNkh5OU2SwKMyMDAwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQU
+          sz3Bm3zrX7IBnIB0/9fRMO2Q2c8wCgYIKoZIzj0EAwIDSQAwRgIhAKHmzX8HNZjQ
+          ocvkT/skA1sUWlmmm9BXhRYvuaEfSpT5AiEA1UpQ4W+cUOVWagyr8vg1sRxZ+TUJ
+          fDzEShbgM4qZxwo=
+          -----END CERTIFICATE-----
+          -----BEGIN CERTIFICATE-----
+          MIIBQjCB6aADAgECAgEBMAoGCCqGSM49BAMCMBExDzANBgNVBAMTBmFwcC1jYTAe
+          Fw0yNTAxMTAwMDAwMDBaFw0yNjAxMTAwMDAwMDBaMBExDzANBgNVBAMTBmFwcC1j
+          YTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABAxYblAotoURBvQiLnoU72aAS3D1
+          wD8dpBiwNBgKY4Yvh+ZYJqMwCTpDD9UDMKe95txKFxbn9KlmFUooTkd0H0ejMjAw
+          MA8GA1UdEwEB/wQFMAMBAf8wHQYDVR0OBBYEFA7z6AtbfvvRI90+Z2JBdm3p6z7z
+          MAoGCCqGSM49BAMCA0gAMEUCIDhS6aFjhZ51q36DgRKr5ycfa3H8U0UUd+XSuH2g
+          74AzAiEAiBw0GroPKX83j9YX++V1Y1/IoVopQXBVNX5L9nsft2o=
+          -----END CERTIFICATE-----
+    expect:
+      - {key: data/ca-certificates.crt, severity: warning, message: "certificate (key ca-certificates.crt) expires 2026-01-10 00:00 UTC: CN=app-ca"}
   - name: public roots and a private CA in rotation are quiet
     resource: configmaps
     object:

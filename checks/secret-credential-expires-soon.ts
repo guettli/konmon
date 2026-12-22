@@ -3,9 +3,8 @@
 // Cluster API, tools which deploy to another cluster), the credentials of
 // Argo CD clusters, and JWTs with an expiry time. A token without an issue
 // time (iat, nbf) is reported only when it has expired: its lifetime is
-// not known. In a chain (a leaf first) the leaf counts; a bundle (a CA
-// first) counts as long as its longest-living private CA which is valid
-// already; public roots only if there is nothing else
+// not known. In a chain (a leaf first) the leaf counts; of a bundle (a CA
+// first) its private CAs, grouped by subject so that a rotation is quiet
 // (relevantCertificate). The same certificate in several keys is reported
 // once. Secrets which cert-manager manages are left to
 // certificate-expires-soon.

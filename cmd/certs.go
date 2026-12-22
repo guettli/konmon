@@ -50,10 +50,16 @@ soonest first:
     only the expiry times, subjects and issuers are kept; needs list on
     secrets.
   - certificates in ConfigMaps (data and binaryData): CA bundles,
-    kube-root-ca.crt, trust-manager targets. Roots of the Mozilla trust
-    store are left out (a trust store would list a hundred of them). A
-    ConfigMap copied into many namespaces under one name is one row
-    (kube-system first): "(+N more)". Needs list on configmaps.
+    kube-root-ca.crt, trust-manager targets. A ConfigMap copied into many
+    namespaces under one name is one row (kube-system first): "(+N more)";
+    in JSON, objects lists all copies as namespace/name. Needs list on
+    configmaps.
+
+Publicly trusted certificates (the roots of the Mozilla trust store and
+the CAs they issue) are left out of Secrets and ConfigMaps: a trust store
+would list a hundred of them. Every other certificate is listed, also an
+old CA left in a bundle after a rotation, which the checks do not report:
+--within may list more than the checks alert on.
 
 With --within only those which expire within that time (or have expired)
 are listed, for scripts and CI. Exit code 1: there is one; 2: there is
@@ -456,7 +462,7 @@ func configMapRows(cm *corev1.ConfigMap) []certRow {
 	var rows []certRow
 	add := func(key string, data []byte) {
 		for _, c := range certs.Parse(data) {
-			if c.PublicRoot {
+			if c.PubliclyTrusted {
 				continue
 			}
 			nb := c.NotBefore
@@ -537,6 +543,9 @@ func credentialRows(namespace, name string, cred certs.Credential) []certRow {
 	}
 	rows := make([]certRow, 0, len(cred.Certificates))
 	for _, c := range cred.Certificates {
+		if c.PubliclyTrusted {
+			continue
+		}
 		nb := c.NotBefore
 		rows = append(rows, certRow{
 			NotAfter: c.NotAfter, NotBefore: &nb, Kind: "Secret", Namespace: namespace, Name: name,

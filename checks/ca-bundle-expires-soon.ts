@@ -1,10 +1,11 @@
 // Reports CA bundles which expire soon: the caBundle of admission webhooks,
 // of aggregated APIs (APIService) and of CRD conversion webhooks. When it
 // expires, the API server no longer trusts the webhook or API: admission
-// fails (deploys break, or pass unchecked), or the API is gone. A bundle
-// counts as long as its longest-living private CA which is valid already
-// (relevantCertificate): while a CA is rotated it holds the old and the new
-// one; public roots count only if there is nothing else.
+// fails (deploys break, or pass unchecked), or the API is gone. Only the
+// CAs and self-signed certificates of a bundle count, as for the API
+// server: a leaf pasted with its chain does not. Of those
+// relevantCertificate picks the one: private CAs grouped by subject, so
+// that a rotation (old and new CA in the bundle) is quiet.
 // An APIService with insecureSkipTLSVerify does not use its caBundle.
 //
 // The thresholds are the same in all *-expires-soon checks
@@ -56,7 +57,11 @@ export default defineCheck({
     }
     const findings: Finding[] = [];
     for (const [key, what, bundle] of bundles) {
-      const last = relevantCertificate(ctx.certificates(bundle), ctx.now);
+      // The API server trusts the CAs (and self-signed certificates) of a
+      // caBundle: a leaf pasted with its chain does not count.
+      const all = ctx.certificates(bundle);
+      const cas = all.filter((c) => c.isCA || c.subject === c.issuer);
+      const last = relevantCertificate(cas.length > 0 ? cas : all, ctx.now);
       if (!last) continue;
       const severity = expirySeverity(last.notBefore, last.notAfter, ctx.now, ctx.params);
       if (!severity) continue;
