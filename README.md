@@ -52,8 +52,9 @@ Binaries for Linux, macOS and Windows are attached to every [release](https://gi
 
 ```console
 # What is wrong in the cluster right now? Severities are like log levels,
-# each line starts with one: INFO, UNKNOWN, WARN, CRIT, the most severe last.
-# crit and warn alert, info (best practice) is hidden by default.
+# each line starts with one: INFO, GUESS, UNKNOWN, WARN, CRIT, the most severe last.
+# crit and warn alert, info (best practice) is hidden by default; GUESS is a
+# condition type konmon does not know the healthy value of (never alerts).
 # Exit code 1: warning or critical findings (or any finding of a named
 # check); 2: some resource types could not be listed; 3: konmon could not check.
 konmon check --context prod
@@ -61,7 +62,10 @@ konmon check --context prod --min-severity info   # also best practice
 konmon check --context prod --min-severity crit   # only critical
 
 # A check named as an argument shows and fails on its info findings too: a CI gate.
-konmon check orphaned -n my-app
+konmon check pod-evicted -n my-app
+
+# Resources created by hand, not in git (like korphan): exit code 1 if there are any.
+konmon orphaned -n my-app
 
 # Wait until a condition is gone, or until all is healthy.
 konmon check --while StillProvisioning && music

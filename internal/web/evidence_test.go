@@ -32,7 +32,7 @@ func TestEvidence(t *testing.T) {
 			}
 			findings = append(findings, checks.Finding{
 				Check: "conditions", Severity: "warning", GVR: widgets, Kind: "Widget", Namespace: "ns", Name: name, UID: "uid-" + name,
-				Key: "Stalled", Condition: "Stalled", Message: `Condition Stalled=True Waiting "x"`,
+				Key: "Stalled", Condition: "Stalled", Message: `Condition Stalled=True Waiting: x`,
 				Details: map[string]string{"status": "True", "reason": "Waiting"},
 			})
 		}

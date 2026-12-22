@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 	"time"
@@ -48,11 +49,15 @@ func (tx *Tx) AddSecretData(d *SecretData) (bool, error) {
 }
 
 // SecretDataHistory returns the stored versions of the data of the Secret
-// with uid, newest first. A database without the table has none.
-func (s *Store) SecretDataHistory(ctx context.Context, uid string) ([]SecretData, error) {
+// with uid, newest first, at most limit (all if 0); without ciphertext
+// (nil) unless asked for. A database without the table has none.
+func (s *Store) SecretDataHistory(ctx context.Context, uid string, limit int, ciphertext bool) ([]SecretData, error) {
+	if limit <= 0 {
+		limit = -1
+	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT uid, namespace, name, resource_version, observed_at, ciphertext FROM secret_data
-		WHERE uid = ? ORDER BY observed_at DESC, resource_version DESC`, uid)
+		SELECT uid, namespace, name, resource_version, observed_at, CASE WHEN ? THEN ciphertext END FROM secret_data
+		WHERE uid = ? ORDER BY observed_at DESC, resource_version DESC LIMIT ?`, ciphertext, uid, limit)
 	if err != nil {
 		if strings.Contains(err.Error(), "no such table") {
 			return nil, nil
@@ -79,3 +84,21 @@ const pruneSealedSQL = `
 DELETE FROM secret_data AS s WHERE observed_at < ? AND (
 	EXISTS (SELECT 1 FROM secret_data n WHERE n.uid = s.uid AND n.observed_at > s.observed_at)
 	OR NOT EXISTS (SELECT 1 FROM objects o WHERE o.uid = s.uid AND o.deleted_at IS NULL))`
+
+// SecretDataVersion returns the stored version rv of the data of the
+// Secret with uid; sql.ErrNoRows if there is none.
+func (s *Store) SecretDataVersion(ctx context.Context, uid, rv string) (*SecretData, error) {
+	d := SecretData{UID: uid, ResourceVersion: rv}
+	var observed int64
+	err := s.db.QueryRowContext(ctx, `
+		SELECT namespace, name, observed_at, ciphertext FROM secret_data WHERE uid = ? AND resource_version = ?`,
+		uid, rv).Scan(&d.Namespace, &d.Name, &observed, &d.Ciphertext)
+	if err != nil {
+		if strings.Contains(err.Error(), "no such table") {
+			return nil, sql.ErrNoRows
+		}
+		return nil, err
+	}
+	d.ObservedAt = fromMS(observed)
+	return &d, nil
+}

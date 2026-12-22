@@ -77,7 +77,7 @@ type checkCount struct {
 // maxListed: the overview lists at most this many Pods and volumes.
 const maxListed = 8
 
-var levelRank = map[string]int{"CRIT": 0, "UNKNOWN": 1, "WARN": 2, "INFO": 3}
+var levelRank = map[string]int{"CRIT": 0, "UNKNOWN": 1, "WARN": 2, "GUESS": 3, "INFO": 4}
 
 func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
@@ -230,8 +230,8 @@ func (s *Server) hotNamespaces(ctx context.Context, now time.Time, pods []Pod) (
 	for i := range rows {
 		f := &rows[i]
 		// As on the namespace page: by level (an info condition which is
-		// Unknown counts), ignore rules as of now.
-		if f.Finding.Level() == "INFO" {
+		// Unknown counts, a guessed one does not), ignore rules as of now.
+		if l := f.Finding.Level(); l == "INFO" || l == "GUESS" {
 			continue
 		}
 		if s.Config != nil && s.Config.Ignored(&f.Finding, now) != nil {

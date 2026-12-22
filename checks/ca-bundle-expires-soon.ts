@@ -1,33 +1,21 @@
 // Reports CA bundles which expire soon: the caBundle of admission webhooks,
 // of aggregated APIs (APIService) and of CRD conversion webhooks. When it
 // expires, the API server no longer trusts the webhook or API: admission
-// fails (deploys break, or pass unchecked), or the API is gone. Warning
-// within 14 days, critical within 3 days or when expired; for short-lived
-// CAs the thresholds shrink with the lifetime (the last third, the last
-// tenth). A bundle counts as long as its longest-living certificate which
-// is valid already: while a CA is rotated it holds the old and the new one.
+// fails (deploys break, or pass unchecked), or the API is gone. Only the
+// CAs and self-signed certificates of a bundle count, as for the API
+// server: a leaf pasted with its chain does not. Of those
+// relevantCertificate picks the one: private CAs grouped by subject, so
+// that a rotation (old and new CA in the bundle) is quiet.
 // An APIService with insecureSkipTLSVerify does not use its caBundle.
-import { defineCheck, type Certificate, type Finding } from "konmon";
-
-const day = 24 * 3600 * 1000;
-
-// due is the severity of a credential valid from notBefore to notAfter at
-// now, or null: past 2/3 of the lifetime and within warningDays is a
-// warning; past 9/10 and within criticalDays, or expired, is critical.
-function due(
-  notBefore: Date | null | undefined,
-  notAfter: Date,
-  now: Date,
-  warningDays: number,
-  criticalDays: number,
-): "critical" | "warning" | null {
-  const left = notAfter.getTime() - now.getTime();
-  if (left <= 0) return "critical";
-  const life = notBefore ? notAfter.getTime() - notBefore.getTime() : Infinity;
-  if (left <= Math.min(criticalDays * day, life / 10)) return "critical";
-  if (left <= Math.min(warningDays * day, life / 3)) return "warning";
-  return null;
-}
+//
+// The thresholds are the same in all *-expires-soon checks
+// (expirySeverity): warning once 75% of the lifetime (notBefore to
+// notAfter) has passed and at most 30 days are left, critical once 85% has
+// passed and at most 7 days are left, or when expired. The percentage keeps
+// short-lived credentials which are renewed on time quiet, the days keep a
+// 10-year CA quiet for years. Set them for all these checks at once with
+// --check-param '*-expires-soon.warningPercent=80'.
+import { defineCheck, expirySeverity, relevantCertificate, type Finding } from "konmon";
 
 // utc formats a time stably: the message must not change from one
 // evaluation to the next.
@@ -45,7 +33,7 @@ export default defineCheck({
       "customresourcedefinitions.apiextensions.k8s.io",
     ],
   },
-  params: { warningDays: 14, criticalDays: 3 },
+  params: { warningPercent: 75, warningDays: 30, criticalPercent: 85, criticalDays: 7 },
   check(obj, ctx) {
     if (obj.metadata.deletionTimestamp) return [];
     // [key, what, caBundle]
@@ -69,12 +57,13 @@ export default defineCheck({
     }
     const findings: Finding[] = [];
     for (const [key, what, bundle] of bundles) {
+      // The API server trusts the CAs (and self-signed certificates) of a
+      // caBundle: a leaf pasted with its chain does not count.
       const all = ctx.certificates(bundle);
-      const valid = all.filter((c) => c.notBefore.getTime() <= ctx.now.getTime());
-      const certs = valid.length > 0 ? valid : all;
-      if (certs.length === 0) continue;
-      const last: Certificate = certs.reduce((a, b) => (b.notAfter.getTime() > a.notAfter.getTime() ? b : a));
-      const severity = due(last.notBefore, last.notAfter, ctx.now, ctx.params.warningDays, ctx.params.criticalDays);
+      const cas = all.filter((c) => c.isCA || c.subject === c.issuer);
+      const last = relevantCertificate(cas.length > 0 ? cas : all, ctx.now);
+      if (!last) continue;
+      const severity = expirySeverity(last.notBefore, last.notAfter, ctx.now, ctx.params);
       if (!severity) continue;
       const expired = last.notAfter.getTime() <= ctx.now.getTime();
       findings.push({

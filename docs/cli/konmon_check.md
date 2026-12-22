@@ -8,8 +8,11 @@ List all objects of the cluster once, run the checks and print the
 findings, like check-conditions does. Nothing is stored. Severities are
 like log levels: crit (critical) and warn (warning) alert in 'konmon run',
 info (best practice) never alerts and is hidden unless --min-severity info.
-Each line starts with its level: INFO, UNKNOWN (a condition whose status
-is Unknown), WARN, CRIT, in that order, so the most severe come last.
+Each line starts with its level: INFO, GUESS (a condition of a type konmon
+does not know whether True or False is healthy for: shown, never alerts,
+not counted for exit code 1 unless the check is named; 'konmon triage'
+teaches it), UNKNOWN (a condition whose status is Unknown), WARN, CRIT,
+in that order, so the most severe come last.
 
 With CHECK arguments (names, glob patterns allowed) only these checks run,
 and only the resource types they need are listed. A check which is off by
@@ -23,7 +26,8 @@ resource types or API groups could not be listed (other than forbidden
 ones, which are printed); 3 konmon could not check (invalid flags, cluster
 not reachable, --timeout). A glob pattern does not name a check: 'konmon
 check orphaned' exits 1 on orphans (a CI gate), 'konmon check' and
-'konmon check "*"' do not.
+'konmon check "*"' do not. When the output goes to a file or a pipe,
+a line on stderr says why the exit code is 1 or 2.
 
 --repeat runs the check again and again, --while until no warning or
 critical finding matches a regular expression: 'konmon check --while StillProvisioning;
@@ -37,7 +41,7 @@ Examples:
   konmon check --context prod
   konmon check -n my-app --min-severity info   # also best practice
   konmon check conditions 'pod-*'
-  konmon check orphaned -n my-app   # exit code 1 if there are orphans
+  konmon check orphaned -n my-app   # exit code 1 if there are orphans (= konmon orphaned)
   konmon check -o json | jq '.findings[] | select(.severity == "critical")'
   konmon check -o wide   # resource.group, as in ignore rules
   konmon check --while . --timeout 10m   # wait until healthy
@@ -50,7 +54,7 @@ konmon check [CHECK...] [flags]
 ### Options
 
 ```
-      --check-param stringArray            Override a check parameter: check.param=value, e.g. pod-container-restarts.restarts=10. Can be given multiple times.
+      --check-param stringArray            Override a check parameter: check.param=value, e.g. pod-container-restarts.restarts=10. The check may be a glob pattern: it sets the param on every matching check which has it, e.g. '*-expires-soon.warningDays=21'. Can be given multiple times.
       --check-timeout duration             Time limit for one call of a check function. (default 1s)
       --checks stringArray                 Directory with own checks (*.ts, *.js). A check with the name of a core check replaces it. Can be given multiple times.
       --config stringArray                 Config file with ignore rules and condition polarity (YAML, see docs/config.md). Can be given multiple times: the rules are merged.

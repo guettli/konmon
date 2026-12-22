@@ -13,7 +13,7 @@ ignore:
     until: 2027-01-31               # optional, last day (UTC); then konmon warns and reports again
 ```
 
-All fields which are set must match; `check`, `resource`, `namespace`, `name`, `condition`, `container` and `key` are globs, where `*` also matches `/` (quote a glob which starts with `*`: `name: "*-test"`). A `namespace` pattern never matches cluster-scoped objects. Unknown fields, a second YAML document (`---`) and a rule which matches everything are errors, so a typo never ignores everything or nothing. A failing check (`check-error`) is only hidden by a rule with `check: check-error` and `key: <name of the failing check>`. `konmon check -o wide` (and `konmon findings -o wide`) prints the resource as `resource.group`, so a line of its output has what a rule needs. `konmon check` says how many findings were ignored; `konmon run` logs `finding ignored` with the rule.
+All fields which are set must match; `check`, `resource`, `namespace`, `name`, `condition`, `container` and `key` are globs, where `*` also matches `/` (quote a glob which starts with `*`: `name: "*-test"`). A `namespace` pattern never matches cluster-scoped objects. Unknown fields, a second YAML document (`---`) and a rule which matches everything are errors, so a typo never ignores everything or nothing. `message` is matched against the message of the finding; for the `conditions` check that is `Condition Stalled=True Waiting: Waiting for upstream` (type, status, reason, then the message of the condition; `Condition Stalled=True: …` without a reason). Until 2026-12 konmon quoted the message (`Condition Stalled=True Waiting "Waiting for upstream"`); a rule or `--ignore-finding-regex` written for that form still matches. A failing check (`check-error`) is only hidden by a rule with `check: check-error` and `key: <name of the failing check>`. `konmon check -o wide` (and `konmon findings -o wide`) prints the resource as `resource.group`, so a line of its output has what a rule needs. `konmon check` says how many findings were ignored; `konmon run` logs `finding ignored` with the rule.
 
 `konmon findings --config new.yaml` applies the rules to the findings a running konmon stored, to try a stricter config before deploying it (findings which the running config already ignores are not stored). See [examples/konmon.yaml](../examples/konmon.yaml).
 
@@ -61,7 +61,7 @@ $ konmon triage --context prod
 Created .konmon.yaml: the answers are written to it.
 [1/7] conditions  widgets.example.com  Stalled=True Waiting   (warning)
       12 findings in 4 namespaces, the oldest for 9d
-      e.g. team-a/widget-1: Condition Stalled=True Waiting "Waiting for upstream"
+      e.g. team-a/widget-1: Condition Stalled=True Waiting: Waiting for upstream
       history: possibly normal for this type: Stalled=True on all 12 objects of widgets.example.com for at least 9d, all of them Ready=True. Suggestion: if that is right for this type, teach the polarity (t).
   Healthy is   t) True   f) False   b) both (informational)        for widgets.example.com; T F B: for all resources
   Ignore

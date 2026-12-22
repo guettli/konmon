@@ -241,6 +241,10 @@ tr.ignored td {
 .level-UNKNOWN {
   color: var(--unknown);
 }
+.level-GUESS {
+  color: var(--muted);
+  font-style: italic;
+}
 .badges {
   display: inline-flex;
   gap: 10px;
@@ -687,6 +691,19 @@ svg.spark .mark-request {
 pre.logs {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.secret-info {
+  font-size: 0.9em;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+td.wrap.secret-value-cell {
+  max-width: none;
+}
+pre.secret-value {
+  max-height: 20em;
+  overflow: auto;
+  margin: 0 0 4px;
 }
 .logbar {
   display: flex;

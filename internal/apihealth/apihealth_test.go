@@ -2,6 +2,7 @@ package apihealth
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -81,9 +82,15 @@ func TestRead(t *testing.T) {
 		"500 without items": server(t, http.StatusInternalServerError, "proxy error", 0),
 		"200 login page":    server(t, http.StatusOK, "<html><body>Sign in</body></html>", 0),
 	} {
-		if r, err := Read(ctx, c, now); err == nil {
-			t.Errorf("%s: %+v", name, r)
+		if r, err := Read(ctx, c, now); err == nil || errors.Is(err, ErrNotServed) {
+			t.Errorf("%s: %+v, %v", name, r, err)
 		}
+	}
+	// A proxy which passes only API paths on (Rancher).
+	notFound := server(t, http.StatusNotFound,
+		`{"kind":"Status","apiVersion":"v1","status":"Failure","message":"the server could not find the requested resource","reason":"NotFound","code":404}`, 0)
+	if _, err := Read(ctx, notFound, now); !errors.Is(err, ErrNotServed) {
+		t.Errorf("404: %v", err)
 	}
 }
 

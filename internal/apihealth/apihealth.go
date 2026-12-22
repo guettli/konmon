@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -46,6 +47,14 @@ func Parse(body []byte) (failed []checks.ReadyzFailure, healthz bool) {
 	return failed, healthz
 }
 
+// ErrNotServed: the server of the kubeconfig answers 404 for /readyz.
+// An API server (1.16 or newer) serves it, so the kubeconfig probably
+// points to something in front of it, e.g. the proxy of Rancher
+// (https://rancher/k8s/clusters/ID), which passes only API paths on.
+var ErrNotServed = errors.New("the server of the kubeconfig does not serve /readyz (404): " +
+	"probably a proxy in front of the API server, like Rancher's /k8s/clusters/...; " +
+	"with a kubeconfig for the API server itself it works")
+
 // Read asks /readyz?verbose of the API server konmon is connected to: its
 // failing items, none if it is ready. An error if it was not answered
 // (network, forbidden, another status), or not by an API server (e.g. a
@@ -60,6 +69,8 @@ func Read(ctx context.Context, c rest.Interface, now time.Time) (*checks.APIServ
 	case code == http.StatusInternalServerError && len(failed) > 0:
 		// Not ready: the body says why.
 		return &checks.APIServerReadyz{Time: now, Failed: failed}, nil
+	case code == http.StatusNotFound:
+		return nil, ErrNotServed
 	case err == nil:
 		err = fmt.Errorf("status %d, not the answer of an API server", code)
 	}

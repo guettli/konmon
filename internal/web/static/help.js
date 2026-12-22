@@ -130,6 +130,10 @@ const helpLevels = [
     "A condition whose status is Unknown: whether the object is healthy is not known. It alerts by the severity of the finding.",
   ],
   ["WARN", "Warning: alerts. Something will break or is degraded."],
+  [
+    "GUESS",
+    "A condition of a type konmon does not know whether True or False is healthy for: shown, but it never alerts. 'konmon triage' teaches it.",
+  ],
   ["INFO", "Best practice: recorded, never alerts, hidden unless the level filter shows it."],
 ];
 
@@ -210,7 +214,7 @@ async function viewHelp() {
       el(
         "p",
         {},
-        "The UI only reads: it changes nothing in the cluster or the database. The data of Secrets is never stored.",
+        "The UI only reads: it changes nothing in the cluster or the database. The data of Secrets is stored only encrypted (konmon run --secrets-age-recipient), and shown only by konmon web --secrets-age-identity.",
       ),
       s.version ? el("p", { class: "muted" }, `konmon ${s.version}`) : "",
     ),

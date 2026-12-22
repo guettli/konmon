@@ -613,7 +613,7 @@ func (w *Watcher) list(ctx context.Context, gvr schema.GroupVersionResource, nam
 			return nil
 		}
 		if u, ok := obj.(*unstructured.Unstructured); ok && !metadataOnly {
-			u.SetManagedFields(nil)
+			SlimManagedFields(u)
 			items = append(items, Item{GVR: gvr, Obj: u})
 		}
 		return nil
@@ -644,7 +644,7 @@ var CopyAnnotations = []string{
 }
 
 // StripToMetadata returns a copy of obj with only apiVersion, kind and
-// metadata, without managedFields and the annotations which hold a copy of
+// metadata, with slim managedFields (SlimManagedFields), without the annotations which hold a copy of
 // the object (CopyAnnotations): what konmon knows of a MetadataOnly type.
 func StripToMetadata(obj *unstructured.Unstructured) *unstructured.Unstructured {
 	u := &unstructured.Unstructured{Object: map[string]any{}}
@@ -653,7 +653,7 @@ func StripToMetadata(obj *unstructured.Unstructured) *unstructured.Unstructured 
 			u.Object[k] = runtime.DeepCopyJSONValue(v)
 		}
 	}
-	u.SetManagedFields(nil)
+	SlimManagedFields(u)
 	if a := u.GetAnnotations(); a != nil {
 		n := len(a)
 		for _, k := range CopyAnnotations {
@@ -672,6 +672,7 @@ func StripToMetadata(obj *unstructured.Unstructured) *unstructured.Unstructured 
 // metadataObject converts an object of the metadata API to the form of all
 // other objects, with the apiVersion and kind of its type.
 func metadataObject(gvr schema.GroupVersionResource, kind string, m *metav1.PartialObjectMetadata) (*unstructured.Unstructured, error) {
+	SlimManagedFields(m) // before converting the large fields
 	meta, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&m.ObjectMeta)
 	if err != nil {
 		return nil, fmt.Errorf("convert metadata of %s: %w", gvr.String(), err)
@@ -860,7 +861,7 @@ func (w *Watcher) start(ctx context.Context, gvr schema.GroupVersionResource) {
 		client        listWatcher    = dynamicClient{w.Dynamic.Resource(gvr)}
 		watchListFrom any            = w.Dynamic
 		objType       runtime.Object = &unstructured.Unstructured{}
-		transform                    = stripManagedFields
+		transform                    = slimManagedFields
 	)
 	if w.metadataOnly(gvr.GroupResource()) {
 		client, watchListFrom, objType = metadataClient{w.Metadata.Resource(gvr)}, w.Metadata, &metav1.PartialObjectMetadata{}
@@ -980,15 +981,77 @@ func (m metadataClient) Watch(ctx context.Context, opts metav1.ListOptions) (wat
 	return m.c.Watch(ctx, opts)
 }
 
-// stripManagedFields drops metadata.managedFields: it is large and not
-// interesting for monitoring.
-func stripManagedFields(obj any) (any, error) {
-	if u, ok := obj.(*unstructured.Unstructured); ok {
-		u.SetManagedFields(nil)
-		return u, nil
-	}
+// slimManagedFields is the informer transform of SlimManagedFields.
+func slimManagedFields(obj any) (any, error) {
 	if acc, ok := obj.(metav1.Object); ok {
-		acc.SetManagedFields(nil)
+		SlimManagedFields(acc)
 	}
 	return obj, nil
+}
+
+// SlimManagedFields keeps of metadata.managedFields only who wrote the
+// object: manager, operation and subresource of each entry, once. The
+// fields and times are large, change on every write and are not
+// interesting for monitoring; the managers are (the orphaned check: an
+// object written by argocd-controller is managed by Argo CD, even without
+// its tracking annotation). It runs on every watch event: an Unstructured
+// is slimmed as maps, without converting the fields.
+func SlimManagedFields(obj metav1.Object) {
+	if u, ok := obj.(*unstructured.Unstructured); ok {
+		slimUnstructured(u.Object)
+		return
+	}
+	mf := obj.GetManagedFields()
+	if len(mf) == 0 {
+		return
+	}
+	out := make([]metav1.ManagedFieldsEntry, 0, len(mf))
+	for _, e := range mf {
+		s := metav1.ManagedFieldsEntry{Manager: e.Manager, Operation: e.Operation, Subresource: e.Subresource}
+		if !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	obj.SetManagedFields(out)
+}
+
+// managedFieldsKeys are the keys of an entry SlimManagedFields keeps.
+var managedFieldsKeys = []string{"manager", "operation", "subresource"}
+
+func slimUnstructured(obj map[string]any) {
+	meta, ok := obj["metadata"].(map[string]any)
+	if !ok {
+		return
+	}
+	raw, ok := meta["managedFields"]
+	if !ok {
+		return
+	}
+	entries, _ := raw.([]any)
+	out := make([]any, 0, len(entries))
+	seen := map[[3]string]bool{}
+	for _, e := range entries {
+		m, ok := e.(map[string]any)
+		if !ok {
+			continue
+		}
+		var k [3]string
+		slim := map[string]any{}
+		for i, key := range managedFieldsKeys {
+			if v, ok := m[key].(string); ok && v != "" {
+				k[i] = v
+				slim[key] = v
+			}
+		}
+		if k[0] == "" || seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, slim)
+	}
+	if len(out) == 0 {
+		delete(meta, "managedFields")
+		return
+	}
+	meta["managedFields"] = out
 }

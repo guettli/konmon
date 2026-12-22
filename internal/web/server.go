@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"filippo.io/age"
 	"github.com/pmezard/go-difflib/difflib"
 	"k8s.io/apimachinery/pkg/labels"
 	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
@@ -62,6 +63,11 @@ type Server struct {
 	// of Pods. konmon run shows them only with --web-logs: the UI is open
 	// to whoever can port-forward to it.
 	CrashLogs bool
+
+	// SecretIdentities decrypt the stored data of Secrets (konmon web
+	// --secrets-age-identity, loopback only). nil: the UI shows only when
+	// the data changed, never keys or values; konmon run never has them.
+	SecretIdentities []age.Identity
 
 	// logSlots limits the log requests running at the same time; they do
 	// not take the slots of MaxConcurrent (a slow cluster would block the
@@ -119,6 +125,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/objects/{uid}/crashlogs", s.crashLogs)
 	mux.HandleFunc("GET /api/crashlogs", s.allCrashLogs)
 	mux.HandleFunc("GET /api/search", s.search)
+	mux.HandleFunc("GET /api/objects/{uid}/secretdata", s.secretData)
+	mux.HandleFunc("GET /api/objects/{uid}/secretdata/{rv}", s.secretValue)
 	s.logSlots = make(chan struct{}, maxLogRequests)
 	s.searchSlot = make(chan struct{}, 1)
 	return s.guard(s.limit(s.timed(mux)))
@@ -138,7 +146,12 @@ func (s *Server) timed(next http.Handler) http.Handler {
 		start := time.Now()
 		next.ServeHTTP(w, r)
 		if d := time.Since(start); d > slowRequest && strings.HasPrefix(r.URL.Path, "/api/") {
-			s.Log.Info("slow web request", "path", r.URL.Path, "query", r.URL.RawQuery, "duration", d.Round(time.Millisecond))
+			query := r.URL.RawQuery
+			// The name of a key of a Secret.
+			if strings.Contains(r.URL.Path, "/secretdata/") {
+				query = ""
+			}
+			s.Log.Info("slow web request", "path", r.URL.Path, "query", query, "duration", d.Round(time.Millisecond))
 		}
 	})
 }
@@ -901,7 +914,7 @@ func quietYAML(data []byte) (string, error) {
 // sortFindings orders findings like the text output: by level (CRIT
 // first), then namespace, resource, name.
 func sortFindings(fs []Finding) {
-	rank := map[string]int{"CRIT": 0, "UNKNOWN": 1, "WARN": 2, "INFO": 3}
+	rank := levelRank
 	slices.SortFunc(fs, func(a, b Finding) int {
 		return cmp.Or(cmp.Compare(rank[a.Level], rank[b.Level]), cmp.Compare(a.Namespace, b.Namespace),
 			cmp.Compare(a.Resource, b.Resource), cmp.Compare(a.Name, b.Name), cmp.Compare(a.Check, b.Check))

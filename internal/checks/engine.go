@@ -7,9 +7,12 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
+	"path"
 	"runtime"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -30,7 +33,8 @@ type Options struct {
 	// check on, also one which is off by default.
 	Only []string
 	// Params overrides parameters: check name → param → value (JSON or a
-	// plain string).
+	// plain string). The check name may be a glob pattern: the param is
+	// set on every matching check which has it (see resolveParams).
 	Params map[string]map[string]string
 	// Timeout is the limit for one call of a check function.
 	Timeout time.Duration
@@ -101,10 +105,9 @@ func Load(core, user []Source, opts Options) (*Engine, error) {
 	if err := add(user, false); err != nil {
 		return nil, err
 	}
-	for name := range opts.Params {
-		if _, ok := byName[name]; !ok {
-			return nil, fmt.Errorf("params for unknown check %q", name)
-		}
+	params, err := resolveParams(order, byName, opts.Params)
+	if err != nil {
+		return nil, err
 	}
 	for _, p := range slices.Concat(opts.Only, opts.Enable) {
 		if !slices.ContainsFunc(order, func(name string) bool { return globMatch(name, []string{p}) }) {
@@ -124,7 +127,7 @@ func Load(core, user []Source, opts Options) (*Engine, error) {
 		if !d.EnabledByDefault && !globMatch(name, opts.Enable) && !literalMatch(name, opts.Only) {
 			continue
 		}
-		if err := d.setParams(opts.Params[name]); err != nil {
+		if err := d.setParams(params[name]); err != nil {
 			return nil, err
 		}
 		e.defs = append(e.defs, d)
@@ -187,10 +190,11 @@ func (e *Engine) matches(d *Definition, gr schema.GroupResource) bool {
 }
 
 // Store reports whether objects of a type are checked, and so worth keeping
-// in the database. Types which are only read by checks stay in memory.
+// in the database. Types which are only read by checks, or matched only by
+// checks with store: false, stay in memory.
 func (e *Engine) Store(gr schema.GroupResource) bool {
 	for _, d := range e.defs {
-		if e.matches(d, gr) {
+		if d.StoreObjects && e.matches(d, gr) {
 			return true
 		}
 	}
@@ -440,4 +444,66 @@ func (e *Engine) ran(due []*Definition, snap *Snapshot, failures []Failure, now 
 		}
 		e.lastRun[d.Name] = now
 	}
+}
+
+// resolveParams expands glob patterns in the check names of params: a
+// pattern sets a param on each check it matches which has that param, so
+// '*-expires-soon.warningDays=30' sets it on all checks of that family.
+// A pattern which sets a param on no check is an error, like an unknown
+// check name. A check named literally wins over a pattern; two patterns
+// which set the same param of a check to different values are an error.
+func resolveParams(order []string, byName map[string]*Definition, params map[string]map[string]string) (map[string]map[string]string, error) {
+	out := map[string]map[string]string{}
+	set := func(check, param, value string) {
+		if out[check] == nil {
+			out[check] = map[string]string{}
+		}
+		out[check][param] = value
+	}
+	var patterns []string
+	for name, ps := range params {
+		if !strings.ContainsAny(name, "*?[\\") {
+			if _, ok := byName[name]; !ok {
+				return nil, fmt.Errorf("params for unknown check %q", name)
+			}
+			for k, v := range ps {
+				set(name, k, v)
+			}
+			continue
+		}
+		if _, err := path.Match(name, ""); err != nil {
+			return nil, fmt.Errorf("params for checks %q: %w", name, err)
+		}
+		patterns = append(patterns, name)
+	}
+	sort.Strings(patterns)
+	fromPattern := map[[2]string]string{} // check, param → pattern
+	for _, p := range patterns {
+		names := slices.Sorted(maps.Keys(params[p]))
+		for _, param := range names {
+			value := params[p][param]
+			matched := false
+			for _, name := range order {
+				if ok, _ := path.Match(p, name); !ok {
+					continue
+				}
+				if _, has := byName[name].Params[param]; !has {
+					continue
+				}
+				matched = true
+				if _, literal := params[name][param]; literal {
+					continue
+				}
+				if other, ok := fromPattern[[2]string{name, param}]; ok && out[name][param] != value {
+					return nil, fmt.Errorf("params %s.%s and %s.%s both set %s.%s", other, param, p, param, name, param)
+				}
+				fromPattern[[2]string{name, param}] = p
+				set(name, param, value)
+			}
+			if !matched {
+				return nil, fmt.Errorf("params %s.%s: no check matches %q and has param %q", p, param, p, param)
+			}
+		}
+	}
+	return out, nil
 }

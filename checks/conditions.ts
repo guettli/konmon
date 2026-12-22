@@ -1,4 +1,4 @@
-// Reports unhealthy entries of status.conditions; a failed Job of a CronJob (and its Pod) only until a newer run succeeded.
+// Reports unhealthy entries of status.conditions; a failed Job of a CronJob (and its Pod) only until a newer run succeeded; a type whose polarity konmon does not know is info with details.polarity=guessed (level GUESS: shown, never alerts).
 //
 // Ported from check-conditions (github.com/guettli/check-conditions). The
 // hard part of a generic condition check is polarity: for most condition
@@ -7,7 +7,7 @@
 // collect that knowledge. If a condition is reported wrongly, teach konmon
 // in the "conditions" section of the config file (param "rules"), add it
 // here, or override this check with your own file of the same name.
-import { defineCheck, parseTime, Condition, KubeObject } from "konmon";
+import { defineCheck, parseTime, Condition, Finding, KubeObject } from "konmon";
 
 // Condition types which can be True or False, and both values are fine.
 const typesToSkip = [
@@ -62,6 +62,7 @@ const positiveAnyResource = [
   "DataCleanable", // Longhorn: informational, not a problem
   "NoDiskPressure", // Rancher clusters: the "No" negates the Pressure suffix
   "NoMemoryPressure",
+  "NoConflict", // not a Conflict (negative suffix): False is the problem
   "Resolved", // dependency resolution succeeded (e.g. crossplane locks)
   "Responsive", // watch circuit closed / responsive
   "ValidPipeline", // crossplane composition pipeline is valid
@@ -172,6 +173,7 @@ const negativeSuffixes = [
   "Failed",
   "Degraded",
   "Canceled", // e.g. operations.cattle.io (certificate rotation, etcd snapshot)
+  "Conflict", // e.g. cilium.io/PoolConflict of Cilium LB IP pools
 ];
 
 // Healthy states which the rules above would report. Matched against
@@ -218,6 +220,11 @@ const ignore: RegExp[] = [
   // Rancher: PreBootstrapped stays Unknown without reason and message on
   // every cluster (also "local"). With a message it is still reported.
   /^clusters PreBootstrapped=Unknown  ""$/,
+
+  // Cilium: the LB IP pools carry their IP counts as conditions with
+  // status Unknown, reason "noreason" and the number as message. Other
+  // conditions of a pool (cilium.io/PoolConflict) are still reported.
+  /^ciliumloadbalancerippools cilium\.io\/IPs(Total|Used|Available)=Unknown noreason "\d+"$/,
 
   // Tigera / Calico operator
   /tigerastatuses Progressing=False AllObjectsAvailable/,
@@ -282,6 +289,18 @@ function negative(resource: string, t: string): boolean {
 }
 
 // A finished object (completed Pod, deleted Machine) is not unhealthy.
+// " Reason: message" for the finding: plain, as kubectl describe shows it.
+// Without a reason ": message", so a message is never taken for a reason
+// (the ignore rules of triage match the reason). A message with a line
+// break or another control character is quoted, to keep the finding on one
+// line.
+function reasonAndMessage(reason: string, message: string): string {
+  const t = message.trim();
+  const m = /[\x00-\x1f\x7f]/.test(t) ? JSON.stringify(t) : t;
+  const r = reason ? ` ${reason}` : "";
+  return m ? `${r}: ${m}` : r;
+}
+
 function done(t: string, status: string, reason: string): boolean {
   if (t === "MachinesReady") {
     // machinesets ... MachinesReady=False Deleted @ Machine/name
@@ -300,6 +319,9 @@ interface Row {
   reason: string;
   message: string;
   since?: Date;
+  // guessed: konmon does not know whether True or False is healthy for
+  // the type (no table, suffix, group rule or config rule decided).
+  guessed: boolean;
 }
 
 function hasRestarts(pod: KubeObject): boolean {
@@ -392,17 +414,23 @@ export default defineCheck({
       const status = typeof c.status === "string" ? c.status : "";
       const healthy = taught(ctx.params.rules, fullResource, type);
       if (healthy === "skip" || healthy === status) continue;
+      let guessed = false;
       if (healthy === undefined) {
         if (typesToSkip.includes(type)) continue;
-        if (status === "True" && positive(resource, ctx.resource.group, type)) continue;
-        if (status === "False" && negative(resource, type)) continue;
+        const isPositive = positive(resource, ctx.resource.group, type);
+        const isNegative = negative(resource, type);
+        if (status === "True" && isPositive) continue;
+        if (status === "False" && isNegative) continue;
+        // Only True or False: Unknown keeps its own level (UNKNOWN), and
+        // another status (liqo: Error, Running) is no polarity to guess.
+        guessed = !isPositive && !isNegative && (status === "True" || status === "False");
       }
       const reason = typeof c.reason === "string" ? c.reason : "";
       const message = typeof c.message === "string" ? c.message : "";
       const line = `${resource} ${type}=${status} ${reason} ${JSON.stringify(message)}`;
       if (ignore.some((r) => r.test(line))) continue;
       if (done(type, status, reason)) continue;
-      rows.push({ type, status, reason, message, since: parseTime(c.lastTransitionTime) });
+      rows.push({ type, status, reason, message, since: parseTime(c.lastTransitionTime), guessed });
     }
 
     // A Pod which starts for the first time is expected to be not ready.
@@ -441,6 +469,8 @@ export default defineCheck({
         continue;
       }
       g.types.push(r.type);
+      // Guessed only if all its types are.
+      g.row.guessed &&= r.guessed;
       if (r.since && (!g.row.since || r.since < g.row.since)) g.row.since = r.since;
     }
 
@@ -455,19 +485,25 @@ export default defineCheck({
       if (used.has(key)) key = `${condition} ${row.status} ${row.reason}`;
       for (let i = 2; used.has(key); i++) key = `${condition} ${row.status} ${row.reason} ${i}`;
       used.add(key);
-      let message = `Condition ${condition}=${row.status} ${row.reason} ${JSON.stringify(row.message)}`;
+      let message = `Condition ${condition}=${row.status}${reasonAndMessage(row.reason, row.message)}`;
       if (resource === "deployments" && row.reason === "MinimumReplicasUnavailable") {
         const desired = obj.spec?.replicas ?? 1;
         const available = obj.status?.availableReplicas ?? 0;
-        message += ` available ${available}/${desired}`;
+        message += ` (available ${available}/${desired})`;
       }
-      return {
+      const finding: Finding = {
         key,
         condition,
         message,
         since: row.since,
         details: { status: row.status, reason: row.reason, message: row.message },
       };
+      // A guess is shown (level GUESS) but does not alert: info.
+      if (row.guessed) {
+        finding.severity = "info";
+        finding.details = { ...finding.details, polarity: "guessed" };
+      }
+      return finding;
     });
   },
 });

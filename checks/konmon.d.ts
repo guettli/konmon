@@ -20,7 +20,18 @@ declare module "konmon" {
     readonly deletionTimestamp?: string;
     readonly finalizers?: readonly string[];
     readonly ownerReferences?: readonly OwnerReference[];
+    /** Who wrote the object: konmon keeps only manager, operation and subresource, each once. */
+    readonly managedFields?: readonly ManagedFieldsEntry[];
     readonly [key: string]: any;
+  }
+
+  export interface ManagedFieldsEntry {
+    /** The field manager, e.g. argocd-controller, kubectl-client-side-apply. */
+    readonly manager?: string;
+    /** Apply (server-side apply) or Update. */
+    readonly operation?: string;
+    /** Set for a write to a subresource, e.g. status. */
+    readonly subresource?: string;
   }
 
   export interface OwnerReference {
@@ -176,6 +187,13 @@ declare module "konmon" {
     readonly notAfter: Date;
     readonly isCA: boolean;
     readonly dnsNames: readonly string[];
+    /**
+     * Publicly trusted: a root of the Mozilla (NSS) trust store as konmon
+     * ships it, also re-issued or cross-signed (same subject and key), or a
+     * CA issued by such a root (an intermediate of a public CA). Roots
+     * which Mozilla removed, or which only a distribution ships, are not.
+     */
+    readonly publiclyTrusted: boolean;
   }
 
   /**
@@ -345,6 +363,13 @@ declare module "konmon" {
     category?: "health" | "hygiene";
     /** false: the check is off by default and runs only with --enable-check. */
     enabled?: boolean;
+    /**
+     * false: the objects the check matches are checked from memory, but not
+     * stored in the database on its account (no revisions, not in the web
+     * UI unless another check stores them). For types which are large or
+     * change often, like ConfigMaps. Default: true.
+     */
+    store?: boolean;
     match: {
       /**
        * "*", "pods", "deployments.apps", "ingresses.networking.k8s.io", ...
@@ -388,6 +413,50 @@ declare module "konmon" {
   }
 
   export function defineCheck<P>(check: CheckDefinition<P>): CheckDefinition<P>;
+
+  /**
+   * The certificate of a chain or bundle whose expiry counts: of a chain
+   * (the first is a leaf, not self-signed) the leaf. Of a bundle (the first
+   * is a CA or self-signed): its private CAs (not publiclyTrusted) grouped
+   * by subject; of each group the longest-living one which is valid
+   * already (a CA being rotated, old and new in the bundle, is quiet); of
+   * the groups the one which expires first. Expired groups count only if no
+   * group is valid: an expired CA next to a valid one is left over from a
+   * rotation (which may change the subject, like the CAs of k3s). Public certificates count only
+   * if the bundle has nothing else, by its longest-living one: a trust
+   * store which mixes them with a private CA counts by the private CA.
+   * undefined for no certificates.
+   */
+  export function relevantCertificate(certs: readonly Certificate[], now: Date): Certificate | undefined;
+
+  /** The thresholds of expirySeverity, the params of the *-expires-soon checks. */
+  export interface ExpiryThresholds {
+    /** Warning once this share (0-100) of the lifetime has passed ... */
+    readonly warningPercent: number;
+    /** ... and at most this many days are left. */
+    readonly warningDays: number;
+    /** Critical once this share (0-100) of the lifetime has passed ... */
+    readonly criticalPercent: number;
+    /** ... and at most this many days are left. */
+    readonly criticalDays: number;
+  }
+
+  /**
+   * The severity of a certificate or token valid from notBefore to notAfter
+   * at now, or null: critical once expired; critical once criticalPercent
+   * of the lifetime has passed and at most criticalDays are left; warning
+   * likewise with warningPercent and warningDays. Both conditions must hold:
+   * the percentage makes short-lived credentials which are renewed on time
+   * quiet, the days keep a 10-year CA quiet for years. Without notBefore
+   * (or with an empty lifetime, or before notBefore) only the
+   * days count.
+   */
+  export function expirySeverity(
+    notBefore: Date | null | undefined,
+    notAfter: Date,
+    now: Date,
+    thresholds: ExpiryThresholds,
+  ): "critical" | "warning" | null;
 
   /**
    * Parses an RFC3339 timestamp like Kubernetes writes them. Unlike

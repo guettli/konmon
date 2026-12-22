@@ -1,0 +1,655 @@
+check: configmap-certificate-expires-soon
+cases:
+  - name: the CA of an application expires in 9 days, in two keys, reported once
+    resource: configmaps
+    object:
+      metadata: {name: app-ca, namespace: default}
+      data:
+        ca.crt: |
+          -----BEGIN CERTIFICATE-----
+          MIIBQjCB6aADAgECAgEBMAoGCCqGSM49BAMCMBExDzANBgNVBAMTBmFwcC1jYTAe
+          Fw0yNTAxMTAwMDAwMDBaFw0yNjAxMTAwMDAwMDBaMBExDzANBgNVBAMTBmFwcC1j
+          YTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABAxYblAotoURBvQiLnoU72aAS3D1
+          wD8dpBiwNBgKY4Yvh+ZYJqMwCTpDD9UDMKe95txKFxbn9KlmFUooTkd0H0ejMjAw
+          MA8GA1UdEwEB/wQFMAMBAf8wHQYDVR0OBBYEFA7z6AtbfvvRI90+Z2JBdm3p6z7z
+          MAoGCCqGSM49BAMCA0gAMEUCIDhS6aFjhZ51q36DgRKr5ycfa3H8U0UUd+XSuH2g
+          74AzAiEAiBw0GroPKX83j9YX++V1Y1/IoVopQXBVNX5L9nsft2o=
+          -----END CERTIFICATE-----
+        ca-bundle.pem: |
+          -----BEGIN CERTIFICATE-----
+          MIIBQjCB6aADAgECAgEBMAoGCCqGSM49BAMCMBExDzANBgNVBAMTBmFwcC1jYTAe
+          Fw0yNTAxMTAwMDAwMDBaFw0yNjAxMTAwMDAwMDBaMBExDzANBgNVBAMTBmFwcC1j
+          YTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABAxYblAotoURBvQiLnoU72aAS3D1
+          wD8dpBiwNBgKY4Yvh+ZYJqMwCTpDD9UDMKe95txKFxbn9KlmFUooTkd0H0ejMjAw
+          MA8GA1UdEwEB/wQFMAMBAf8wHQYDVR0OBBYEFA7z6AtbfvvRI90+Z2JBdm3p6z7z
+          MAoGCCqGSM49BAMCA0gAMEUCIDhS6aFjhZ51q36DgRKr5ycfa3H8U0UUd+XSuH2g
+          74AzAiEAiBw0GroPKX83j9YX++V1Y1/IoVopQXBVNX5L9nsft2o=
+          -----END CERTIFICATE-----
+        config.yaml: "url: https://example.com"
+    related:
+      - {resource: namespaces, object: {metadata: {name: default}}}
+    expect:
+      - key: data/ca-bundle.pem
+        message: "certificate (key ca-bundle.pem) expires 2026-01-10 00:00 UTC: CN=app-ca"
+        severity: warning
+        details: {notAfter: "2026-01-10T00:00:00.000Z", subject: CN=app-ca, issuer: CN=app-ca}
+  - name: expired
+    resource: configmaps
+    object:
+      metadata: {name: old, namespace: default}
+      data:
+        ca.crt: |
+          -----BEGIN CERTIFICATE-----
+          MIIBQjCB6aADAgECAgEBMAoGCCqGSM49BAMCMBExDzANBgNVBAMTBm9sZC1jYTAe
+          Fw0yNDEyMjAwMDAwMDBaFw0yNTEyMjAwMDAwMDBaMBExDzANBgNVBAMTBm9sZC1j
+          YTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABKrn6MfrTW8pDlDFLCO7Tga6gpXU
+          g6e7IohSDll9CiqCK65huN9r50F/4yQszr3x+B7B4SCjB1J4S6Tn/34jH4CjMjAw
+          MA8GA1UdEwEB/wQFMAMBAf8wHQYDVR0OBBYEFF65AfBB/OH1TrHZoWKY/y0IW1wl
+          MAoGCCqGSM49BAMCA0gAMEUCIQCj8EG8gu9mjUXxthFg1IeJGrQC3FG5leKrrIes
+          rho5pQIgFHFb2jjBpv9mzkKOlcAxbj4OyERPjPaXbLJtWAokxTw=
+          -----END CERTIFICATE-----
+    related:
+      - {resource: namespaces, object: {metadata: {name: default}}}
+    expect:
+      - key: data/ca.crt
+        message: "certificate (key ca.crt) expired 2025-12-20 00:00 UTC: CN=old-ca"
+        severity: critical
+        since: "2025-12-20T00:00:00Z"
+  - name: DER in binaryData, 5 days left
+    resource: configmaps
+    object:
+      metadata: {name: der, namespace: default}
+      binaryData:
+        ca.der: MIIBQzCB6aADAgECAgEBMAoGCCqGSM49BAMCMBExDzANBgNVBAMTBmRlci1jYTAeFw0yNTAxMDYwMDAwMDBaFw0yNjAxMDYwMDAwMDBaMBExDzANBgNVBAMTBmRlci1jYTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABBLpQGLoHwodsR6IVYKFLRpsTH0cqG+n2R6MNZgQbjSYBPKwADgm4ANuk6RsGRIxec2INaR0YIY+kBD9iRpGQ+OjMjAwMA8GA1UdEwEB/wQFMAMBAf8wHQYDVR0OBBYEFOwsc28JZQwZY0UlQb2A2RyQWpCYMAoGCCqGSM49BAMCA0kAMEYCIQD/gBEzWsBGyI48SiHs/ZN39JUJW8hH87XSvstRXSradgIhAKKuPNcaGsA66wSQr9JqPzHIODiRRVDdRcZ83EHzsNpC
+    related:
+      - {resource: namespaces, object: {metadata: {name: default}}}
+    expect:
+      - key: binaryData/ca.der
+        message: "certificate (key ca.der) expires 2026-01-06 00:00 UTC: CN=der-ca"
+        severity: critical
+  - name: a single certificate with 5 days left is critical
+    resource: configmaps
+    object:
+      metadata: {name: leaf, namespace: default}
+      data:
+        tls.crt: |
+          -----BEGIN CERTIFICATE-----
+          MIIBLDCB06ADAgECAgEBMAoGCCqGSM49BAMCMBcxFTATBgNVBAMTDGxlYWYuZXhh
+          bXBsZTAeFw0yNTAxMDYwMDAwMDBaFw0yNjAxMDYwMDAwMDBaMBcxFTATBgNVBAMT
+          DGxlYWYuZXhhbXBsZTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABDLM6yYVbrz8
+          UHQdE/Ma6bitsbxsSJrC4H0ifftBzmQ26ELb+HC5NuLhbr3qetxhpCXaHObYrqGV
+          3SETE01w0WmjEDAOMAwGA1UdEwEB/wQCMAAwCgYIKoZIzj0EAwIDSAAwRQIhAIZI
+          P8DpArrwHVAu6vUoZ+v5T/IkfaYGLMqKXnlljqBgAiADkHjDFKzaYzLdU9sDNUos
+          5eze8FMaAbg8JCKWamtCAA==
+          -----END CERTIFICATE-----
+    related:
+      - {resource: namespaces, object: {metadata: {name: default}}}
+    expect:
+      - {key: data/tls.crt, severity: critical}
+  - name: a 10-year cluster CA with a year left is fine
+    resource: configmaps
+    object:
+      metadata: {name: kube-root-ca.crt, namespace: kube-system}
+      data:
+        ca.crt: |
+          -----BEGIN CERTIFICATE-----
+          MIIBSjCB8aADAgECAgEBMAoGCCqGSM49BAMCMBUxEzARBgNVBAMTCmt1YmVybmV0
+          ZXMwHhcNMTcwMTAxMDAwMDAwWhcNMjcwMTAxMDAwMDAwWjAVMRMwEQYDVQQDEwpr
+          dWJlcm5ldGVzMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEofgoPDf+7c0u6X+m
+          u5wqhKwYDnHAtu+MGYZ1AePHYGktV1J9QjDLw4b1iRvgKvaURuUH1asdd2azje3l
+          SKYEAaMyMDAwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQU2WaUBgNqxAF/hLM8
+          5lUuAg013c0wCgYIKoZIzj0EAwIDSAAwRQIhANuwbz1ME7XhYYwdQ9j9+dmj1Btl
+          5C8jKLZXkSQurfr6AiA+f8oumt9Xt9/FDBSSmqTjxDoVwf+HtCmcANpaV+mrPg==
+          -----END CERTIFICATE-----
+    related:
+      - {resource: namespaces, object: {metadata: {name: default}}}
+      - {resource: namespaces, object: {metadata: {name: kube-system}}}
+    expect: []
+  - name: a 24h CA renewed on time is fine
+    resource: configmaps
+    object:
+      metadata: {name: mesh-ca, namespace: default}
+      data:
+        root-cert.pem: |
+          -----BEGIN CERTIFICATE-----
+          MIIBPjCB5aADAgECAgEBMAoGCCqGSM49BAMCMA8xDTALBgNVBAMTBG1lc2gwHhcN
+          MjUxMjMxMTAwMDAwWhcNMjYwMTAxMTAwMDAwWjAPMQ0wCwYDVQQDEwRtZXNoMFkw
+          EwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEbAv2r0zkbeXChjhDMqnEFMekYQYVw52t
+          lLUNVaGyDa9fCGiVwuwgC1sClluxIZmtjmOeeJyRNpVx4KXegRpR16MyMDAwDwYD
+          VR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQUJyUWQZI8SQZdTidAcaD9xujgxl4wCgYI
+          KoZIzj0EAwIDSAAwRQIhAKxVUyPB666G2vAz13ni5fEgleP1SU4ADEYZQfizBL7V
+          AiAJ5yeuC7SPk8DVQpACgKFRneqzrwqoEjK1gPzFvSLVfA==
+          -----END CERTIFICATE-----
+    related:
+      - {resource: namespaces, object: {metadata: {name: default}}}
+    expect: []
+  - name: a bundle in rotation counts by its newest CA
+    resource: configmaps
+    object:
+      metadata: {name: trust, namespace: default}
+      data:
+        ca.crt: |
+          -----BEGIN CERTIFICATE-----
+          MIIBSjCB8aADAgECAgEBMAoGCCqGSM49BAMCMBUxEzARBgNVBAMTCmt1YmVybmV0
+          ZXMwHhcNMTYwMTExMDAwMDAwWhcNMjYwMTExMDAwMDAwWjAVMRMwEQYDVQQDEwpr
+          dWJlcm5ldGVzMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAESNlNJf0cpFzI3d3+
+          8a5LryNytk67oeKDfTbKbkNB5sWb/KKtkfLVN6Y2bv9SYhKEkYEqbsZ4BpE8ZLgI
+          W//AJ6MyMDAwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQU0wCbXOInofLd13nJ
+          6nvd0vsVWtQwCgYIKoZIzj0EAwIDSAAwRQIgQlxciTlISVNjX1RQuIfPq/sZBxMd
+          5JY27Ll0l7yrrvwCIQDh1bEsWlZSOTWaCAW+qZBhDjZGKL40PUKdWt4Q+jwA/Q==
+          -----END CERTIFICATE-----
+          -----BEGIN CERTIFICATE-----
+          MIIBSTCB8aADAgECAgEBMAoGCCqGSM49BAMCMBUxEzARBgNVBAMTCmt1YmVybmV0
+          ZXMwHhcNMjUxMjAxMDAwMDAwWhcNMzUxMjAxMDAwMDAwWjAVMRMwEQYDVQQDEwpr
+          dWJlcm5ldGVzMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEVgFylKhzkikeB2fl
+          rKlUErB2SL4WfUQRS1RSPvZuSFOmghnVRqW6UrViJEOZ2kYhA+HrIgCECMM0N+gS
+          9T3BeKMyMDAwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQUi7LtCzUsIH/ZuaFh
+          HFOZKLiW05MwCgYIKoZIzj0EAwIDRwAwRAIgN9OqKh284oPNyMEScRJSfw/V3ERq
+          /jRxbKBDqxqFa/YCICGs+vDp/W1r8rAN7kJo3QspHJhknjMOxBZLNIT1qV7a
+          -----END CERTIFICATE-----
+    related:
+      - {resource: namespaces, object: {metadata: {name: default}}}
+    expect: []
+  - name: kube-root-ca.crt is reported in kube-system
+    resource: configmaps
+    object:
+      metadata: {name: kube-root-ca.crt, namespace: kube-system}
+      data:
+        ca.crt: |
+          -----BEGIN CERTIFICATE-----
+          MIIBSjCB8aADAgECAgEBMAoGCCqGSM49BAMCMBUxEzARBgNVBAMTCmt1YmVybmV0
+          ZXMwHhcNMTYwMTExMDAwMDAwWhcNMjYwMTExMDAwMDAwWjAVMRMwEQYDVQQDEwpr
+          dWJlcm5ldGVzMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAESNlNJf0cpFzI3d3+
+          8a5LryNytk67oeKDfTbKbkNB5sWb/KKtkfLVN6Y2bv9SYhKEkYEqbsZ4BpE8ZLgI
+          W//AJ6MyMDAwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQU0wCbXOInofLd13nJ
+          6nvd0vsVWtQwCgYIKoZIzj0EAwIDSAAwRQIgQlxciTlISVNjX1RQuIfPq/sZBxMd
+          5JY27Ll0l7yrrvwCIQDh1bEsWlZSOTWaCAW+qZBhDjZGKL40PUKdWt4Q+jwA/Q==
+          -----END CERTIFICATE-----
+    related:
+      - {resource: namespaces, object: {metadata: {name: default}}}
+      - {resource: namespaces, object: {metadata: {name: kube-system}}}
+      - resource: configmaps
+        object:
+          metadata: {name: kube-root-ca.crt, namespace: default}
+          data:
+            ca.crt: |
+              -----BEGIN CERTIFICATE-----
+              MIIBSjCB8aADAgECAgEBMAoGCCqGSM49BAMCMBUxEzARBgNVBAMTCmt1YmVybmV0
+              ZXMwHhcNMTYwMTExMDAwMDAwWhcNMjYwMTExMDAwMDAwWjAVMRMwEQYDVQQDEwpr
+              dWJlcm5ldGVzMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAESNlNJf0cpFzI3d3+
+              8a5LryNytk67oeKDfTbKbkNB5sWb/KKtkfLVN6Y2bv9SYhKEkYEqbsZ4BpE8ZLgI
+              W//AJ6MyMDAwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQU0wCbXOInofLd13nJ
+              6nvd0vsVWtQwCgYIKoZIzj0EAwIDSAAwRQIgQlxciTlISVNjX1RQuIfPq/sZBxMd
+              5JY27Ll0l7yrrvwCIQDh1bEsWlZSOTWaCAW+qZBhDjZGKL40PUKdWt4Q+jwA/Q==
+              -----END CERTIFICATE-----
+    expect:
+      - key: data/ca.crt
+        message: "certificate (key ca.crt) expires 2026-01-11 00:00 UTC: CN=kubernetes"
+        severity: warning
+  - name: kube-root-ca.crt is not reported again in other namespaces
+    resource: configmaps
+    object:
+      metadata: {name: kube-root-ca.crt, namespace: default}
+      data:
+        ca.crt: |
+          -----BEGIN CERTIFICATE-----
+          MIIBSjCB8aADAgECAgEBMAoGCCqGSM49BAMCMBUxEzARBgNVBAMTCmt1YmVybmV0
+          ZXMwHhcNMTYwMTExMDAwMDAwWhcNMjYwMTExMDAwMDAwWjAVMRMwEQYDVQQDEwpr
+          dWJlcm5ldGVzMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAESNlNJf0cpFzI3d3+
+          8a5LryNytk67oeKDfTbKbkNB5sWb/KKtkfLVN6Y2bv9SYhKEkYEqbsZ4BpE8ZLgI
+          W//AJ6MyMDAwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQU0wCbXOInofLd13nJ
+          6nvd0vsVWtQwCgYIKoZIzj0EAwIDSAAwRQIgQlxciTlISVNjX1RQuIfPq/sZBxMd
+          5JY27Ll0l7yrrvwCIQDh1bEsWlZSOTWaCAW+qZBhDjZGKL40PUKdWt4Q+jwA/Q==
+          -----END CERTIFICATE-----
+    related:
+      - {resource: namespaces, object: {metadata: {name: default}}}
+      - {resource: namespaces, object: {metadata: {name: kube-system}}}
+      - resource: configmaps
+        object:
+          metadata: {name: kube-root-ca.crt, namespace: kube-system}
+          data:
+            ca.crt: |
+              -----BEGIN CERTIFICATE-----
+              MIIBSjCB8aADAgECAgEBMAoGCCqGSM49BAMCMBUxEzARBgNVBAMTCmt1YmVybmV0
+              ZXMwHhcNMTYwMTExMDAwMDAwWhcNMjYwMTExMDAwMDAwWjAVMRMwEQYDVQQDEwpr
+              dWJlcm5ldGVzMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAESNlNJf0cpFzI3d3+
+              8a5LryNytk67oeKDfTbKbkNB5sWb/KKtkfLVN6Y2bv9SYhKEkYEqbsZ4BpE8ZLgI
+              W//AJ6MyMDAwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQU0wCbXOInofLd13nJ
+              6nvd0vsVWtQwCgYIKoZIzj0EAwIDSAAwRQIgQlxciTlISVNjX1RQuIfPq/sZBxMd
+              5JY27Ll0l7yrrvwCIQDh1bEsWlZSOTWaCAW+qZBhDjZGKL40PUKdWt4Q+jwA/Q==
+              -----END CERTIFICATE-----
+    expect: []
+  - name: a copy (trust-manager) is reported in the first namespace by name
+    resource: configmaps
+    object:
+      metadata: {name: bundle, namespace: b}
+      data:
+        ca.crt: |
+          -----BEGIN CERTIFICATE-----
+          MIIBQjCB6aADAgECAgEBMAoGCCqGSM49BAMCMBExDzANBgNVBAMTBmFwcC1jYTAe
+          Fw0yNTAxMTAwMDAwMDBaFw0yNjAxMTAwMDAwMDBaMBExDzANBgNVBAMTBmFwcC1j
+          YTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABAxYblAotoURBvQiLnoU72aAS3D1
+          wD8dpBiwNBgKY4Yvh+ZYJqMwCTpDD9UDMKe95txKFxbn9KlmFUooTkd0H0ejMjAw
+          MA8GA1UdEwEB/wQFMAMBAf8wHQYDVR0OBBYEFA7z6AtbfvvRI90+Z2JBdm3p6z7z
+          MAoGCCqGSM49BAMCA0gAMEUCIDhS6aFjhZ51q36DgRKr5ycfa3H8U0UUd+XSuH2g
+          74AzAiEAiBw0GroPKX83j9YX++V1Y1/IoVopQXBVNX5L9nsft2o=
+          -----END CERTIFICATE-----
+    related:
+      - {resource: namespaces, object: {metadata: {name: a}}}
+      - {resource: namespaces, object: {metadata: {name: b}}}
+      - resource: configmaps
+        object:
+          metadata: {name: bundle, namespace: a}
+          data:
+            ca.crt: |
+              -----BEGIN CERTIFICATE-----
+              MIIBQjCB6aADAgECAgEBMAoGCCqGSM49BAMCMBExDzANBgNVBAMTBmFwcC1jYTAe
+              Fw0yNTAxMTAwMDAwMDBaFw0yNjAxMTAwMDAwMDBaMBExDzANBgNVBAMTBmFwcC1j
+              YTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABAxYblAotoURBvQiLnoU72aAS3D1
+              wD8dpBiwNBgKY4Yvh+ZYJqMwCTpDD9UDMKe95txKFxbn9KlmFUooTkd0H0ejMjAw
+              MA8GA1UdEwEB/wQFMAMBAf8wHQYDVR0OBBYEFA7z6AtbfvvRI90+Z2JBdm3p6z7z
+              MAoGCCqGSM49BAMCA0gAMEUCIDhS6aFjhZ51q36DgRKr5ycfa3H8U0UUd+XSuH2g
+              74AzAiEAiBw0GroPKX83j9YX++V1Y1/IoVopQXBVNX5L9nsft2o=
+              -----END CERTIFICATE-----
+    expect: []
+  - name: a copy with other content is reported on its own
+    resource: configmaps
+    object:
+      metadata: {name: bundle, namespace: b}
+      data:
+        ca.crt: |
+          -----BEGIN CERTIFICATE-----
+          MIIBQjCB6aADAgECAgEBMAoGCCqGSM49BAMCMBExDzANBgNVBAMTBmFwcC1jYTAe
+          Fw0yNTAxMTAwMDAwMDBaFw0yNjAxMTAwMDAwMDBaMBExDzANBgNVBAMTBmFwcC1j
+          YTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABAxYblAotoURBvQiLnoU72aAS3D1
+          wD8dpBiwNBgKY4Yvh+ZYJqMwCTpDD9UDMKe95txKFxbn9KlmFUooTkd0H0ejMjAw
+          MA8GA1UdEwEB/wQFMAMBAf8wHQYDVR0OBBYEFA7z6AtbfvvRI90+Z2JBdm3p6z7z
+          MAoGCCqGSM49BAMCA0gAMEUCIDhS6aFjhZ51q36DgRKr5ycfa3H8U0UUd+XSuH2g
+          74AzAiEAiBw0GroPKX83j9YX++V1Y1/IoVopQXBVNX5L9nsft2o=
+          -----END CERTIFICATE-----
+    related:
+      - {resource: namespaces, object: {metadata: {name: a}}}
+      - {resource: namespaces, object: {metadata: {name: b}}}
+      - resource: configmaps
+        object:
+          metadata: {name: bundle, namespace: a}
+          data:
+            ca.crt: |
+              -----BEGIN CERTIFICATE-----
+              MIIBSTCB8aADAgECAgEBMAoGCCqGSM49BAMCMBUxEzARBgNVBAMTCmt1YmVybmV0
+              ZXMwHhcNMjUxMjAxMDAwMDAwWhcNMzUxMjAxMDAwMDAwWjAVMRMwEQYDVQQDEwpr
+              dWJlcm5ldGVzMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEVgFylKhzkikeB2fl
+              rKlUErB2SL4WfUQRS1RSPvZuSFOmghnVRqW6UrViJEOZ2kYhA+HrIgCECMM0N+gS
+              9T3BeKMyMDAwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQUi7LtCzUsIH/ZuaFh
+              HFOZKLiW05MwCgYIKoZIzj0EAwIDRwAwRAIgN9OqKh284oPNyMEScRJSfw/V3ERq
+              /jRxbKBDqxqFa/YCICGs+vDp/W1r8rAN7kJo3QspHJhknjMOxBZLNIT1qV7a
+              -----END CERTIFICATE-----
+    expect:
+      - {key: data/ca.crt, severity: warning}
+  - name: a copy in a namespace konmon does not look into does not count
+    resource: configmaps
+    skippedNamespaces: [a]
+    object:
+      metadata: {name: bundle, namespace: b}
+      data:
+        ca.crt: |
+          -----BEGIN CERTIFICATE-----
+          MIIBQjCB6aADAgECAgEBMAoGCCqGSM49BAMCMBExDzANBgNVBAMTBmFwcC1jYTAe
+          Fw0yNTAxMTAwMDAwMDBaFw0yNjAxMTAwMDAwMDBaMBExDzANBgNVBAMTBmFwcC1j
+          YTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABAxYblAotoURBvQiLnoU72aAS3D1
+          wD8dpBiwNBgKY4Yvh+ZYJqMwCTpDD9UDMKe95txKFxbn9KlmFUooTkd0H0ejMjAw
+          MA8GA1UdEwEB/wQFMAMBAf8wHQYDVR0OBBYEFA7z6AtbfvvRI90+Z2JBdm3p6z7z
+          MAoGCCqGSM49BAMCA0gAMEUCIDhS6aFjhZ51q36DgRKr5ycfa3H8U0UUd+XSuH2g
+          74AzAiEAiBw0GroPKX83j9YX++V1Y1/IoVopQXBVNX5L9nsft2o=
+          -----END CERTIFICATE-----
+    related:
+      - {resource: namespaces, object: {metadata: {name: a}}}
+      - {resource: namespaces, object: {metadata: {name: b}}}
+      - resource: configmaps
+        object:
+          metadata: {name: bundle, namespace: a}
+          data:
+            ca.crt: |
+              -----BEGIN CERTIFICATE-----
+              MIIBQjCB6aADAgECAgEBMAoGCCqGSM49BAMCMBExDzANBgNVBAMTBmFwcC1jYTAe
+              Fw0yNTAxMTAwMDAwMDBaFw0yNjAxMTAwMDAwMDBaMBExDzANBgNVBAMTBmFwcC1j
+              YTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABAxYblAotoURBvQiLnoU72aAS3D1
+              wD8dpBiwNBgKY4Yvh+ZYJqMwCTpDD9UDMKe95txKFxbn9KlmFUooTkd0H0ejMjAw
+              MA8GA1UdEwEB/wQFMAMBAf8wHQYDVR0OBBYEFA7z6AtbfvvRI90+Z2JBdm3p6z7z
+              MAoGCCqGSM49BAMCA0gAMEUCIDhS6aFjhZ51q36DgRKr5ycfa3H8U0UUd+XSuH2g
+              74AzAiEAiBw0GroPKX83j9YX++V1Y1/IoVopQXBVNX5L9nsft2o=
+              -----END CERTIFICATE-----
+    expect:
+      - {key: data/ca.crt, severity: warning}
+  - name: without access to namespaces, a copy in kube-system still counts
+    resource: configmaps
+    object:
+      metadata: {name: kube-root-ca.crt, namespace: default}
+      data:
+        ca.crt: |
+          -----BEGIN CERTIFICATE-----
+          MIIBSjCB8aADAgECAgEBMAoGCCqGSM49BAMCMBUxEzARBgNVBAMTCmt1YmVybmV0
+          ZXMwHhcNMTYwMTExMDAwMDAwWhcNMjYwMTExMDAwMDAwWjAVMRMwEQYDVQQDEwpr
+          dWJlcm5ldGVzMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAESNlNJf0cpFzI3d3+
+          8a5LryNytk67oeKDfTbKbkNB5sWb/KKtkfLVN6Y2bv9SYhKEkYEqbsZ4BpE8ZLgI
+          W//AJ6MyMDAwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQU0wCbXOInofLd13nJ
+          6nvd0vsVWtQwCgYIKoZIzj0EAwIDSAAwRQIgQlxciTlISVNjX1RQuIfPq/sZBxMd
+          5JY27Ll0l7yrrvwCIQDh1bEsWlZSOTWaCAW+qZBhDjZGKL40PUKdWt4Q+jwA/Q==
+          -----END CERTIFICATE-----
+    related:
+      - resource: configmaps
+        object:
+          metadata: {name: kube-root-ca.crt, namespace: kube-system}
+          data:
+            ca.crt: |
+              -----BEGIN CERTIFICATE-----
+              MIIBSjCB8aADAgECAgEBMAoGCCqGSM49BAMCMBUxEzARBgNVBAMTCmt1YmVybmV0
+              ZXMwHhcNMTYwMTExMDAwMDAwWhcNMjYwMTExMDAwMDAwWjAVMRMwEQYDVQQDEwpr
+              dWJlcm5ldGVzMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAESNlNJf0cpFzI3d3+
+              8a5LryNytk67oeKDfTbKbkNB5sWb/KKtkfLVN6Y2bv9SYhKEkYEqbsZ4BpE8ZLgI
+              W//AJ6MyMDAwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQU0wCbXOInofLd13nJ
+              6nvd0vsVWtQwCgYIKoZIzj0EAwIDSAAwRQIgQlxciTlISVNjX1RQuIfPq/sZBxMd
+              5JY27Ll0l7yrrvwCIQDh1bEsWlZSOTWaCAW+qZBhDjZGKL40PUKdWt4Q+jwA/Q==
+              -----END CERTIFICATE-----
+    expect: []
+  - name: without access to namespaces, other copies are not known
+    resource: configmaps
+    object:
+      metadata: {name: bundle, namespace: b}
+      data:
+        ca.crt: |
+          -----BEGIN CERTIFICATE-----
+          MIIBQjCB6aADAgECAgEBMAoGCCqGSM49BAMCMBExDzANBgNVBAMTBmFwcC1jYTAe
+          Fw0yNTAxMTAwMDAwMDBaFw0yNjAxMTAwMDAwMDBaMBExDzANBgNVBAMTBmFwcC1j
+          YTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABAxYblAotoURBvQiLnoU72aAS3D1
+          wD8dpBiwNBgKY4Yvh+ZYJqMwCTpDD9UDMKe95txKFxbn9KlmFUooTkd0H0ejMjAw
+          MA8GA1UdEwEB/wQFMAMBAf8wHQYDVR0OBBYEFA7z6AtbfvvRI90+Z2JBdm3p6z7z
+          MAoGCCqGSM49BAMCA0gAMEUCIDhS6aFjhZ51q36DgRKr5ycfa3H8U0UUd+XSuH2g
+          74AzAiEAiBw0GroPKX83j9YX++V1Y1/IoVopQXBVNX5L9nsft2o=
+          -----END CERTIFICATE-----
+    related:
+      - resource: configmaps
+        object:
+          metadata: {name: bundle, namespace: a}
+          data:
+            ca.crt: |
+              -----BEGIN CERTIFICATE-----
+              MIIBQjCB6aADAgECAgEBMAoGCCqGSM49BAMCMBExDzANBgNVBAMTBmFwcC1jYTAe
+              Fw0yNTAxMTAwMDAwMDBaFw0yNjAxMTAwMDAwMDBaMBExDzANBgNVBAMTBmFwcC1j
+              YTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABAxYblAotoURBvQiLnoU72aAS3D1
+              wD8dpBiwNBgKY4Yvh+ZYJqMwCTpDD9UDMKe95txKFxbn9KlmFUooTkd0H0ejMjAw
+              MA8GA1UdEwEB/wQFMAMBAf8wHQYDVR0OBBYEFA7z6AtbfvvRI90+Z2JBdm3p6z7z
+              MAoGCCqGSM49BAMCA0gAMEUCIDhS6aFjhZ51q36DgRKr5ycfa3H8U0UUd+XSuH2g
+              74AzAiEAiBw0GroPKX83j9YX++V1Y1/IoVopQXBVNX5L9nsft2o=
+              -----END CERTIFICATE-----
+    expect:
+      - {key: data/ca.crt, severity: warning}
+  - name: a copy which is being deleted does not report, so this one does
+    resource: configmaps
+    object:
+      metadata: {name: bundle, namespace: b}
+      data:
+        ca.crt: |
+          -----BEGIN CERTIFICATE-----
+          MIIBQjCB6aADAgECAgEBMAoGCCqGSM49BAMCMBExDzANBgNVBAMTBmFwcC1jYTAe
+          Fw0yNTAxMTAwMDAwMDBaFw0yNjAxMTAwMDAwMDBaMBExDzANBgNVBAMTBmFwcC1j
+          YTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABAxYblAotoURBvQiLnoU72aAS3D1
+          wD8dpBiwNBgKY4Yvh+ZYJqMwCTpDD9UDMKe95txKFxbn9KlmFUooTkd0H0ejMjAw
+          MA8GA1UdEwEB/wQFMAMBAf8wHQYDVR0OBBYEFA7z6AtbfvvRI90+Z2JBdm3p6z7z
+          MAoGCCqGSM49BAMCA0gAMEUCIDhS6aFjhZ51q36DgRKr5ycfa3H8U0UUd+XSuH2g
+          74AzAiEAiBw0GroPKX83j9YX++V1Y1/IoVopQXBVNX5L9nsft2o=
+          -----END CERTIFICATE-----
+    related:
+      - {resource: namespaces, object: {metadata: {name: a}}}
+      - {resource: namespaces, object: {metadata: {name: b}}}
+      - resource: configmaps
+        object:
+          metadata: {name: bundle, namespace: a, deletionTimestamp: "2025-12-31T00:00:00Z"}
+          data:
+            ca.crt: |
+              -----BEGIN CERTIFICATE-----
+              MIIBQjCB6aADAgECAgEBMAoGCCqGSM49BAMCMBExDzANBgNVBAMTBmFwcC1jYTAe
+              Fw0yNTAxMTAwMDAwMDBaFw0yNjAxMTAwMDAwMDBaMBExDzANBgNVBAMTBmFwcC1j
+              YTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABAxYblAotoURBvQiLnoU72aAS3D1
+              wD8dpBiwNBgKY4Yvh+ZYJqMwCTpDD9UDMKe95txKFxbn9KlmFUooTkd0H0ejMjAw
+              MA8GA1UdEwEB/wQFMAMBAf8wHQYDVR0OBBYEFA7z6AtbfvvRI90+Z2JBdm3p6z7z
+              MAoGCCqGSM49BAMCA0gAMEUCIDhS6aFjhZ51q36DgRKr5ycfa3H8U0UUd+XSuH2g
+              74AzAiEAiBw0GroPKX83j9YX++V1Y1/IoVopQXBVNX5L9nsft2o=
+              -----END CERTIFICATE-----
+    expect:
+      - {key: data/ca.crt, severity: warning}
+  - name: PEM in binaryData
+    resource: configmaps
+    object:
+      metadata: {name: pem-binary, namespace: default}
+      binaryData:
+        ca.pem: LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJRakNCNmFBREFnRUNBZ0VCTUFvR0NDcUdTTTQ5QkFNQ01CRXhEekFOQmdOVkJBTVRCbUZ3Y0MxallUQWUKRncweU5UQXhNVEF3TURBd01EQmFGdzB5TmpBeE1UQXdNREF3TURCYU1CRXhEekFOQmdOVkJBTVRCbUZ3Y0MxagpZVEJaTUJNR0J5cUdTTTQ5QWdFR0NDcUdTTTQ5QXdFSEEwSUFCQXhZYmxBb3RvVVJCdlFpTG5vVTcyYUFTM0QxCndEOGRwQml3TkJnS1k0WXZoK1pZSnFNd0NUcEREOVVETUtlOTV0eEtGeGJuOUtsbUZVb29Ua2QwSDBlak1qQXcKTUE4R0ExVWRFd0VCL3dRRk1BTUJBZjh3SFFZRFZSME9CQllFRkE3ejZBdGJmdnZSSTkwK1oySkJkbTNwNno3egpNQW9HQ0NxR1NNNDlCQU1DQTBnQU1FVUNJRGhTNmFGamhaNTFxMzZEZ1JLcjV5Y2ZhM0g4VTBVVWQrWFN1SDJnCjc0QXpBaUVBaUJ3MEdyb1BLWDgzajlZWCsrVjFZMS9Jb1ZvcFFYQlZOWDVMOW5zZnQybz0KLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tLQo=
+    expect:
+      - {key: binaryData/ca.pem, message: "certificate (key ca.pem) expires 2026-01-10 00:00 UTC: CN=app-ca", severity: warning}
+  - name: a private CA mixed into public roots (trust-manager useDefaultCAs) is reported
+    resource: configmaps
+    object:
+      metadata: {name: trust-bundle, namespace: default}
+      data:
+        ca-certificates.crt: |
+          -----BEGIN CERTIFICATE-----
+          MIICGzCCAaGgAwIBAgIQQdKd0XLq7qeAwSxs6S+HUjAKBggqhkjOPQQDAzBPMQsw
+          CQYDVQQGEwJVUzEpMCcGA1UEChMgSW50ZXJuZXQgU2VjdXJpdHkgUmVzZWFyY2gg
+          R3JvdXAxFTATBgNVBAMTDElTUkcgUm9vdCBYMjAeFw0yMDA5MDQwMDAwMDBaFw00
+          MDA5MTcxNjAwMDBaME8xCzAJBgNVBAYTAlVTMSkwJwYDVQQKEyBJbnRlcm5ldCBT
+          ZWN1cml0eSBSZXNlYXJjaCBHcm91cDEVMBMGA1UEAxMMSVNSRyBSb290IFgyMHYw
+          EAYHKoZIzj0CAQYFK4EEACIDYgAEzZvVn4CDCuwJSvMWSj5cz3es3mcFDR0HttwW
+          +1qLFNvicWDEukWVEYmO6gbf9yoWHKS5xcUy4APgHoIYOIvXRdgKam7mAHf7AlF9
+          ItgKbppbd9/w+kHsOdx1ymgHDB/qo0IwQDAOBgNVHQ8BAf8EBAMCAQYwDwYDVR0T
+          AQH/BAUwAwEB/zAdBgNVHQ4EFgQUfEKWrt5LSDv6kviejM9ti6lyN5UwCgYIKoZI
+          zj0EAwMDaAAwZQIwe3lORlCEwkSHRhtFcP9Ymd70/aTSVaYgLXTWNLxBo1BfASdW
+          tL4ndQavEi51mI38AjEAi/V3bNTIZargCyzuFJ0nN6T5U6VR5CmD1/iQMVtCnwr1
+          /q4AaOeMSQ+2b1tbFfLn
+          -----END CERTIFICATE-----
+          -----BEGIN CERTIFICATE-----
+          MIIBQjCB6aADAgECAgEBMAoGCCqGSM49BAMCMBExDzANBgNVBAMTBmFwcC1jYTAe
+          Fw0yNTAxMTAwMDAwMDBaFw0yNjAxMTAwMDAwMDBaMBExDzANBgNVBAMTBmFwcC1j
+          YTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABAxYblAotoURBvQiLnoU72aAS3D1
+          wD8dpBiwNBgKY4Yvh+ZYJqMwCTpDD9UDMKe95txKFxbn9KlmFUooTkd0H0ejMjAw
+          MA8GA1UdEwEB/wQFMAMBAf8wHQYDVR0OBBYEFA7z6AtbfvvRI90+Z2JBdm3p6z7z
+          MAoGCCqGSM49BAMCA0gAMEUCIDhS6aFjhZ51q36DgRKr5ycfa3H8U0UUd+XSuH2g
+          74AzAiEAiBw0GroPKX83j9YX++V1Y1/IoVopQXBVNX5L9nsft2o=
+          -----END CERTIFICATE-----
+    expect:
+      - key: data/ca-certificates.crt
+        message: "certificate (key ca-certificates.crt) expires 2026-01-10 00:00 UTC: CN=app-ca"
+        severity: warning
+  - name: a long-living root which only a distribution ships does not hide a private CA
+    resource: configmaps
+    object:
+      metadata: {name: trust-bundle, namespace: default}
+      data:
+        ca-certificates.crt: |
+          -----BEGIN CERTIFICATE-----
+          MIICGzCCAaGgAwIBAgIQQdKd0XLq7qeAwSxs6S+HUjAKBggqhkjOPQQDAzBPMQsw
+          CQYDVQQGEwJVUzEpMCcGA1UEChMgSW50ZXJuZXQgU2VjdXJpdHkgUmVzZWFyY2gg
+          R3JvdXAxFTATBgNVBAMTDElTUkcgUm9vdCBYMjAeFw0yMDA5MDQwMDAwMDBaFw00
+          MDA5MTcxNjAwMDBaME8xCzAJBgNVBAYTAlVTMSkwJwYDVQQKEyBJbnRlcm5ldCBT
+          ZWN1cml0eSBSZXNlYXJjaCBHcm91cDEVMBMGA1UEAxMMSVNSRyBSb290IFgyMHYw
+          EAYHKoZIzj0CAQYFK4EEACIDYgAEzZvVn4CDCuwJSvMWSj5cz3es3mcFDR0HttwW
+          +1qLFNvicWDEukWVEYmO6gbf9yoWHKS5xcUy4APgHoIYOIvXRdgKam7mAHf7AlF9
+          ItgKbppbd9/w+kHsOdx1ymgHDB/qo0IwQDAOBgNVHQ8BAf8EBAMCAQYwDwYDVR0T
+          AQH/BAUwAwEB/zAdBgNVHQ4EFgQUfEKWrt5LSDv6kviejM9ti6lyN5UwCgYIKoZI
+          zj0EAwMDaAAwZQIwe3lORlCEwkSHRhtFcP9Ymd70/aTSVaYgLXTWNLxBo1BfASdW
+          tL4ndQavEi51mI38AjEAi/V3bNTIZargCyzuFJ0nN6T5U6VR5CmD1/iQMVtCnwr1
+          /q4AaOeMSQ+2b1tbFfLn
+          -----END CERTIFICATE-----
+          -----BEGIN CERTIFICATE-----
+          MIIBVzCB/aADAgECAgEDMAoGCCqGSM49BAMCMBsxGTAXBgNVBAMTEERpc3RybyBP
+          bmx5IFJvb3QwHhcNMTYwMTAxMDAwMDAwWhcNNDMxMDI1MDAwMDAwWjAbMRkwFwYD
+          VQQDExBEaXN0cm8gT25seSBSb290MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE
+          sb0q9YSv/+GIpxxqsVQvjTPXcqahDWILuogz+Gv12R369xN5RT/uNl6GPSdmKELs
+          LafYY71FBzNPNkh5OU2SwKMyMDAwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQU
+          sz3Bm3zrX7IBnIB0/9fRMO2Q2c8wCgYIKoZIzj0EAwIDSQAwRgIhAKHmzX8HNZjQ
+          ocvkT/skA1sUWlmmm9BXhRYvuaEfSpT5AiEA1UpQ4W+cUOVWagyr8vg1sRxZ+TUJ
+          fDzEShbgM4qZxwo=
+          -----END CERTIFICATE-----
+          -----BEGIN CERTIFICATE-----
+          MIIBQjCB6aADAgECAgEBMAoGCCqGSM49BAMCMBExDzANBgNVBAMTBmFwcC1jYTAe
+          Fw0yNTAxMTAwMDAwMDBaFw0yNjAxMTAwMDAwMDBaMBExDzANBgNVBAMTBmFwcC1j
+          YTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABAxYblAotoURBvQiLnoU72aAS3D1
+          wD8dpBiwNBgKY4Yvh+ZYJqMwCTpDD9UDMKe95txKFxbn9KlmFUooTkd0H0ejMjAw
+          MA8GA1UdEwEB/wQFMAMBAf8wHQYDVR0OBBYEFA7z6AtbfvvRI90+Z2JBdm3p6z7z
+          MAoGCCqGSM49BAMCA0gAMEUCIDhS6aFjhZ51q36DgRKr5ycfa3H8U0UUd+XSuH2g
+          74AzAiEAiBw0GroPKX83j9YX++V1Y1/IoVopQXBVNX5L9nsft2o=
+          -----END CERTIFICATE-----
+    expect:
+      - {key: data/ca-certificates.crt, severity: warning, message: "certificate (key ca-certificates.crt) expires 2026-01-10 00:00 UTC: CN=app-ca"}
+  - name: public roots and a private CA in rotation are quiet
+    resource: configmaps
+    object:
+      metadata: {name: trust-bundle, namespace: default}
+      data:
+        ca-certificates.crt: |
+          -----BEGIN CERTIFICATE-----
+          MIICGzCCAaGgAwIBAgIQQdKd0XLq7qeAwSxs6S+HUjAKBggqhkjOPQQDAzBPMQsw
+          CQYDVQQGEwJVUzEpMCcGA1UEChMgSW50ZXJuZXQgU2VjdXJpdHkgUmVzZWFyY2gg
+          R3JvdXAxFTATBgNVBAMTDElTUkcgUm9vdCBYMjAeFw0yMDA5MDQwMDAwMDBaFw00
+          MDA5MTcxNjAwMDBaME8xCzAJBgNVBAYTAlVTMSkwJwYDVQQKEyBJbnRlcm5ldCBT
+          ZWN1cml0eSBSZXNlYXJjaCBHcm91cDEVMBMGA1UEAxMMSVNSRyBSb290IFgyMHYw
+          EAYHKoZIzj0CAQYFK4EEACIDYgAEzZvVn4CDCuwJSvMWSj5cz3es3mcFDR0HttwW
+          +1qLFNvicWDEukWVEYmO6gbf9yoWHKS5xcUy4APgHoIYOIvXRdgKam7mAHf7AlF9
+          ItgKbppbd9/w+kHsOdx1ymgHDB/qo0IwQDAOBgNVHQ8BAf8EBAMCAQYwDwYDVR0T
+          AQH/BAUwAwEB/zAdBgNVHQ4EFgQUfEKWrt5LSDv6kviejM9ti6lyN5UwCgYIKoZI
+          zj0EAwMDaAAwZQIwe3lORlCEwkSHRhtFcP9Ymd70/aTSVaYgLXTWNLxBo1BfASdW
+          tL4ndQavEi51mI38AjEAi/V3bNTIZargCyzuFJ0nN6T5U6VR5CmD1/iQMVtCnwr1
+          /q4AaOeMSQ+2b1tbFfLn
+          -----END CERTIFICATE-----
+          -----BEGIN CERTIFICATE-----
+          MIIBQjCB6aADAgECAgEBMAoGCCqGSM49BAMCMBExDzANBgNVBAMTBm9sZC1jYTAe
+          Fw0yNDEyMjAwMDAwMDBaFw0yNTEyMjAwMDAwMDBaMBExDzANBgNVBAMTBm9sZC1j
+          YTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABKrn6MfrTW8pDlDFLCO7Tga6gpXU
+          g6e7IohSDll9CiqCK65huN9r50F/4yQszr3x+B7B4SCjB1J4S6Tn/34jH4CjMjAw
+          MA8GA1UdEwEB/wQFMAMBAf8wHQYDVR0OBBYEFF65AfBB/OH1TrHZoWKY/y0IW1wl
+          MAoGCCqGSM49BAMCA0gAMEUCIQCj8EG8gu9mjUXxthFg1IeJGrQC3FG5leKrrIes
+          rho5pQIgFHFb2jjBpv9mzkKOlcAxbj4OyERPjPaXbLJtWAokxTw=
+          -----END CERTIFICATE-----
+          -----BEGIN CERTIFICATE-----
+          MIIBSTCB8aADAgECAgEBMAoGCCqGSM49BAMCMBUxEzARBgNVBAMTCmt1YmVybmV0
+          ZXMwHhcNMjUxMjAxMDAwMDAwWhcNMzUxMjAxMDAwMDAwWjAVMRMwEQYDVQQDEwpr
+          dWJlcm5ldGVzMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEVgFylKhzkikeB2fl
+          rKlUErB2SL4WfUQRS1RSPvZuSFOmghnVRqW6UrViJEOZ2kYhA+HrIgCECMM0N+gS
+          9T3BeKMyMDAwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4EFgQUi7LtCzUsIH/ZuaFh
+          HFOZKLiW05MwCgYIKoZIzj0EAwIDRwAwRAIgN9OqKh284oPNyMEScRJSfw/V3ERq
+          /jRxbKBDqxqFa/YCICGs+vDp/W1r8rAN7kJo3QspHJhknjMOxBZLNIT1qV7a
+          -----END CERTIFICATE-----
+    expect: []
+  - name: a trust store of public roots is quiet while one of them expires
+    resource: configmaps
+    now: "2029-03-09T10:00:00Z"
+    object:
+      metadata: {name: public-roots, namespace: default}
+      data:
+        ca-certificates.crt: |
+          -----BEGIN CERTIFICATE-----
+          MIIDXzCCAkegAwIBAgILBAAAAAABIVhTCKIwDQYJKoZIhvcNAQELBQAwTDEgMB4G
+          A1UECxMXR2xvYmFsU2lnbiBSb290IENBIC0gUjMxEzARBgNVBAoTCkdsb2JhbFNp
+          Z24xEzARBgNVBAMTCkdsb2JhbFNpZ24wHhcNMDkwMzE4MTAwMDAwWhcNMjkwMzE4
+          MTAwMDAwWjBMMSAwHgYDVQQLExdHbG9iYWxTaWduIFJvb3QgQ0EgLSBSMzETMBEG
+          A1UEChMKR2xvYmFsU2lnbjETMBEGA1UEAxMKR2xvYmFsU2lnbjCCASIwDQYJKoZI
+          hvcNAQEBBQADggEPADCCAQoCggEBAMwldpB5BngiFvXAg7aEyiie/QV2EcWtiHL8
+          RgJDx7KKnQRfJMsuS+FggkbhUqsMgUdwbN1k0ev1LKMPgj0MK66X17YUhhB5uzsT
+          gHeMCOFJ0mpiLx9e+pZo34knlTifBtc+ycsmWQ1z3rDI6SYOgxXG71uL0gRgykmm
+          KPZpO/bLyCiR5Z2KYVc3rHQU3HTgOu5yLy6c+9C7v/U9AOEGM+iCK65TpjoWc4zd
+          QQ4gOsC0p6Hpsk+QLjJg6VfLuQSSaGjlOCZgdbKfd/+RFO+uIEn8rUAVSNECMWEZ
+          XriX7613t2Saer9fwRPvm2L7DWzgVGkWqQPabumDk3F2xmmFghcCAwEAAaNCMEAw
+          DgYDVR0PAQH/BAQDAgEGMA8GA1UdEwEB/wQFMAMBAf8wHQYDVR0OBBYEFI/wS3+o
+          LkUkrk1Q+mOai97i3Ru8MA0GCSqGSIb3DQEBCwUAA4IBAQBLQNvAUKr+yAzv95ZU
+          RUm7lgAJQayzE4aGKAczymvmdLm6AC2upArT9fHxD4q/c2dKg8dEe3jgr25sbwMp
+          jjM5RcOO5LlXbKr8EpbsU8Yt5CRsuZRj+9xTaGdWPoO4zzUhw8lo/s7awlOqzJCK
+          6fBdRoyV3XpYKBovHd7NADdBj+1EbddTKJd+82cEHhXXipa0095MJ6RMG3NzdvQX
+          mcIfeg7jLQitChws/zyrVQ4PkX4268NXSb7hLi18YIvDQVETI53O9zJrlAGomecs
+          Mx86OyXShkDOOyyGeMlhLxS67ttVb9+E7gUJTb0o2HLO02JQZR7rkpeDMdmztcpH
+          WD9f
+          -----END CERTIFICATE-----
+          -----BEGIN CERTIFICATE-----
+          MIICGzCCAaGgAwIBAgIQQdKd0XLq7qeAwSxs6S+HUjAKBggqhkjOPQQDAzBPMQsw
+          CQYDVQQGEwJVUzEpMCcGA1UEChMgSW50ZXJuZXQgU2VjdXJpdHkgUmVzZWFyY2gg
+          R3JvdXAxFTATBgNVBAMTDElTUkcgUm9vdCBYMjAeFw0yMDA5MDQwMDAwMDBaFw00
+          MDA5MTcxNjAwMDBaME8xCzAJBgNVBAYTAlVTMSkwJwYDVQQKEyBJbnRlcm5ldCBT
+          ZWN1cml0eSBSZXNlYXJjaCBHcm91cDEVMBMGA1UEAxMMSVNSRyBSb290IFgyMHYw
+          EAYHKoZIzj0CAQYFK4EEACIDYgAEzZvVn4CDCuwJSvMWSj5cz3es3mcFDR0HttwW
+          +1qLFNvicWDEukWVEYmO6gbf9yoWHKS5xcUy4APgHoIYOIvXRdgKam7mAHf7AlF9
+          ItgKbppbd9/w+kHsOdx1ymgHDB/qo0IwQDAOBgNVHQ8BAf8EBAMCAQYwDwYDVR0T
+          AQH/BAUwAwEB/zAdBgNVHQ4EFgQUfEKWrt5LSDv6kviejM9ti6lyN5UwCgYIKoZI
+          zj0EAwMDaAAwZQIwe3lORlCEwkSHRhtFcP9Ymd70/aTSVaYgLXTWNLxBo1BfASdW
+          tL4ndQavEi51mI38AjEAi/V3bNTIZargCyzuFJ0nN6T5U6VR5CmD1/iQMVtCnwr1
+          /q4AaOeMSQ+2b1tbFfLn
+          -----END CERTIFICATE-----
+    expect: []
+  - name: a single public root counts like any certificate
+    resource: configmaps
+    now: "2029-03-09T10:00:00Z"
+    object:
+      metadata: {name: one-root, namespace: default}
+      data:
+        ca.crt: |
+          -----BEGIN CERTIFICATE-----
+          MIIDXzCCAkegAwIBAgILBAAAAAABIVhTCKIwDQYJKoZIhvcNAQELBQAwTDEgMB4G
+          A1UECxMXR2xvYmFsU2lnbiBSb290IENBIC0gUjMxEzARBgNVBAoTCkdsb2JhbFNp
+          Z24xEzARBgNVBAMTCkdsb2JhbFNpZ24wHhcNMDkwMzE4MTAwMDAwWhcNMjkwMzE4
+          MTAwMDAwWjBMMSAwHgYDVQQLExdHbG9iYWxTaWduIFJvb3QgQ0EgLSBSMzETMBEG
+          A1UEChMKR2xvYmFsU2lnbjETMBEGA1UEAxMKR2xvYmFsU2lnbjCCASIwDQYJKoZI
+          hvcNAQEBBQADggEPADCCAQoCggEBAMwldpB5BngiFvXAg7aEyiie/QV2EcWtiHL8
+          RgJDx7KKnQRfJMsuS+FggkbhUqsMgUdwbN1k0ev1LKMPgj0MK66X17YUhhB5uzsT
+          gHeMCOFJ0mpiLx9e+pZo34knlTifBtc+ycsmWQ1z3rDI6SYOgxXG71uL0gRgykmm
+          KPZpO/bLyCiR5Z2KYVc3rHQU3HTgOu5yLy6c+9C7v/U9AOEGM+iCK65TpjoWc4zd
+          QQ4gOsC0p6Hpsk+QLjJg6VfLuQSSaGjlOCZgdbKfd/+RFO+uIEn8rUAVSNECMWEZ
+          XriX7613t2Saer9fwRPvm2L7DWzgVGkWqQPabumDk3F2xmmFghcCAwEAAaNCMEAw
+          DgYDVR0PAQH/BAQDAgEGMA8GA1UdEwEB/wQFMAMBAf8wHQYDVR0OBBYEFI/wS3+o
+          LkUkrk1Q+mOai97i3Ru8MA0GCSqGSIb3DQEBCwUAA4IBAQBLQNvAUKr+yAzv95ZU
+          RUm7lgAJQayzE4aGKAczymvmdLm6AC2upArT9fHxD4q/c2dKg8dEe3jgr25sbwMp
+          jjM5RcOO5LlXbKr8EpbsU8Yt5CRsuZRj+9xTaGdWPoO4zzUhw8lo/s7awlOqzJCK
+          6fBdRoyV3XpYKBovHd7NADdBj+1EbddTKJd+82cEHhXXipa0095MJ6RMG3NzdvQX
+          mcIfeg7jLQitChws/zyrVQ4PkX4268NXSb7hLi18YIvDQVETI53O9zJrlAGomecs
+          Mx86OyXShkDOOyyGeMlhLxS67ttVb9+E7gUJTb0o2HLO02JQZR7rkpeDMdmztcpH
+          WD9f
+          -----END CERTIFICATE-----
+    expect:
+      - {key: data/ca.crt, severity: warning}
+  - name: thresholds are params
+    resource: configmaps
+    params: {warningDays: 5, criticalDays: 1}
+    object:
+      metadata: {name: app-ca, namespace: default}
+      data:
+        ca.crt: |
+          -----BEGIN CERTIFICATE-----
+          MIIBQjCB6aADAgECAgEBMAoGCCqGSM49BAMCMBExDzANBgNVBAMTBmFwcC1jYTAe
+          Fw0yNTAxMTAwMDAwMDBaFw0yNjAxMTAwMDAwMDBaMBExDzANBgNVBAMTBmFwcC1j
+          YTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABAxYblAotoURBvQiLnoU72aAS3D1
+          wD8dpBiwNBgKY4Yvh+ZYJqMwCTpDD9UDMKe95txKFxbn9KlmFUooTkd0H0ejMjAw
+          MA8GA1UdEwEB/wQFMAMBAf8wHQYDVR0OBBYEFA7z6AtbfvvRI90+Z2JBdm3p6z7z
+          MAoGCCqGSM49BAMCA0gAMEUCIDhS6aFjhZ51q36DgRKr5ycfa3H8U0UUd+XSuH2g
+          74AzAiEAiBw0GroPKX83j9YX++V1Y1/IoVopQXBVNX5L9nsft2o=
+          -----END CERTIFICATE-----
+    related:
+      - {resource: namespaces, object: {metadata: {name: default}}}
+    expect: []
+  - name: being deleted
+    resource: configmaps
+    object:
+      metadata: {name: old, namespace: default, deletionTimestamp: "2025-12-31T00:00:00Z"}
+      data:
+        ca.crt: |
+          -----BEGIN CERTIFICATE-----
+          MIIBQjCB6aADAgECAgEBMAoGCCqGSM49BAMCMBExDzANBgNVBAMTBm9sZC1jYTAe
+          Fw0yNDEyMjAwMDAwMDBaFw0yNTEyMjAwMDAwMDBaMBExDzANBgNVBAMTBm9sZC1j
+          YTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABKrn6MfrTW8pDlDFLCO7Tga6gpXU
+          g6e7IohSDll9CiqCK65huN9r50F/4yQszr3x+B7B4SCjB1J4S6Tn/34jH4CjMjAw
+          MA8GA1UdEwEB/wQFMAMBAf8wHQYDVR0OBBYEFF65AfBB/OH1TrHZoWKY/y0IW1wl
+          MAoGCCqGSM49BAMCA0gAMEUCIQCj8EG8gu9mjUXxthFg1IeJGrQC3FG5leKrrIes
+          rho5pQIgFHFb2jjBpv9mzkKOlcAxbj4OyERPjPaXbLJtWAokxTw=
+          -----END CERTIFICATE-----
+    expect: []
+  - name: no certificates
+    resource: configmaps
+    object:
+      metadata: {name: settings, namespace: default}
+      data: {LOG_LEVEL: debug, "app.json": "{\"a\": 1}"}
+    expect: []

@@ -32,7 +32,7 @@ func TestNotifyPostsFiringResolvedAndWatchdog(t *testing.T) {
 		Check: "conditions", Severity: "warning",
 		GVR:       schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: "deployments"},
 		Namespace: "ns", Name: "web", UID: "u1", Key: "Available", Condition: "Available",
-		Message: `Condition Available=False MinimumReplicasUnavailable ""`,
+		Message: `Condition Available=False MinimumReplicasUnavailable`,
 		Details: map[string]string{"reason": "MinimumReplicasUnavailable"},
 	}
 	firing := []store.FindingRow{{Finding: f, FirstSeen: now.Add(-5 * time.Minute)}}

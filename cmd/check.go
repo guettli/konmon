@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"os/signal"
 	"path"
 	"regexp"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"golang.org/x/term"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
@@ -146,8 +148,11 @@ var checkCmd = &cobra.Command{
 findings, like check-conditions does. Nothing is stored. Severities are
 like log levels: crit (critical) and warn (warning) alert in 'konmon run',
 info (best practice) never alerts and is hidden unless --min-severity info.
-Each line starts with its level: INFO, UNKNOWN (a condition whose status
-is Unknown), WARN, CRIT, in that order, so the most severe come last.
+Each line starts with its level: INFO, GUESS (a condition of a type konmon
+does not know whether True or False is healthy for: shown, never alerts,
+not counted for exit code 1 unless the check is named; 'konmon triage'
+teaches it), UNKNOWN (a condition whose status is Unknown), WARN, CRIT,
+in that order, so the most severe come last.
 
 With CHECK arguments (names, glob patterns allowed) only these checks run,
 and only the resource types they need are listed. A check which is off by
@@ -161,7 +166,8 @@ resource types or API groups could not be listed (other than forbidden
 ones, which are printed); 3 konmon could not check (invalid flags, cluster
 not reachable, --timeout). A glob pattern does not name a check: 'konmon
 check orphaned' exits 1 on orphans (a CI gate), 'konmon check' and
-'konmon check "*"' do not.
+'konmon check "*"' do not. When the output goes to a file or a pipe,
+a line on stderr says why the exit code is 1 or 2.
 
 --repeat runs the check again and again, --while until no warning or
 critical finding matches a regular expression: 'konmon check --while StillProvisioning;
@@ -175,7 +181,7 @@ Examples:
   konmon check --context prod
   konmon check -n my-app --min-severity info   # also best practice
   konmon check conditions 'pod-*'
-  konmon check orphaned -n my-app   # exit code 1 if there are orphans
+  konmon check orphaned -n my-app   # exit code 1 if there are orphans (= konmon orphaned)
   konmon check -o json | jq '.findings[] | select(.severity == "critical")'
   konmon check -o wide   # resource.group, as in ignore rules
   konmon check --while . --timeout 10m   # wait until healthy
@@ -321,7 +327,7 @@ func runChecks(ctx context.Context, o *checkOptions, only []string) (*checkRun, 
 		if r, err := apihealth.Read(ctx, disc.RESTClient(), time.Now()); err == nil {
 			snap.SetAPIServerReadyz(r)
 		} else {
-			log.Warn("cannot read the readiness of the API server (/readyz)", "err", err)
+			log.Warn("cannot read the readiness of the API server (/readyz); apiserver-not-ready does not check", "err", err)
 		}
 	}
 	if engine.UsesServerVersion() {
@@ -497,7 +503,26 @@ func check(ctx context.Context, cmd *cobra.Command, only []string) error {
 	case runCtx.Err() != nil:
 		return fmt.Errorf("timeout after %s", l.timeout)
 	}
+	// Into a file or pipe the findings are not seen: say why the exit
+	// code is not 0 (stderr, not part of the output). --repeat and --while
+	// do not end with these.
+	if !isTerminal(out) {
+		switch {
+		case errors.Is(err, errFindings) && len(only) > 0:
+			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), cmd.CommandPath()+": exit code 1: there are findings (see the output).")
+		case errors.Is(err, errFindings):
+			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), cmd.CommandPath()+": exit code 1: there are warning or critical findings (see the output).")
+		case errors.Is(err, errIncomplete):
+			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), cmd.CommandPath()+": exit code 2: some resource types or API groups could not be listed (see the output).")
+		}
+	}
 	return err
+}
+
+// isTerminal reports whether w is a terminal.
+func isTerminal(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	return ok && term.IsTerminal(int(f.Fd()))
 }
 
 // retryCheck calls once, and again on network errors, up to retries times
@@ -727,14 +752,14 @@ func checkOnce(ctx context.Context, cmd *cobra.Command, only []string, while *re
 			return false, err
 		}
 	} else {
-		alerting, info := printFindingLines(out, shown, checkOpts.filter.grouped(), now)
+		lc := printFindingLines(out, shown, checkOpts.filter.grouped(), now)
 		notes.print(out, l.notes(run.uncovered))
 		for _, s := range l.notChecked {
 			_, _ = fmt.Fprintf(out, "Not checked: %s\n", s)
 		}
-		counts := checkOpts.filter.countText(alerting, info, run.hidden)
+		counts := checkOpts.filter.countText(lc, run.hidden)
 		if while != nil {
-			counts = plural(alerting, "finding") + " matching --while"
+			counts = plural(lc.alerting, "finding") + " matching --while"
 		}
 		name := ""
 		if checkLoopOpts.name != "" {
@@ -743,8 +768,11 @@ func checkOnce(ctx context.Context, cmd *cobra.Command, only []string, while *re
 		_, _ = fmt.Fprintf(out, "%s Checked %s of %s with %s in %s: %s.%s\n", now.Format(time.TimeOnly),
 			plural(res.Objects, "object"), plural(len(available), "type"), plural(len(engine.Checks()), "check"), took.Round(time.Millisecond),
 			counts+ignoredText(ignored), name)
-		if slices.ContainsFunc(shown, func(s shownFinding) bool { return s.finding.Check == "conditions" }) {
-			// stderr: not part of the output which scripts read.
+		// stderr: not part of the output which scripts read.
+		if lc.guessed > 0 {
+			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "GUESS: konmon does not know whether True or False is healthy for these condition types; "+
+				"they do not alert. 'konmon triage' teaches it in your config; 'konmon report false-positive' tells the maintainers.")
+		} else if slices.ContainsFunc(shown, func(s shownFinding) bool { return s.finding.Check == "conditions" }) {
 			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "A finding is wrong? 'konmon triage' fixes it in your config; 'konmon report false-positive' tells the maintainers.")
 		}
 	}
@@ -772,13 +800,19 @@ func failing(f *checks.Finding, only []string) bool {
 // type, so that "Failed=True" matches, like in check-conditions.
 func whileLines(f *checks.Finding, line string) []string {
 	lines := []string{line}
+	// A pattern written for the quoted message of an older konmon.
+	if legacy := f.LegacyMessage(); legacy != "" && strings.Contains(line, f.Message) {
+		lines = append(lines, strings.Replace(line, f.Message, legacy, 1))
+	}
 	types := strings.Split(f.Condition, "/")
 	if len(types) < 2 {
 		return lines
 	}
 	merged := "Condition " + f.Condition + "="
-	for _, t := range types {
-		lines = append(lines, strings.Replace(line, merged, "Condition "+t+"=", 1))
+	for _, l := range slices.Clone(lines) {
+		for _, t := range types {
+			lines = append(lines, strings.Replace(l, merged, "Condition "+t+"=", 1))
+		}
 	}
 	return lines
 }

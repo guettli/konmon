@@ -68,7 +68,7 @@ Triage on your machine, with the config you deployed, and put the result back in
 | `--checks` | none | directory with own checks, repeatable |
 | `--disable-check` | none | check names, globs; wins over `--enable-check` |
 | `--enable-check` | none | check names, globs; for the checks which are off by default (see [checks](checks.md)) |
-| `--check-param` | none | `check.param=value`, repeatable |
+| `--check-param` | none | `check.param=value`, repeatable; the check may be a glob (`*-expires-soon.warningDays=21`) |
 | `--config` | none | config file with ignore rules (below), repeatable |
 | `--ignore-finding-regex` | none | drop findings; matched against `check resource namespace/name message`. Prefer `--config` |
 | `--alertmanager-url` | none | repeatable; without it konmon only records |
@@ -170,7 +170,25 @@ the identity (the private key) can read every stored version, including old valu
 off the cluster and protect it (`age-keygen` output can itself be encrypted with a passphrase: `age -p`). Whoever
 can write the database can add or replace rows (the recipients are public): the history proves nothing against
 such an attacker. The ClusterRole of deploy/ allows konmon to read all Secrets anyway (without the flag it chooses to
-read only their metadata); with the flag it reads their data. Showing the data in `konmon web` with the identity follows in a next version.
+read only their metadata); with the flag it reads their data.
+
+To see the data, start `konmon web` on your laptop with the identity, on a copy of the database:
+
+```sh
+konmon web --db konmon.db --secrets-age-identity konmon-secrets.key
+```
+
+The page of a Secret then shows under "Data" each stored version (newest first) with its keys, their sizes and what
+changed against the version before (keys added, changed, removed); a click on "show" decrypts and shows one value
+(binary ones as base64). Without a click it shows what can be read from a value without showing it: the
+certificates in it (subject, issuer, DNS names, expiry; expired and expiring within 30 days marked; of a bundle the first 5 and the earliest expiry of the others), the type of a PEM
+private key, and the registries of a docker config (`.dockerconfigjson`, `.dockercfg`; host names only, an entry with anything else in its name is left out). Versions stored again unchanged after a restart of konmon run are left out; a version
+encrypted to another key says so (what changed in the version after it is then not known). The newest 100
+versions are shown. `--secrets-age-identity` can be given several times (the old and the new key
+after a change of the recipient); a file encrypted with a passphrase (`age -p`, armored or not) asks for it on the
+terminal. It works only on a loopback `--listen`, and the identity stays in the `konmon web` process: the browser
+gets the key names, and a value only on a click (`Cache-Control: no-store`). Without the flag the page shows only
+when the data changed. The data is never in the search, the YAML or the CSV of an object.
 
 ## Monitoring konmon
 

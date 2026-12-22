@@ -19,16 +19,32 @@
 // ownerReference (a label in the domain of an installed operator's API
 // group, cert-manager Secrets, GitOps credentials, leader-election
 // ConfigMaps, istiod's CA, kinds on the skip list).
+// Rancher counts as such an operator for what only Rancher itself wrote
+// (field managers rancher, rancher-v2.x-*, system-upgrade-controller) in
+// its own places (cattle.io groups and CRDs, its namespaces and roles),
+// unless a user created it through the Rancher API
+// (field.cattle.io/creatorId); also its first-start marker ConfigMap
+// cattle-system/admincreated, and the Fleet controller's state in
+// cattle-fleet-system (field manager fleet). A PersistentVolumeClaim of a
+// volumeClaimTemplate of an existing StatefulSet, within its replicas, is
+// managed too.
 // A Pod or Job without owner is only reported once it is older than
-// maxDebugPodAge: `kubectl run` for debugging is fine for a while.
+// maxDebugPodAge: `kubectl run` for debugging is fine for a while; a
+// finished Job with ttlSecondsAfterFinished never (it deletes itself).
+//
+// A GitOps tool also marks what it writes as the field manager in
+// metadata.managedFields (argocd-controller, kustomize-controller): Argo CD
+// sets no tracking annotation on some objects (CRDs), the field manager is
+// there anyway. A write to a subresource (status) does not count.
 //
 // Unlike korphan: the marks of GitOps tools count even if the tool is not
 // in the cluster. An operator counts as installed if konmon watches one of
 // its types (ctx.resources()), not if discovery lists its group. So
 // with RBAC that hides cert-manager's types, or --exclude-resource of all of
-// them, its TLS Secrets are reported. konmon strips managedFields, so there
-// are no "manager X" hints, and Secrets are metadata only, so a Secret
-// applied with kubectl apply gets no "kubectl apply" hint. Labels which an
+// them, its TLS Secrets are reported. konmon keeps only the managers of
+// managedFields: they give "manager X" hints. Secrets are metadata only,
+// without the last-applied annotation; a Secret applied with kubectl apply
+// gets the "kubectl apply" hint from its field manager. Labels which an
 // operator adds to objects it only reads (readMarkerLabels) do not make an
 // object managed; korphan v0.0.15 counts them (#68).
 //
@@ -85,16 +101,25 @@ const systemNamespaces = new Set(["kube-system", "kube-public", "kube-node-lease
 // How a tool marks what it applies. The marks count whether or not the
 // tool's types are in the cluster (a GitOps tool may run in another
 // cluster), unless the tool has requires: the API group it needs here.
-const managers: { name: string; labels: string[]; annotations: string[]; requires?: string }[] = [
+// fieldManagers: the names in metadata.managedFields of what the tool writes.
+const managers: {
+  name: string;
+  labels: string[];
+  annotations: string[];
+  fieldManagers?: string[];
+  requires?: string;
+}[] = [
   {
     name: "flux",
     labels: ["kustomize.toolkit.fluxcd.io/name", "helm.toolkit.fluxcd.io/name"],
     annotations: [],
+    fieldManagers: ["kustomize-controller", "helm-controller"],
   },
   {
     name: "argocd",
     labels: ["argocd.argoproj.io/instance"],
     annotations: ["argocd.argoproj.io/tracking-id"],
+    fieldManagers: ["argocd-controller"],
   },
   {
     name: "fleet",
@@ -118,8 +143,12 @@ const managers: { name: string; labels: string[]; annotations: string[]; require
 ];
 
 // Custom resources an operator creates without ownerReference or label:
-// liqo's peering state, Calico's IPAM state. More with the param skipKinds.
-const liqo: Record<string, string[]> = {
+// liqo's peering state, Calico's IPAM state, Cilium's security identities
+// (the agent allocates one per set of Pod labels, the operator collects the
+// unused ones) and endpoint slices (the operator batches CiliumEndpoints
+// into them). More with the param skipKinds.
+const operatorKinds: Record<string, string[]> = {
+  "cilium.io": ["CiliumIdentity", "CiliumEndpointSlice"],
   "crd.projectcalico.org": ["IPAMBlock", "BlockAffinity", "IPAMHandle"],
   "core.liqo.io": ["ForeignCluster"],
   "authentication.liqo.io": ["Identity", "Renew", "ResourceSlice", "Tenant"],
@@ -150,7 +179,9 @@ const liqo: Record<string, string[]> = {
     "VkOptionsTemplate",
   ],
 };
-const defaultSkipKinds = new Set(Object.entries(liqo).flatMap(([group, kinds]) => kinds.map((k) => `${group}/${k}`)));
+const defaultSkipKinds = new Set(
+  Object.entries(operatorKinds).flatMap(([group, kinds]) => kinds.map((k) => `${group}/${k}`)),
+);
 
 // Runtime state of an operator in a core kind (a ConfigMap), matched by a
 // distinctive label: the key alone, or key=value when the key is generic.
@@ -437,11 +468,40 @@ const helmCharts = "helmcharts.helm.cattle.io";
 function marked(obj: KubeObject, cl: Cluster, p: Params): boolean {
   const labels: Labels = obj.metadata.labels ?? {};
   const annotations: Labels = obj.metadata.annotations ?? {};
+  const writers = fieldManagers(obj);
   for (const m of cl.managers) {
     if (m.labels.some((k) => k in labels) || m.annotations.some((k) => k in annotations)) return true;
+    if (m.fieldManagers?.some((f) => writers.includes(f))) return true;
   }
-  return p.managerLabels.some((k) => k in labels) || p.managerAnnotations.some((k) => k in annotations);
+  return (
+    p.managerLabels.some((k) => k in labels) ||
+    p.managerAnnotations.some((k) => k in annotations) ||
+    p.fieldManagers.some((f) => writers.includes(f))
+  );
 }
+
+// The field managers which wrote the object itself, not a subresource
+// (status).
+function fieldManagers(obj: KubeObject): string[] {
+  return (obj.metadata.managedFields ?? []).filter((e) => !e.subresource && e.manager).map((e) => e.manager ?? "");
+}
+
+// Field managers which only modify objects others created (the
+// distribution, aggregation, CA injection, restarts, reloads), or which say
+// nothing: no hint.
+const commonFieldManagers = new Set([
+  "kube-apiserver",
+  "kube-controller-manager",
+  "kubelet",
+  "k3s",
+  "rke2",
+  "clusterrole-aggregation-controller",
+  "cert-manager-cainjector",
+  "kubectl-rollout",
+  "Reloader",
+  "before-first-apply",
+  "Go-http-client",
+]);
 
 // The release ("namespace/name") a HelmChart installs, if the helm-controller
 // manages it and the HelmChart is managed itself: one of the distribution
@@ -517,6 +577,94 @@ function rancherSystemChart(obj: KubeObject, cl: Cluster): boolean {
   return rancherSystemCharts.has(`${ns}/${name}`);
 }
 
+// Written by Rancher itself and nobody else, where Rancher keeps its own
+// objects: its settings, features, drivers, CRDs, roles, the namespaces of
+// projects and users, migration markers. Rancher writes as "rancher" or
+// "rancher-v2.15.3-<controller>" -- but also what a user creates in its
+// Explorer UI (steve), so only in these places. What a user created through
+// the Rancher API carries field.cattle.io/creatorId and is reported; an
+// object another writer created (kubectl, curl) and Rancher only annotates
+// (a namespace assigned to a project) has that writer too.
+function rancherWritten(obj: KubeObject, group: string, cl: Cluster): boolean {
+  if (!cl.rancher || "field.cattle.io/creatorId" in (obj.metadata.annotations ?? {})) return false;
+  if (!rancherPlace(obj, group)) return false;
+  const writers = fieldManagers(obj).filter((m) => !systemFieldManagers.has(m));
+  return writers.length > 0 && writers.every((m) => rancherWriters.has(m) || /^rancher-v\d+\.\d+/.test(m));
+}
+
+// Rancher and the operators it deploys (the system-upgrade-controller of
+// its upgrade plans).
+const rancherWriters = new Set(["rancher", "system-upgrade-controller"]);
+
+// Writers which only modify what others created.
+const systemFieldManagers = new Set(["kube-apiserver", "kube-controller-manager", "kubelet", "k3s", "rke2"]);
+
+// Rancher's namespaces: cattle-*, fleet-*, local, of projects (p-xxxxx,
+// local-p-xxxxx), of users (u-..., user-xxxxx) and of clusters (c-xxxxx,
+// c-m-xxxxxxxx).
+const rancherNamespace =
+  /^(cattle-.+|fleet-.+|local|(local-)?p-[a-z0-9]{5}|u-[a-z0-9]+|user-[a-z0-9]{5}|c-[a-z0-9]{5}|c-m-[a-z0-9]{8})$/;
+
+// The cluster roles Rancher creates from its role templates and for its
+// projects and users.
+const rancherClusterRole = /^(cattle-.+|p-[a-z0-9]{5}-namespaces-.+|globaladmin-.+)$/;
+const rancherBuiltinRoles = new Set([
+  "cluster-owner",
+  "cluster-member",
+  "create-ns",
+  "project-owner",
+  "project-owner-promoted",
+  "project-member",
+  "project-member-promoted",
+  "read-only-promoted",
+]);
+
+function rancherPlace(obj: KubeObject, group: string): boolean {
+  const { name, namespace } = obj.metadata;
+  const kind = obj.kind ?? "";
+  if (group === "cattle.io" || group.endsWith(".cattle.io")) return true;
+  if (namespace) return rancherNamespace.test(namespace);
+  if (group === "" && kind === "Namespace") return rancherNamespace.test(name);
+  if (group === "apiextensions.k8s.io") return name.endsWith(".cattle.io");
+  if (group === "rbac.authorization.k8s.io") return rancherClusterRole.test(name) || rancherBuiltinRoles.has(name);
+  return false;
+}
+
+// Markers Rancher writes at its first start, without field manager.
+const rancherMarkers = new Set(["cattle-system/admincreated"]);
+
+// A PersistentVolumeClaim of a volumeClaimTemplate of a StatefulSet which
+// exists: <template>-<statefulset>-<ordinal>, the ordinal within its
+// replicas. The StatefulSet sets no ownerReference unless its
+// persistentVolumeClaimRetentionPolicy deletes them. The claim of a
+// deleted StatefulSet, or one left by a scale-down, is reported: it still
+// costs storage.
+function statefulSetClaim(obj: KubeObject, ctx: Context<Params>): boolean {
+  const { name, namespace } = obj.metadata;
+  const m = /^(.+)-(\d+)$/.exec(name);
+  if (!m || !namespace || !ctx.has(statefulSets)) return false;
+  const parts = m[1].split("-");
+  for (let i = 1; i < parts.length; i++) {
+    const sts = ctx.get(statefulSets, namespace, parts.slice(i).join("-"));
+    const template = parts.slice(0, i).join("-");
+    if (!(sts?.spec?.volumeClaimTemplates ?? []).some((t: KubeObject) => t.metadata?.name === template)) continue;
+    // A claim left by a scale-down still costs storage: reported.
+    const start = sts?.spec?.ordinals?.start ?? 0;
+    const ordinal = Number(m[2]);
+    return ordinal >= start && ordinal < start + (sts?.spec?.replicas ?? 1);
+  }
+  return false;
+}
+
+const statefulSets = "statefulsets.apps";
+
+function finishedWithTTL(job: KubeObject): boolean {
+  if (typeof job.spec?.ttlSecondsAfterFinished !== "number" || job.spec?.suspend === true) return false;
+  return (job.status?.conditions ?? []).some(
+    (c: { type?: string; status?: string }) => (c.type === "Complete" || c.type === "Failed") && c.status === "True",
+  );
+}
+
 // Reconciled by an operator which sets no ownerReference.
 function operatorOwned(obj: KubeObject, group: string, ctx: Context<Params>, cl: Cluster): boolean {
   const labels: Labels = obj.metadata.labels ?? {};
@@ -535,6 +683,18 @@ function operatorOwned(obj: KubeObject, group: string, ctx: Context<Params>, cl:
   if (group === "" && kind === "ConfigMap" && leaderAnnotation in (obj.metadata.annotations ?? {})) return true;
   if (kind === "Secret" && group === "" && cl.istio && obj.metadata.name === istiodCA) return true;
   if (rancherSystemChart(obj, cl) || helmChartRelease(obj, ctx, cl)) return true;
+  if (rancherWritten(obj, group, cl)) return true;
+  // The Fleet controller's own state (migration markers); fleet is also
+  // the user agent of the fleet CLI, so only in its namespace.
+  if (obj.metadata.namespace === "cattle-fleet-system" && fieldManagers(obj).includes("fleet")) return true;
+  if (
+    cl.rancher &&
+    kind === "ConfigMap" &&
+    group === "" &&
+    rancherMarkers.has(`${obj.metadata.namespace}/${obj.metadata.name}`)
+  )
+    return true;
+  if (kind === "PersistentVolumeClaim" && group === "" && statefulSetClaim(obj, ctx)) return true;
   return operatorLabel(labels, cl) !== null;
 }
 
@@ -564,6 +724,12 @@ function hints(obj: KubeObject): string[] {
   }
   if (labels["kapp.k14s.io/app"]) add(`kapp (app id ${labels["kapp.k14s.io/app"]})`);
   if ("kubectl.kubernetes.io/last-applied-configuration" in annotations) add("kubectl apply");
+  for (const m of fieldManagers(obj)) {
+    if (m === "kubectl-client-side-apply") add("kubectl apply");
+    else if (m === "helm") {
+      if (!out.some((h) => h.startsWith("helm"))) add("helm");
+    } else if (!commonFieldManagers.has(m) && !m.startsWith("k3s-supervisor@")) add(`manager ${m}`);
+  }
   // Values come from the object: keep the message on one line.
   return out.map((h) => (/[\x00-\x1f\x7f]/.test(h) ? JSON.stringify(h) : h));
 }
@@ -618,6 +784,7 @@ type Params = {
   maxDebugPodAge: string;
   managerLabels: string[];
   managerAnnotations: string[];
+  fieldManagers: string[];
   skipKinds: string[];
   ignoreNames: string[];
 };
@@ -632,7 +799,7 @@ export default defineCheck<Params>({
   },
   // Watched even with --exclude-resource, and findings are held while the
   // HelmCharts sync (helmChartRelease).
-  reads: [helmCharts],
+  reads: [helmCharts, statefulSets],
   params: {
     // A Pod or Job without owner younger than this is not reported.
     maxDebugPodAge: "2h",
@@ -640,6 +807,9 @@ export default defineCheck<Params>({
     // not know. ["meta.helm.sh/release-name"] accepts plain helm installs.
     managerLabels: [],
     managerAnnotations: [],
+    // Field managers (metadata.managedFields) which mark an object as
+    // managed, for tools konmon does not know.
+    fieldManagers: [],
     // More operator kinds as "group/Kind" ("Kind" for the core group).
     skipKinds: [],
     // Globs of object names which are never reported.
@@ -667,6 +837,9 @@ export default defineCheck<Params>({
 
     const kind = obj.kind ?? ctx.resource.resource;
     let message = "not managed by a controller or GitOps tool";
+    // A finished Job with ttlSecondsAfterFinished deletes itself. One which
+    // never finishes (suspended, Pods pending) is reported like any other.
+    if (kind === "Job" && group === "batch" && finishedWithTTL(obj)) return [];
     if ((kind === "Pod" && group === "") || (kind === "Job" && group === "batch")) {
       const created = meta.creationTimestamp ? Date.parse(meta.creationTimestamp) : NaN;
       if (!isNaN(created) && ctx.now.getTime() - created < maxAge * 1000) return [];

@@ -75,10 +75,23 @@ func GlobQuote(s string) string {
 var globSpecial = regexp.MustCompile(`[*?\[\\]`)
 
 // ConditionMessage is a message rule which matches the findings of the
-// conditions check with this condition status and reason: their message
-// starts with it.
+// conditions check with this condition status and reason: 'Condition
+// Ready=False Reason: message', 'Condition Ready=False Reason' without a
+// message, 'Condition Ready=False: message' without a reason.
+//
+// It matches the quoted message of konmon until 2026-12 too ('Condition
+// Ready=False Reason "message"'), which the database of an older
+// 'konmon run' holds (triage --from-db).
 func ConditionMessage(condition, status, reason string) string {
-	return "^" + regexp.QuoteMeta(fmt.Sprintf("Condition %s=%s %s ", condition, status, reason))
+	prefix := "^" + regexp.QuoteMeta(fmt.Sprintf("Condition %s=%s %s", condition, status, reason))
+	// "Reason" ends the message, or ": message" follows, or the replica
+	// count of a Deployment, or the old ' "message"'.
+	end := `(: | \(available |$| ")`
+	if reason == "" {
+		prefix = strings.TrimSuffix(prefix, " ")
+		end = `(: |$|  ")`
+	}
+	return prefix + end
 }
 
 // Load reads and merges config files. No paths: an empty config.
@@ -274,7 +287,10 @@ func (r *IgnoreRule) Match(f *checks.Finding, now time.Time) bool {
 		return false
 	}
 	if r.message != nil && !r.message.MatchString(f.Message) {
-		return false
+		// A rule written for the message of an older konmon.
+		if legacy := f.LegacyMessage(); legacy == "" || !r.message.MatchString(legacy) {
+			return false
+		}
 	}
 	return true
 }
