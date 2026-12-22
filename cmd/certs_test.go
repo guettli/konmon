@@ -170,7 +170,7 @@ func TestConfigMapRows(t *testing.T) {
 	cm := func(ns, name string, data map[string]string, bin map[string][]byte) *corev1.ConfigMap {
 		return &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name}, Data: data, BinaryData: bin}
 	}
-	var rows []certRow
+	rows := make([]certRow, 0, 5)
 	for _, c := range []*corev1.ConfigMap{
 		cm("default", "kube-root-ca.crt", map[string]string{"ca.crt": cluster}, nil),
 		cm("kube-system", "kube-root-ca.crt", map[string]string{"ca.crt": cluster}, nil),
