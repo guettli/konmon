@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/guettli/konmon/internal/certs"
@@ -135,5 +137,71 @@ func TestGroupSameCertKeepsCAApart(t *testing.T) {
 	})
 	if len(rows) != 2 {
 		t.Errorf("rows = %+v", rows)
+	}
+}
+
+// isrgRootX2 is a root of the Mozilla trust store.
+const isrgRootX2 = `-----BEGIN CERTIFICATE-----
+MIICGzCCAaGgAwIBAgIQQdKd0XLq7qeAwSxs6S+HUjAKBggqhkjOPQQDAzBPMQsw
+CQYDVQQGEwJVUzEpMCcGA1UEChMgSW50ZXJuZXQgU2VjdXJpdHkgUmVzZWFyY2gg
+R3JvdXAxFTATBgNVBAMTDElTUkcgUm9vdCBYMjAeFw0yMDA5MDQwMDAwMDBaFw00
+MDA5MTcxNjAwMDBaME8xCzAJBgNVBAYTAlVTMSkwJwYDVQQKEyBJbnRlcm5ldCBT
+ZWN1cml0eSBSZXNlYXJjaCBHcm91cDEVMBMGA1UEAxMMSVNSRyBSb290IFgyMHYw
+EAYHKoZIzj0CAQYFK4EEACIDYgAEzZvVn4CDCuwJSvMWSj5cz3es3mcFDR0HttwW
++1qLFNvicWDEukWVEYmO6gbf9yoWHKS5xcUy4APgHoIYOIvXRdgKam7mAHf7AlF9
+ItgKbppbd9/w+kHsOdx1ymgHDB/qo0IwQDAOBgNVHQ8BAf8EBAMCAQYwDwYDVR0T
+AQH/BAUwAwEB/zAdBgNVHQ4EFgQUfEKWrt5LSDv6kviejM9ti6lyN5UwCgYIKoZI
+zj0EAwMDaAAwZQIwe3lORlCEwkSHRhtFcP9Ymd70/aTSVaYgLXTWNLxBo1BfASdW
+tL4ndQavEi51mI38AjEAi/V3bNTIZargCyzuFJ0nN6T5U6VR5CmD1/iQMVtCnwr1
+/q4AaOeMSQ+2b1tbFfLn
+-----END CERTIFICATE-----`
+
+func TestConfigMapRows(t *testing.T) {
+	at := time.Date(2027, 1, 2, 3, 4, 0, 0, time.UTC)
+	pemOf := func(cn string) string {
+		b, err := base64.StdEncoding.DecodeString(testCA(t, cn, at))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	cluster := pemOf("cluster-ca")
+	block, _ := pem.Decode([]byte(pemOf("der-ca")))
+	cm := func(ns, name string, data map[string]string, bin map[string][]byte) *corev1.ConfigMap {
+		return &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name}, Data: data, BinaryData: bin}
+	}
+	var rows []certRow
+	for _, c := range []*corev1.ConfigMap{
+		cm("default", "kube-root-ca.crt", map[string]string{"ca.crt": cluster}, nil),
+		cm("kube-system", "kube-root-ca.crt", map[string]string{"ca.crt": cluster}, nil),
+		cm("apps", "kube-root-ca.crt", map[string]string{"ca.crt": cluster}, nil),
+		// A trust store: the public root is left out, the private CA stays.
+		cm("apps", "trust", map[string]string{"bundle.pem": isrgRootX2 + "\n" + pemOf("corp-ca"), "config.yaml": "a: b"},
+			map[string][]byte{"ca.der": block.Bytes}),
+	} {
+		rows = append(rows, configMapRows(c)...)
+	}
+	got := groupConfigMapCopies(rows)
+	if len(got) != 3 {
+		t.Fatalf("rows = %+v", got)
+	}
+	root := got[0]
+	if root.Name != "kube-root-ca.crt" || root.Namespace != "kube-system" || root.What != "ca.crt: certificate" ||
+		strings.Join(root.Objects, ",") != "kube-system/kube-root-ca.crt,apps/kube-root-ca.crt,default/kube-root-ca.crt" {
+		t.Errorf("copies = %+v", root)
+	}
+	if got[1].Name != "trust" || got[1].What != "bundle.pem: certificate" || got[1].Subject != "CN=corp-ca" || got[1].Objects != nil {
+		t.Errorf("trust store = %+v", got[1])
+	}
+	if got[2].What != "ca.der: certificate" || got[2].Subject != "CN=der-ca" {
+		t.Errorf("binaryData = %+v", got[2])
+	}
+	var out bytes.Buffer
+	if err := printCerts(&out, certReport{Certificates: got[:1]}, at.Add(-24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if text := strings.Join(strings.Fields(out.String()), " "); !strings.Contains(text,
+		"kube-system ConfigMap/kube-root-ca.crt (+2 more) ca.crt: certificate CN=cluster-ca (CA)") {
+		t.Errorf("output:\n%s", out.String())
 	}
 }

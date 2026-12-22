@@ -187,6 +187,11 @@ declare module "konmon" {
     readonly notAfter: Date;
     readonly isCA: boolean;
     readonly dnsNames: readonly string[];
+    /**
+     * A root of the Mozilla (NSS) trust store, as konmon ships it. A root
+     * which Mozilla removed counts as private.
+     */
+    readonly publicRoot: boolean;
   }
 
   /**
@@ -406,6 +411,17 @@ declare module "konmon" {
   }
 
   export function defineCheck<P>(check: CheckDefinition<P>): CheckDefinition<P>;
+
+  /**
+   * The certificate of a chain or bundle whose expiry counts: of a chain
+   * (the first is a leaf, not self-signed) the leaf; of a bundle (the first
+   * is a CA or self-signed) the longest-living CA which is valid already,
+   * so a CA being rotated (old and new in the bundle) is quiet. Public roots
+   * (publicRoot) count only if the bundle has nothing else: a trust store
+   * which mixes them with a private CA counts by the private CA. undefined
+   * for no certificates.
+   */
+  export function relevantCertificate(certs: readonly Certificate[], now: Date): Certificate | undefined;
 
   /** The thresholds of expirySeverity, the params of the *-expires-soon checks. */
   export interface ExpiryThresholds {

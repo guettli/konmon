@@ -4,10 +4,14 @@ package certs
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
+	"sync"
 	"time"
+
+	"golang.org/x/crypto/x509roots/fallback/bundle"
 )
 
 // Cert is what checks know of a certificate.
@@ -18,6 +22,26 @@ type Cert struct {
 	NotAfter  time.Time
 	IsCA      bool
 	DNSNames  []string
+	// PublicRoot: the certificate is a root of the Mozilla (NSS) trust
+	// store, as konmon ships it (golang.org/x/crypto/x509roots/fallback).
+	// A trust bundle with public roots (trust-manager useDefaultCAs, a copy
+	// of ca-certificates) counts by its private CAs.
+	PublicRoot bool
+}
+
+// publicRoots are the SHA-256 fingerprints of the roots of the Mozilla
+// trust store.
+var publicRoots = sync.OnceValue(func() map[[32]byte]bool {
+	m := map[[32]byte]bool{}
+	for r := range bundle.Roots() {
+		m[sha256.Sum256(r.Certificate)] = true
+	}
+	return m
+})
+
+// IsPublicRoot reports whether der is a root of the Mozilla trust store.
+func IsPublicRoot(der []byte) bool {
+	return publicRoots()[sha256.Sum256(der)]
 }
 
 // Parse returns the certificates in data: PEM (one or more CERTIFICATE
@@ -67,11 +91,12 @@ func parsePEM(data []byte) []Cert {
 
 func from(c *x509.Certificate) Cert {
 	return Cert{
-		Subject:   c.Subject.String(),
-		Issuer:    c.Issuer.String(),
-		NotBefore: c.NotBefore.UTC(),
-		NotAfter:  c.NotAfter.UTC(),
-		IsCA:      c.IsCA,
-		DNSNames:  c.DNSNames,
+		Subject:    c.Subject.String(),
+		Issuer:     c.Issuer.String(),
+		NotBefore:  c.NotBefore.UTC(),
+		NotAfter:   c.NotAfter.UTC(),
+		IsCA:       c.IsCA,
+		DNSNames:   c.DNSNames,
+		PublicRoot: IsPublicRoot(c.Raw),
 	}
 }

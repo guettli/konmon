@@ -17,6 +17,11 @@ soonest first:
     release and service account token Secrets are not read. Of Secrets
     only the expiry times, subjects and issuers are kept; needs list on
     secrets.
+  - certificates in ConfigMaps (data and binaryData): CA bundles,
+    kube-root-ca.crt, trust-manager targets. Roots of the Mozilla trust
+    store are left out (a trust store would list a hundred of them). A
+    ConfigMap copied into many namespaces under one name is one row
+    (kube-system first): "(+N more)". Needs list on configmaps.
 
 With --within only those which expire within that time (or have expired)
 are listed, for scripts and CI. Exit code 1: there is one; 2: there is

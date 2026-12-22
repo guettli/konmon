@@ -166,6 +166,16 @@ export function expirySeverity(notBefore, notAfter, now, t) {
   if (elapsed >= t.warningPercent && left <= t.warningDays * expiryDay) return "warning";
   return null;
 }
+export function relevantCertificate(certs, now) {
+  if (certs.length <= 1) return certs[0];
+  const first = certs[0];
+  if (!first.isCA && first.subject !== first.issuer) return first;
+  const priv = certs.filter((c) => !c.publicRoot);
+  const all = priv.length > 0 ? priv : certs;
+  const valid = all.filter((c) => c.notBefore.getTime() <= now.getTime());
+  const pool = valid.length > 0 ? valid : all;
+  return pool.reduce((a, b) => (b.notAfter.getTime() > a.notAfter.getTime() ? b : a));
+}
 export function podLabels(obj, resource) {
   if (resource === "pods") return (obj.metadata && obj.metadata.labels) || {};
   if (resource === "cronjobs") return (((obj.spec || {}).jobTemplate || {}).spec || {}).template?.metadata?.labels || {};

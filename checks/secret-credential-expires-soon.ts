@@ -3,9 +3,10 @@
 // Cluster API, tools which deploy to another cluster), the credentials of
 // Argo CD clusters, and JWTs with an expiry time. A token without an issue
 // time (iat, nbf) is reported only when it has expired: its lifetime is
-// not known. In a chain (a leaf first) the leaf counts; a
-// bundle (a self-signed CA first) counts as long as its longest-living CA
-// which is valid already. The same certificate in several keys is reported
+// not known. In a chain (a leaf first) the leaf counts; a bundle (a CA
+// first) counts as long as its longest-living private CA which is valid
+// already; public roots only if there is nothing else
+// (relevantCertificate). The same certificate in several keys is reported
 // once. Secrets which cert-manager manages are left to
 // certificate-expires-soon.
 //
@@ -21,24 +22,12 @@
 // short-lived credentials which are renewed on time quiet, the days keep a
 // 10-year CA quiet for years. Set them for all these checks at once with
 // --check-param '*-expires-soon.warningPercent=80'.
-import { defineCheck, expirySeverity, type Certificate, type Credential, type Finding } from "konmon";
+import { defineCheck, expirySeverity, relevantCertificate, type Credential, type Finding } from "konmon";
 
 // utc formats a time stably: the message must not change from one
 // evaluation to the next.
 function utc(t: Date): string {
   return t.toISOString().slice(0, 16).replace("T", " ") + " UTC";
-}
-
-// relevant picks the certificate which counts: of a chain (the first is
-// a leaf) the leaf; of a bundle (the first is a self-signed CA) the
-// longest-living CA which is valid already.
-function relevant(certs: readonly Certificate[], now: Date): Certificate | undefined {
-  if (certs.length <= 1) return certs[0];
-  const first = certs[0];
-  if (!first.isCA && first.subject !== first.issuer) return first;
-  const valid = certs.filter((c) => c.notBefore.getTime() <= now.getTime());
-  const pool = valid.length > 0 ? valid : certs;
-  return pool.reduce((a, b) => (b.notAfter.getTime() > a.notAfter.getTime() ? b : a));
 }
 
 export default defineCheck({
@@ -61,7 +50,7 @@ export default defineCheck({
         // token would always look as if it expires soon.
         if (!notBefore && notAfter.getTime() > ctx.now.getTime()) continue;
       } else {
-        const c = relevant(cred.certificates, ctx.now);
+        const c = relevantCertificate(cred.certificates, ctx.now);
         if (!c) continue;
         notBefore = c.notBefore;
         notAfter = c.notAfter;
