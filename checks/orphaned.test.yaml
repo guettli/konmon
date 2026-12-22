@@ -390,6 +390,70 @@ cases:
       kind: Job
       metadata: {name: prebuild, namespace: app, creationTimestamp: "2025-01-01T00:00:00Z"}
       spec: {ttlSecondsAfterFinished: 86400}
+      status:
+        conditions: [{type: Complete, status: "True"}]
+    expect: []
+  - name: suspended Job with ttlSecondsAfterFinished
+    resource: jobs.batch
+    object:
+      kind: Job
+      metadata: {name: prebuild, namespace: app, creationTimestamp: "2025-01-01T00:00:00Z"}
+      spec: {ttlSecondsAfterFinished: 86400, suspend: true}
+      status:
+        conditions: [{type: Complete, status: "True"}]
+    expect:
+      - {message: "Job without owner, older than 2h", since: "2025-01-01T00:00:00Z"}
+  - name: unfinished Job with ttlSecondsAfterFinished
+    resource: jobs.batch
+    object:
+      kind: Job
+      metadata: {name: prebuild, namespace: app, creationTimestamp: "2025-01-01T00:00:00Z"}
+      spec: {ttlSecondsAfterFinished: 86400}
+    expect:
+      - {message: "Job without owner, older than 2h", since: "2025-01-01T00:00:00Z"}
+  - name: claim with dashes in template and StatefulSet name
+    resource: persistentvolumeclaims
+    object:
+      kind: PersistentVolumeClaim
+      metadata: {name: data-vol-my-sts-3, namespace: app}
+    related:
+      - resource: statefulsets.apps
+        object:
+          kind: StatefulSet
+          metadata: {name: my-sts, namespace: app}
+          spec:
+            replicas: 4
+            volumeClaimTemplates: [{metadata: {name: data-vol}}]
+    expect: []
+  - name: claim left by a scale-down
+    resource: persistentvolumeclaims
+    object:
+      kind: PersistentVolumeClaim
+      metadata: {name: data-my-sts-3, namespace: app}
+    related:
+      - resource: statefulsets.apps
+        object:
+          kind: StatefulSet
+          metadata: {name: my-sts, namespace: app}
+          spec:
+            replicas: 2
+            volumeClaimTemplates: [{metadata: {name: data}}]
+    expect:
+      - {message: not managed by a controller or GitOps tool}
+  - name: claim with start ordinal
+    resource: persistentvolumeclaims
+    object:
+      kind: PersistentVolumeClaim
+      metadata: {name: data-my-sts-6, namespace: app}
+    related:
+      - resource: statefulsets.apps
+        object:
+          kind: StatefulSet
+          metadata: {name: my-sts, namespace: app}
+          spec:
+            replicas: 2
+            ordinals: {start: 5}
+            volumeClaimTemplates: [{metadata: {name: data}}]
     expect: []
 
   # Field managers (metadata.managedFields, slimmed by konmon).
@@ -978,6 +1042,66 @@ cases:
           - {manager: rancher, operation: Update}
           - {manager: system-upgrade-controller, operation: Update}
     expect: []
+  - name: written by a Rancher controller only
+    resource: clusterroles.rbac.authorization.k8s.io
+    available: [clusters.management.cattle.io]
+    object:
+      kind: ClusterRole
+      metadata:
+        name: p-cnsjm-namespaces-edit
+        managedFields: [{manager: rancher-v2.15.3-mgmt-auth-crtb-prtb-controller, operation: Update}]
+    expect: []
+  - name: made in the Rancher Explorer UI, outside Rancher's places
+    resource: configmaps
+    available: [clusters.management.cattle.io]
+    object:
+      kind: ConfigMap
+      metadata:
+        name: x
+        namespace: app
+        managedFields: [{manager: rancher, operation: Update}]
+    expect:
+      - {message: "not managed by a controller or GitOps tool; likely: manager rancher"}
+  - name: a manager rancher-vault is not Rancher
+    resource: configmaps
+    available: [clusters.management.cattle.io]
+    object:
+      kind: ConfigMap
+      metadata:
+        name: x
+        namespace: cattle-system
+        managedFields: [{manager: rancher-vault-sync, operation: Update}]
+    expect:
+      - {message: "not managed by a controller or GitOps tool; likely: manager rancher-vault-sync"}
+  - name: namespace created by a Go client, annotated by Rancher
+    resource: namespaces
+    available: [clusters.management.cattle.io]
+    object:
+      kind: Namespace
+      metadata:
+        name: p-abcde
+        managedFields:
+          - {manager: Go-http-client, operation: Update}
+          - {manager: rancher, operation: Update}
+    expect:
+      - {message: "not managed by a controller or GitOps tool; likely: manager rancher"}
+  - name: Rancher marker name without Rancher
+    resource: configmaps
+    object:
+      kind: ConfigMap
+      metadata: {name: admincreated, namespace: cattle-system}
+    expect:
+      - {message: not managed by a controller or GitOps tool}
+  - name: field manager fleet outside cattle-fleet-system
+    resource: configmaps
+    object:
+      kind: ConfigMap
+      metadata:
+        name: x
+        namespace: app
+        managedFields: [{manager: fleet, operation: Update}]
+    expect:
+      - {message: "not managed by a controller or GitOps tool; likely: manager fleet"}
   - name: written by Rancher without Rancher
     resource: configmaps
     object:
