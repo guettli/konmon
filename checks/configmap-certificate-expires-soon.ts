@@ -1,17 +1,18 @@
 // Reports certificates in ConfigMaps which expire soon: CA bundles
 // (kube-root-ca.crt, trust-manager Bundles, istio-ca-root-cert, the CAs of
 // an application), certificate chains, in data (PEM) and binaryData (PEM
-// or DER). In a chain (a leaf first) the leaf counts; a bundle (a
-// self-signed CA first) counts as long as its longest-living CA which is
-// valid already, so a trust store with hundreds of public CAs is quiet
-// while one of them expires. The same certificate in several keys is
-// reported once. A ConfigMap which is copied into many namespaces
-// (kube-root-ca.crt, trust-manager targets) is reported once: in
-// kube-system if it is there, else in the first namespace by name. Note: a
-// trust store which mixes public CAs with a private one (trust-manager with
-// useDefaultCAs) counts as long as its longest-living CA: the private CA
-// expiring is not reported. ConfigMaps are checked from memory and not
-// stored in konmon's database (store: false).
+// or DER). Which certificate counts is relevantCertificate: of a chain (a
+// leaf first) the leaf; of a bundle (a CA first) its private CAs, grouped
+// by subject so that a rotation is quiet, the group which expires first.
+// Publicly trusted CAs (the Mozilla trust store) count only in a bundle of
+// nothing else, so a trust store with hundreds of public CAs is quiet
+// while one of them expires, but a private CA mixed into it (trust-manager
+// with useDefaultCAs) is reported. The same
+// certificate in several keys is reported once. A ConfigMap which is
+// copied into many namespaces (kube-root-ca.crt, trust-manager targets) is
+// reported once: in kube-system if it is there, else in the first
+// namespace by name. ConfigMaps are checked from memory and not stored in
+// konmon's database (store: false).
 //
 // The thresholds are the same in all *-expires-soon checks
 // (expirySeverity): warning once 75% of the lifetime (notBefore to
@@ -20,24 +21,12 @@
 // short-lived credentials which are renewed on time quiet, the days keep a
 // 10-year CA quiet for years. Set them for all these checks at once with
 // --check-param '*-expires-soon.warningPercent=80'.
-import { defineCheck, expirySeverity, type Certificate, type Finding, type KubeObject } from "konmon";
+import { defineCheck, expirySeverity, relevantCertificate, type Finding, type KubeObject } from "konmon";
 
 // utc formats a time stably: the message must not change from one
 // evaluation to the next.
 function utc(t: Date): string {
   return t.toISOString().slice(0, 16).replace("T", " ") + " UTC";
-}
-
-// relevant picks the certificate which counts: of a chain (the first is
-// a leaf) the leaf; of a bundle (the first is a self-signed CA) the
-// longest-living CA which is valid already.
-function relevant(certs: readonly Certificate[], now: Date): Certificate | undefined {
-  if (certs.length <= 1) return certs[0];
-  const first = certs[0];
-  if (!first.isCA && first.subject !== first.issuer) return first;
-  const valid = certs.filter((c) => c.notBefore.getTime() <= now.getTime());
-  const pool = valid.length > 0 ? valid : certs;
-  return pool.reduce((a, b) => (b.notAfter.getTime() > a.notAfter.getTime() ? b : a));
 }
 
 // mayHoldCertificate is a cheap test before parsing: ConfigMaps hold
@@ -93,7 +82,7 @@ export default defineCheck({
       );
       for (const [key, value] of entries) {
         if (typeof value !== "string" || !mayHoldCertificate(field, value)) continue;
-        const c = relevant(ctx.certificates(value), ctx.now);
+        const c = relevantCertificate(ctx.certificates(value), ctx.now);
         if (!c) continue;
         const severity = expirySeverity(c.notBefore, c.notAfter, ctx.now, ctx.params);
         if (!severity) continue;

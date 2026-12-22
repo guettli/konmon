@@ -1,9 +1,11 @@
 // Reports CA bundles which expire soon: the caBundle of admission webhooks,
 // of aggregated APIs (APIService) and of CRD conversion webhooks. When it
 // expires, the API server no longer trusts the webhook or API: admission
-// fails (deploys break, or pass unchecked), or the API is gone. A bundle
-// counts as long as its longest-living certificate which
-// is valid already: while a CA is rotated it holds the old and the new one.
+// fails (deploys break, or pass unchecked), or the API is gone. Only the
+// CAs and self-signed certificates of a bundle count, as for the API
+// server: a leaf pasted with its chain does not. Of those
+// relevantCertificate picks the one: private CAs grouped by subject, so
+// that a rotation (old and new CA in the bundle) is quiet.
 // An APIService with insecureSkipTLSVerify does not use its caBundle.
 //
 // The thresholds are the same in all *-expires-soon checks
@@ -13,7 +15,7 @@
 // short-lived credentials which are renewed on time quiet, the days keep a
 // 10-year CA quiet for years. Set them for all these checks at once with
 // --check-param '*-expires-soon.warningPercent=80'.
-import { defineCheck, expirySeverity, type Certificate, type Finding } from "konmon";
+import { defineCheck, expirySeverity, relevantCertificate, type Finding } from "konmon";
 
 // utc formats a time stably: the message must not change from one
 // evaluation to the next.
@@ -55,11 +57,12 @@ export default defineCheck({
     }
     const findings: Finding[] = [];
     for (const [key, what, bundle] of bundles) {
+      // The API server trusts the CAs (and self-signed certificates) of a
+      // caBundle: a leaf pasted with its chain does not count.
       const all = ctx.certificates(bundle);
-      const valid = all.filter((c) => c.notBefore.getTime() <= ctx.now.getTime());
-      const certs = valid.length > 0 ? valid : all;
-      if (certs.length === 0) continue;
-      const last: Certificate = certs.reduce((a, b) => (b.notAfter.getTime() > a.notAfter.getTime() ? b : a));
+      const cas = all.filter((c) => c.isCA || c.subject === c.issuer);
+      const last = relevantCertificate(cas.length > 0 ? cas : all, ctx.now);
+      if (!last) continue;
       const severity = expirySeverity(last.notBefore, last.notAfter, ctx.now, ctx.params);
       if (!severity) continue;
       const expired = last.notAfter.getTime() <= ctx.now.getTime();

@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -47,6 +49,17 @@ soonest first:
     release and service account token Secrets are not read. Of Secrets
     only the expiry times, subjects and issuers are kept; needs list on
     secrets.
+  - certificates in ConfigMaps (data and binaryData): CA bundles,
+    kube-root-ca.crt, trust-manager targets. A ConfigMap copied into many
+    namespaces under one name is one row (kube-system first): "(+N more)";
+    in JSON, objects lists all copies as namespace/name. Needs list on
+    configmaps.
+
+Publicly trusted certificates (the roots of the Mozilla trust store and
+the CAs they issue) are left out of Secrets and ConfigMaps: a trust store
+would list a hundred of them. Every other certificate is listed, also an
+old CA left in a bundle after a rotation, which the checks do not report:
+--within may list more than the checks alert on.
 
 With --within only those which expire within that time (or have expired)
 are listed, for scripts and CI. Exit code 1: there is one; 2: there is
@@ -238,6 +251,33 @@ func listCerts(ctx context.Context, out, errOut io.Writer, gate bool) error {
 		}
 	}
 
+	// ConfigMaps: in pages, many are large (dashboards, Helm charts).
+	var cmRows []certRow
+	for _, ns := range listNS {
+		opts := metav1.ListOptions{Limit: 100}
+		for {
+			list, err := core.ConfigMaps(ns).List(ctx, opts)
+			if err != nil {
+				what := "ConfigMaps, the certificates in them are missing"
+				if apierrors.IsForbidden(err) {
+					what = "ConfigMaps (needs list on configmaps), the certificates in them are missing"
+				}
+				warn(what, err)
+				break
+			}
+			for i := range list.Items {
+				if show(list.Items[i].Namespace) {
+					cmRows = append(cmRows, configMapRows(&list.Items[i])...)
+				}
+			}
+			if list.Continue == "" {
+				break
+			}
+			opts.Continue = list.Continue
+		}
+	}
+	r.Certificates = append(r.Certificates, groupConfigMapCopies(cmRows)...)
+
 	slices.SortFunc(r.Certificates, func(a, b certRow) int {
 		return cmp.Or(a.NotAfter.Compare(b.NotAfter), cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Namespace, b.Namespace),
 			cmp.Compare(a.Name, b.Name), cmp.Compare(a.What, b.What), cmp.Compare(a.Subject, b.Subject))
@@ -416,6 +456,76 @@ func groupSameCert(rows []certRow) []certRow {
 	return out
 }
 
+// configMapRows are the certificates in the data and binaryData of a
+// ConfigMap, without the roots of the Mozilla trust store.
+func configMapRows(cm *corev1.ConfigMap) []certRow {
+	var rows []certRow
+	add := func(key string, data []byte) {
+		for _, c := range certs.Parse(data) {
+			if c.PubliclyTrusted {
+				continue
+			}
+			nb := c.NotBefore
+			rows = append(rows, certRow{
+				NotAfter: c.NotAfter, NotBefore: &nb, Kind: "ConfigMap", Namespace: cm.Namespace, Name: cm.Name,
+				What: key + ": certificate", Subject: c.Subject, Issuer: c.Issuer, IsCA: c.IsCA,
+			})
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(cm.Data)) {
+		if v := cm.Data[key]; strings.Contains(v, "-----BEGIN CERTIFICATE-----") {
+			add(key, []byte(v))
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(cm.BinaryData)) {
+		add(key, cm.BinaryData[key])
+	}
+	return rows
+}
+
+// groupConfigMapCopies merges the rows of a ConfigMap which is copied into
+// many namespaces under one name (kube-root-ca.crt, trust-manager targets):
+// one row, in kube-system if it is there, else in the first namespace by
+// name, with all copies in Objects ("namespace/name").
+func groupConfigMapCopies(rows []certRow) []certRow {
+	type key struct {
+		name, what, subject, issuer string
+		notAfter                    time.Time
+	}
+	index := map[key]int{}
+	var out []certRow
+	for _, row := range rows {
+		k := key{row.Name, row.What, row.Subject, row.Issuer, row.NotAfter}
+		where := row.Namespace + "/" + row.Name
+		if i, ok := index[k]; ok {
+			out[i].Objects = append(out[i].Objects, where)
+			continue
+		}
+		index[k] = len(out)
+		row.Objects = []string{where}
+		out = append(out, row)
+	}
+	for i := range out {
+		g := &out[i]
+		if len(g.Objects) == 1 {
+			g.Objects = nil
+			continue
+		}
+		slices.SortFunc(g.Objects, func(a, b string) int {
+			ak, bk := strings.HasPrefix(a, "kube-system/"), strings.HasPrefix(b, "kube-system/")
+			if ak != bk {
+				if ak {
+					return -1
+				}
+				return 1
+			}
+			return strings.Compare(a, b)
+		})
+		g.Namespace, _, _ = strings.Cut(g.Objects[0], "/")
+	}
+	return out
+}
+
 // credentialRows are the certificates or the token of a credential in a
 // Secret.
 func credentialRows(namespace, name string, cred certs.Credential) []certRow {
@@ -433,6 +543,9 @@ func credentialRows(namespace, name string, cred certs.Credential) []certRow {
 	}
 	rows := make([]certRow, 0, len(cred.Certificates))
 	for _, c := range cred.Certificates {
+		if c.PubliclyTrusted {
+			continue
+		}
 		nb := c.NotBefore
 		rows = append(rows, certRow{
 			NotAfter: c.NotAfter, NotBefore: &nb, Kind: "Secret", Namespace: namespace, Name: name,
