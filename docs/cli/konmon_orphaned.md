@@ -12,7 +12,8 @@ A resource is managed, and not listed, if it has an ownerReference, carries
 the marks of Flux, Argo CD or Fleet, was created by the control plane or the
 distribution, belongs to a managed Helm release, or is reconciled by an
 operator which sets no ownerReference. A Pod or Job without owner is only
-listed once it is older than maxDebugPodAge (2h). 'konmon checks list --all'
+listed once it is older than maxDebugPodAge (2h); a finished Job with
+ttlSecondsAfterFinished never. 'konmon checks list --all'
 and docs/checks.md describe the check and its params.
 
 It is the same as 'konmon check orphaned', with the same flags. The check is
