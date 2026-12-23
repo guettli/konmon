@@ -2,6 +2,7 @@
 
 function cores(v) {
   if (v === undefined || v === null || v < 0) return "";
+  if (v > 0 && v < 0.0005) return "<1m"; // not a measured 0
   return v >= 1 ? `${+v.toFixed(2)}` : `${Math.round(v * 1000)}m`;
 }
 
@@ -48,26 +49,50 @@ async function viewResources(params) {
     const plus = (a, b) => (a === undefined ? 0 : a) + b;
     const byNs = new Map();
     for (const c of all) {
-      const n = byNs.get(c.namespace) || { namespace: c.namespace, containers: 0, noRequest: 0 };
+      const n = byNs.get(c.namespace) || {
+        namespace: c.namespace,
+        containers: 0,
+        noRequest: 0,
+        // Containers with a request, and of them those with a suggestion.
+        cpuN: 0,
+        cpuSaveN: 0,
+        memN: 0,
+        memSaveN: 0,
+      };
       n.containers++;
       if (c.cpuRequestCores < 0 || c.memoryRequestBytes < 0) n.noRequest++;
       byNs.set(c.namespace, n);
       if (c.batch || c.init) continue;
       if (c.cpuRequestCores >= 0) {
+        n.cpuN++;
         n.cpuReq = plus(n.cpuReq, c.cpuRequestCores * c.replicas);
         n.cpuUse = plus(n.cpuUse, c.cpuPercentile * c.replicas);
-        if (c.cpuSave !== undefined) n.cpuSave = plus(n.cpuSave, c.cpuSave);
+        if (c.cpuSave !== undefined) {
+          n.cpuSaveN++;
+          n.cpuSave = plus(n.cpuSave, c.cpuSave);
+        }
       }
       if (c.memoryRequestBytes >= 0) {
+        n.memN++;
         n.memReq = plus(n.memReq, c.memoryRequestBytes * c.replicas);
         n.memUse = plus(n.memUse, c.memoryPeak * c.replicas);
-        if (c.memSave !== undefined) n.memSave = plus(n.memSave, c.memSave);
+        if (c.memSave !== undefined) {
+          n.memSaveN++;
+          n.memSave = plus(n.memSave, c.memSave);
+        }
       }
     }
     // unknown: the tooltip of an empty sum.
     const noRequest = "no container which runs all the time has a request";
-    const noSuggestion = `no suggestion yet: no container with a request has ${minHours}h of data`;
+    const noSuggestion = `no suggestion yet: no container with a request has ${data.minHours}h of data`;
     const unknown = (v, why, title) => (v === undefined ? why : title);
+    // freedTitle: why freed is empty, or of how many containers it is.
+    const freedTitle = (save, have, all) =>
+      all === 0
+        ? noRequest
+        : save === undefined
+          ? noSuggestion
+          : `+ means more is needed${have < all ? `; of ${have} of the ${all} containers with a request (the others have no suggestion yet)` : ""}`;
     const signed = (v, f) => (v === undefined ? "" : v < 0 ? "+" + f(-v) : f(v));
     const nsColumns = [
       {
@@ -110,8 +135,7 @@ async function viewResources(params) {
         key: "cpuSave",
         label: "CPU freed",
         value: (n) => n.cpuSave,
-        cell: (n) =>
-          el("td", { title: unknown(n.cpuSave, noSuggestion, "+ means more is needed") }, signed(n.cpuSave, cores)),
+        cell: (n) => el("td", { title: freedTitle(n.cpuSave, n.cpuSaveN, n.cpuN) }, signed(n.cpuSave, cores)),
       },
       {
         key: "memReq",
@@ -130,8 +154,7 @@ async function viewResources(params) {
         key: "memSave",
         label: "Memory freed",
         value: (n) => n.memSave,
-        cell: (n) =>
-          el("td", { title: unknown(n.memSave, noSuggestion, "+ means more is needed") }, signed(n.memSave, bytes)),
+        cell: (n) => el("td", { title: freedTitle(n.memSave, n.memSaveN, n.memN) }, signed(n.memSave, bytes)),
       },
     ];
     const rows = all.filter(
