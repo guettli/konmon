@@ -172,7 +172,7 @@ async function viewOverview() {
             el(
               "tr",
               {},
-              el("th", {}, ""),
+              el("th", {}, "Node"),
               el("th", { title: "CPU requested of allocatable" }, "CPU"),
               el("th", { title: "Memory requested of allocatable" }, "Memory"),
             ),

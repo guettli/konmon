@@ -1,6 +1,5 @@
 "use strict";
 
-// shareCell is a meter of used against total, with the numbers.
 // shareCell is a meter of used of total with the numbers; short: the
 // percentage only, the numbers in the tooltip (the Overview card is narrow).
 function shareCell(used, total, f, short = false) {
