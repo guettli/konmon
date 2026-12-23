@@ -155,7 +155,9 @@ h2 {
   color: var(--muted);
 }
 /* The filters of a list page: folded on a phone only (filterBox). */
-details.filters > summary {
+/* Open on a desktop; closed there only after a phone was turned, which
+   main.js opens again: then the summary still opens it. */
+details.filters[open] > summary {
   display: none;
 }
 .card-sort {
@@ -598,7 +600,8 @@ kbd {
     flex-basis: 100%;
     order: 5;
   }
-  details.filters > summary {
+  details.filters > summary,
+  details.filters[open] > summary {
     display: list-item;
     cursor: pointer;
     color: var(--link);
@@ -634,19 +637,30 @@ kbd {
     white-space: normal;
     overflow-wrap: anywhere;
   }
+  /* The mark of a row with a problem: on the card, not under a label. */
+  table.cards-narrow tr.problem td:first-child {
+    box-shadow: none;
+  }
+  table.cards-narrow tr.problem {
+    box-shadow: inset 3px 0 0 var(--warn);
+    padding-left: 8px;
+  }
+  table.cards-narrow tr.problem td[data-label]::before {
+    left: 8px;
+  }
   table.cards-narrow td:empty {
     display: none;
   }
   /* The column's name left of the value. */
   table.cards-narrow td[data-label] {
     position: relative;
-    padding-left: 8.5em;
+    padding-left: 10em;
   }
   table.cards-narrow td[data-label]::before {
     content: attr(data-label);
     position: absolute;
     left: 0;
-    width: 8em;
+    width: 9.5em;
     color: var(--muted);
     font-size: 12px;
     line-height: 1.8;

@@ -214,7 +214,8 @@ function renderTable(columns, rows, params, onSort, opts = {}) {
 // cardSort is the sort of a table shown as cards (style.css shows it on a
 // phone only, where the header is hidden).
 function cardSort(columns, sortKey, dir, onSort) {
-  const options = [["", "as listed"]];
+  // "as listed" only while nothing is sorted: it cannot undo a sort.
+  const options = sortKey ? [] : [["", "as listed"]];
   for (const c of columns) {
     if (!c.label) continue;
     options.push([`${c.key}:asc`, `${c.label} ↑`], [`${c.key}:desc`, `${c.label} ↓`]);
@@ -232,7 +233,8 @@ function cardSort(columns, sortKey, dir, onSort) {
 
 // activeFilters: how many parameters of the URL filter (not the sort).
 function activeFilters(params) {
-  return [...params].filter(([k, v]) => v && !["sort", "dir"].includes(k)).length;
+  // until belongs to from (one time window); group is a view, no filter.
+  return [...params].filter(([k, v]) => v && !["sort", "dir", "until", "group"].includes(k)).length;
 }
 
 // filterBox holds the filters of a list page. On a phone they fill the
@@ -241,12 +243,17 @@ function activeFilters(params) {
 const filtersOpen = new Set();
 function filterBox(controls, active) {
   const view = parseHash().view;
+  const open = !narrow() || active > 0 || filtersOpen.has(view);
   return el(
     "details",
     {
       class: "filters",
-      open: !narrow() || active > 0 || filtersOpen.has(view),
-      ontoggle: (e) => (e.target.open ? filtersOpen.add(view) : filtersOpen.delete(view)),
+      open,
+      // Only what the user did (toggle also fires for the open above).
+      ontoggle: (e) => {
+        if (e.target.open === open) return;
+        e.target.open ? filtersOpen.add(view) : filtersOpen.delete(view);
+      },
     },
     el("summary", {}, active ? `Filters (${active} set)` : "Filters"),
     controls,
