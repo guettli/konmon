@@ -154,6 +154,15 @@ h2 {
 .muted {
   color: var(--muted);
 }
+/* The filters of a list page: folded on a phone only (filterBox). */
+/* Open on a desktop; closed there only after a phone was turned, which
+   main.js opens again: then the summary still opens it. */
+details.filters[open] > summary {
+  display: none;
+}
+.card-sort {
+  display: none;
+}
 .controls {
   display: flex;
   flex-wrap: wrap;
@@ -591,15 +600,83 @@ kbd {
     flex-basis: 100%;
     order: 5;
   }
+  details.filters > summary,
+  details.filters[open] > summary {
+    display: list-item;
+    cursor: pointer;
+    color: var(--link);
+    margin-bottom: 8px;
+  }
+  /* A table with cards (renderTable's opts.cards): a row is a card, a
+     cell a line under its column's name; empty cells are left out. */
+  .card-sort {
+    display: inline-flex;
+    gap: 4px;
+    align-items: center;
+    color: var(--muted);
+    margin-bottom: 8px;
+  }
+  table.cards-narrow thead {
+    display: none;
+  }
+  table.cards-narrow,
+  table.cards-narrow tbody,
+  table.cards-narrow tr,
+  table.cards-narrow td {
+    display: block;
+    width: auto;
+  }
+  table.cards-narrow tr {
+    border-bottom: 1px solid var(--line);
+    padding: 6px 0;
+  }
+  table.cards-narrow td {
+    border: none;
+    padding: 1px 0;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  /* The mark of a row with a problem: on the card, not under a label. */
+  table.cards-narrow tr.problem td:first-child {
+    box-shadow: none;
+  }
+  table.cards-narrow tr.problem {
+    box-shadow: inset 3px 0 0 var(--warn);
+    padding-left: 8px;
+  }
+  table.cards-narrow tr.problem td[data-label]::before {
+    left: 8px;
+  }
+  table.cards-narrow td:empty {
+    display: none;
+  }
+  /* The column's name left of the value. */
+  table.cards-narrow td[data-label] {
+    position: relative;
+    padding-left: 10em;
+  }
+  table.cards-narrow td[data-label]::before {
+    content: attr(data-label);
+    position: absolute;
+    left: 0;
+    width: 9.5em;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.8;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   /* Names stay whole: the table scrolls inside its box. */
-  .table-wrap td:not(.wrap):not(.msg),
+  .table-wrap table:not(.cards-narrow) td:not(.wrap):not(.msg),
   .card td:not(.wrap):not(.msg) {
     white-space: nowrap;
   }
-  td.wrap {
+  table:not(.cards-narrow) td.wrap {
     min-width: 12em;
   }
-  td.msg {
+  table:not(.cards-narrow) td.msg {
     min-width: 16em;
   }
   select.revisions {

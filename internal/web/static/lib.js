@@ -110,10 +110,17 @@ function objectLink(uid, text) {
 
 // --- tables ---
 
+// narrow: a phone (the width where style.css changes the layout).
+function narrow() {
+  return window.matchMedia("(max-width: 600px)").matches;
+}
+
 // renderTable returns a table of rows. columns: {key, label, value(row)
 // for sorting and search, cell(row) -> td (optional), cls}. The sort is
 // kept in params (sort, dir); onSort(key, dir) is called on a click.
-function renderTable(columns, rows, params, onSort) {
+// opts.cards: on a phone each row is a card, each cell under its column's
+// name (data-label), sorted with a select instead of the header.
+function renderTable(columns, rows, params, onSort, opts = {}) {
   const sortKey = params.get("sort") || "";
   const dir = params.get("dir") === "desc" ? -1 : 1;
   const col = columns.find((c) => c.key === sortKey);
@@ -168,10 +175,19 @@ function renderTable(columns, rows, params, onSort) {
   const max = 2000;
   for (const r of rows.slice(0, max)) {
     const tr = el("tr", { class: r._class || "" });
-    for (const c of columns) tr.append(c.cell ? c.cell(r) : el("td", { class: c.cls || "" }, c.value(r) ?? ""));
+    for (const c of columns) {
+      const td = c.cell ? c.cell(r) : el("td", { class: c.cls || "" }, c.value(r) ?? "");
+      if (opts.cards && c.label) td.dataset.label = c.label;
+      tr.append(td);
+    }
     body.append(tr);
   }
-  const table = el("div", { class: "table-wrap" }, el("table", {}, el("thead", {}, head), body));
+  const table = el(
+    "div",
+    { class: "table-wrap" },
+    opts.cards ? cardSort(columns, sortKey, dir, onSort) : null,
+    el("table", { class: opts.cards ? "cards-narrow" : null }, el("thead", {}, head), body),
+  );
   if (rows.length > max)
     table.append(el("p", { class: "muted" }, `Showing ${max} of ${rows.length} rows: filter to see the others.`));
   // Not for a few rows: nothing to take away.
@@ -193,6 +209,55 @@ function renderTable(columns, rows, params, onSort) {
       ),
     );
   return table;
+}
+
+// cardSort is the sort of a table shown as cards (style.css shows it on a
+// phone only, where the header is hidden).
+function cardSort(columns, sortKey, dir, onSort) {
+  // "as listed" only while nothing is sorted: it cannot undo a sort.
+  const options = sortKey ? [] : [["", "as listed"]];
+  for (const c of columns) {
+    if (!c.label) continue;
+    options.push([`${c.key}:asc`, `${c.label} ↑`], [`${c.key}:desc`, `${c.label} ↓`]);
+  }
+  return el(
+    "label",
+    { class: "card-sort" },
+    "Sort",
+    select("cardsort", sortKey ? `${sortKey}:${dir < 0 ? "desc" : "asc"}` : "", options, (v) => {
+      const [key, d] = v.split(":");
+      if (key) onSort(key, d);
+    }),
+  );
+}
+
+// activeFilters: how many parameters of the URL filter (not the sort).
+function activeFilters(params) {
+  // until belongs to from (one time window); group is a view, no filter.
+  return [...params].filter(([k, v]) => v && !["sort", "dir", "until", "group"].includes(k)).length;
+}
+
+// filterBox holds the filters of a list page. On a phone they fill the
+// first screen: there they are folded, unless one is set or they were
+// opened. active: how many filters are set.
+const filtersOpen = new Set();
+function filterBox(controls, active) {
+  const view = parseHash().view;
+  const open = !narrow() || active > 0 || filtersOpen.has(view);
+  return el(
+    "details",
+    {
+      class: "filters",
+      open,
+      // Only what the user did (toggle also fires for the open above).
+      ontoggle: (e) => {
+        if (e.target.open === open) return;
+        e.target.open ? filtersOpen.add(view) : filtersOpen.delete(view);
+      },
+    },
+    el("summary", {}, active ? `Filters (${active} set)` : "Filters"),
+    controls,
+  );
 }
 
 // checkSummary is one row per check of the findings: how many of each

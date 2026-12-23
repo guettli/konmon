@@ -78,7 +78,7 @@ async function viewEvents(params) {
       },
       {
         key: "text",
-        label: "",
+        label: "Details",
         value: (e) => e.text,
         cell: (e) =>
           e._events
@@ -152,83 +152,90 @@ async function viewEvents(params) {
             " or narrow the namespace.",
           )
         : null,
-      el(
-        "div",
-        { class: "controls" },
-        timeWindow(get, refetch, since, [
-          ["15m", "15 minutes"],
-          ["1h", "hour"],
-          ["6h", "6 hours"],
-          ["24h", "day"],
-          ["168h", "7 days"],
-        ]),
+      filterBox(
         el(
-          "label",
-          {},
-          "Namespace",
-          namespaceInput(get("namespace"), (v) => refetch({ namespace: v })),
-        ),
-        searchBox(q, "Search object, text, check", (v) => update({ q: v })),
-        el(
-          "label",
-          { title: "The events of one object within a minute as one row" },
-          el("input", { type: "checkbox", checked: grouped, onchange: (e) => update({ group: e.target.checked }) }),
-          "by object",
-        ),
-        el(
-          "label",
-          {},
-          "Findings",
-          select(
-            "level",
-            minLevel,
-            [
-              ["all", "all"],
-              ["WARN", "WARN, GUESS and above"],
-              ["CRIT", "CRIT and UNKNOWN"],
-            ],
-            (v) => update({ level: v === "WARN" ? null : v }),
-          ),
-        ),
-        el(
-          "label",
-          { title: "The conditions an object had when konmon first saw it: no change" },
-          el("input", {
-            type: "checkbox",
-            checked: get("initial") === "1",
-            onchange: (e) => refetch({ initial: e.target.checked }),
-          }),
-          "initial conditions",
-        ),
-        el(
-          "label",
-          { title: "Findings which ignore rules of --config hide" },
-          el("input", {
-            type: "checkbox",
-            checked: get("ignored") === "1",
-            onchange: (e) => refetch({ ignored: e.target.checked }),
-          }),
-          "ignored",
-        ),
-        Object.entries(kinds).map(([k, label]) =>
+          "div",
+          { class: "controls" },
+          timeWindow(get, refetch, since, [
+            ["15m", "15 minutes"],
+            ["1h", "hour"],
+            ["6h", "6 hours"],
+            ["24h", "day"],
+            ["168h", "7 days"],
+          ]),
           el(
             "label",
             {},
+            "Namespace",
+            namespaceInput(get("namespace"), (v) => refetch({ namespace: v })),
+          ),
+          searchBox(q, "Search object, text, check", (v) => update({ q: v })),
+          el(
+            "label",
+            { title: "The events of one object within a minute as one row" },
+            el("input", { type: "checkbox", checked: grouped, onchange: (e) => update({ group: e.target.checked }) }),
+            "by object",
+          ),
+          el(
+            "label",
+            {},
+            "Findings",
+            select(
+              "level",
+              minLevel,
+              [
+                ["all", "all"],
+                ["WARN", "WARN, GUESS and above"],
+                ["CRIT", "CRIT and UNKNOWN"],
+              ],
+              (v) => update({ level: v === "WARN" ? null : v }),
+            ),
+          ),
+          el(
+            "label",
+            { title: "The conditions an object had when konmon first saw it: no change" },
             el("input", {
               type: "checkbox",
-              checked: !hidden.has(k),
-              onchange: (e) => {
-                e.target.checked ? hidden.delete(k) : hidden.add(k);
-                update({ hide: [...hidden].join(",") });
-              },
+              checked: get("initial") === "1",
+              onchange: (e) => refetch({ initial: e.target.checked }),
             }),
-            `${label} (${data.events.filter((e) => e.kind === k).length})`,
+            "initial conditions",
+          ),
+          el(
+            "label",
+            { title: "Findings which ignore rules of --config hide" },
+            el("input", {
+              type: "checkbox",
+              checked: get("ignored") === "1",
+              onchange: (e) => refetch({ ignored: e.target.checked }),
+            }),
+            "ignored",
+          ),
+          Object.entries(kinds).map(([k, label]) =>
+            el(
+              "label",
+              {},
+              el("input", {
+                type: "checkbox",
+                checked: !hidden.has(k),
+                onchange: (e) => {
+                  e.target.checked ? hidden.delete(k) : hidden.add(k);
+                  update({ hide: [...hidden].join(",") });
+                },
+              }),
+              `${label} (${data.events.filter((e) => e.kind === k).length})`,
+            ),
           ),
         ),
+        activeFilters(p),
       ),
       el("p", { class: "count" }, `${rows.length} events`, grouped ? ` in ${shown.length} rows` : ""),
-      renderTable(columns, shown, p.get("sort") ? p : new URLSearchParams({ sort: "at", dir: "desc" }), (key, dir) =>
-        update({ sort: key, dir }),
+      renderTable(
+        columns,
+        shown,
+        p.get("sort") ? p : new URLSearchParams({ sort: "at", dir: "desc" }),
+        (key, dir) => update({ sort: key, dir }),
+        { cards: true },
       ),
     );
   };

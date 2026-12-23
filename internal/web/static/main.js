@@ -184,9 +184,12 @@ window.addEventListener("keydown", (e) => {
     menu.focus();
   }
 });
-// Grown to desktop width: no open menu left behind.
+// Grown to desktop width (a phone turned): no open menu left behind, and
+// the filters folded on the phone are open.
 matchMedia("(min-width: 601px)").addEventListener("change", (e) => {
-  if (e.matches) setMenu(false);
+  if (!e.matches) return;
+  setMenu(false);
+  for (const d of document.querySelectorAll("details.filters")) d.open = true;
 });
 
 // Auto-refresh: every 30 s the page is loaded again, keeping the URL (its
@@ -212,7 +215,8 @@ autoRefresh.addEventListener("change", () => {
 function busy() {
   const a = document.activeElement;
   if (a && main().contains(a) && a.matches("input, select, textarea")) return true;
-  return !!main().querySelector("details[open], tr.diff-row, .rules, [data-more]");
+  // The filters (filterBox) are open on a desktop always: not busy.
+  return !!main().querySelector("details[open]:not(.filters), tr.diff-row, .rules, [data-more]");
 }
 
 setInterval(async () => {

@@ -1395,7 +1395,7 @@ function ingressTable(rules) {
       },
       {
         key: "problem",
-        label: "",
+        label: "Problem",
         value: (r) => r.problem || "",
         cell: (r) => el("td", { class: r.problem ? "level-WARN" : "" }, r.problem || ""),
       },
