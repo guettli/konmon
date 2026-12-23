@@ -131,7 +131,8 @@ jobs:
 
   e2e:
     # deploy/ on a kind cluster with the image of this commit: konmon check
-    # and the running konmon must report a broken Deployment.
+    # and the running konmon must report a broken Deployment, and an
+    # expiring private CA must reach Alertmanager.
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
