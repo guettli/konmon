@@ -61,13 +61,27 @@ async function refreshSummary() {
         `${s.levels[l]} ${l}`,
       ),
     );
+    // The counts stay whole; the rest is cut with … on a narrow screen,
+    // the whole of it in the tooltip then.
+    const rest = el(
+      "span",
+      {
+        class: "summary-rest",
+        onmouseenter: (e) => {
+          const r = e.currentTarget;
+          r.title = r.scrollWidth > r.clientWidth ? r.textContent.replace(/^ · /, "") : "";
+        },
+      },
+      ` · ${s.objects} objects of ${s.types} types`,
+      s.lastSeen ? ` · last evaluation ${ago(s.lastSeen, s.now)}` : "",
+      // The file name only: the header stays short; the path in the tooltip.
+      el("span", { title: `${s.db}\nkonmon ${s.version}` }, ` · ${s.db.split(/[\\/]/).pop()}`),
+    );
     document
       .getElementById("summary")
       .replaceChildren(
         el("span", { class: "badges" }, levels.length ? levels : el("span", {}, "no open findings")),
-        ` · ${s.objects} objects of ${s.types} types`,
-        s.lastSeen ? ` · last evaluation ${ago(s.lastSeen, s.now)}` : "",
-        el("span", { title: s.version }, ` · ${s.db}`),
+        rest,
       );
   } catch (e) {
     document.getElementById("summary").replaceChildren(el("span", { class: "error" }, e.message));

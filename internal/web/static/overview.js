@@ -167,6 +167,17 @@ async function viewOverview() {
           "table",
           { class: "compact" },
           el(
+            "thead",
+            {},
+            el(
+              "tr",
+              {},
+              el("th", {}, "Node"),
+              el("th", { title: "CPU requested of allocatable" }, "CPU"),
+              el("th", { title: "Memory requested of allocatable" }, "Memory"),
+            ),
+          ),
+          el(
             "tbody",
             {},
             o.nodes
@@ -177,9 +188,9 @@ async function viewOverview() {
                 el(
                   "tr",
                   {},
-                  el("td", {}, objectLink(n.uid, n.name)),
-                  shareCell(n.requestedCpu, n.allocatableCpu, cores),
-                  shareCell(n.requestedMemory, n.allocatableMemory, bytes),
+                  el("td", { class: "nowrap" }, objectLink(n.uid, n.name)),
+                  shareCell(n.requestedCpu, n.allocatableCpu, cores, true),
+                  shareCell(n.requestedMemory, n.allocatableMemory, bytes, true),
                 ),
               ),
           ),
