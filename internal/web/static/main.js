@@ -61,16 +61,20 @@ async function refreshSummary() {
         `${s.levels[l]} ${l}`,
       ),
     );
-    document
-      .getElementById("summary")
-      .replaceChildren(
-        el("span", { class: "badges" }, levels.length ? levels : el("span", {}, "no open findings")),
-        ` · ${s.objects} objects of ${s.types} types`,
-        s.lastSeen ? ` · last evaluation ${ago(s.lastSeen, s.now)}` : "",
-        el("span", { title: s.version }, ` · ${s.db}`),
-      );
+    const summary = document.getElementById("summary");
+    summary.replaceChildren(
+      el("span", { class: "badges" }, levels.length ? levels : el("span", {}, "no open findings")),
+      ` · ${s.objects} objects of ${s.types} types`,
+      s.lastSeen ? ` · last evaluation ${ago(s.lastSeen, s.now)}` : "",
+      // The file name only: the header stays short; the path in the tooltip.
+      el("span", { title: `${s.db}\nkonmon ${s.version}` }, ` · ${s.db.split("/").pop()}`),
+    );
+    // Cut with … on a narrow screen: the whole line in the tooltip.
+    summary.title = summary.textContent;
   } catch (e) {
-    document.getElementById("summary").replaceChildren(el("span", { class: "error" }, e.message));
+    const summary = document.getElementById("summary");
+    summary.replaceChildren(el("span", { class: "error" }, e.message));
+    summary.title = e.message;
   }
 }
 

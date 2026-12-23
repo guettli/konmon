@@ -1,11 +1,14 @@
 "use strict";
 
 // shareCell is a meter of used against total, with the numbers.
-function shareCell(used, total, f) {
+// shareCell is a meter of used of total with the numbers; short: the
+// percentage only, the numbers in the tooltip (the Overview card is narrow).
+function shareCell(used, total, f, short = false) {
   const pct = total ? Math.round((100 * used) / total) : 0;
+  const numbers = `${f(used)} / ${f(total)} (${pct}%)`;
   return el(
     "td",
-    { class: "nowrap" + (pct >= 90 ? " level-WARN" : "") },
+    { class: "nowrap" + (pct >= 90 ? " level-WARN" : ""), title: short ? numbers : null },
     el("meter", {
       min: "0",
       max: String(total || 1),
@@ -13,7 +16,7 @@ function shareCell(used, total, f) {
       optimum: "0",
       value: String(used),
     }),
-    ` ${f(used)} / ${f(total)} (${pct}%)`,
+    short ? ` ${pct}%` : ` ${numbers}`,
   );
 }
 
