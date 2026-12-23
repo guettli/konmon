@@ -89,7 +89,11 @@ async function viewNodes(params) {
         cell: (n) =>
           el(
             "td",
-            { title: n.reboots.length ? `${n.reboots.length} reboots seen by konmon` : "none seen by konmon run" },
+            {
+              title:
+                (n.lastReboot ? `${n.lastReboot}\n` : "") +
+                (n.reboots.length ? `${n.reboots.length} reboots seen by konmon` : "none seen by konmon run"),
+            },
             n.lastReboot ? ago(n.lastReboot) : "",
           ),
       },

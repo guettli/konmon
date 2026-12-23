@@ -42,35 +42,32 @@ async function viewResources(params) {
     const update = (u) => setParams(u, render);
     // Per namespace, for all Pods: requested, used and freed, each only
     // over containers which run all the time (no Jobs, no init containers)
-    // and have a request of that resource.
+    // and have a request of that resource. A sum stays undefined (an empty
+    // cell, sorted last) without such a container, freed without one which
+    // has a suggestion (less than minHours of data): unknown is not 0.
+    const plus = (a, b) => (a === undefined ? 0 : a) + b;
     const byNs = new Map();
     for (const c of all) {
-      const n = byNs.get(c.namespace) || {
-        namespace: c.namespace,
-        containers: 0,
-        cpuReq: 0,
-        cpuUse: 0,
-        memReq: 0,
-        memUse: 0,
-        cpuSave: 0,
-        memSave: 0,
-        noRequest: 0,
-      };
+      const n = byNs.get(c.namespace) || { namespace: c.namespace, containers: 0, noRequest: 0 };
       n.containers++;
       if (c.cpuRequestCores < 0 || c.memoryRequestBytes < 0) n.noRequest++;
       byNs.set(c.namespace, n);
       if (c.batch || c.init) continue;
       if (c.cpuRequestCores >= 0) {
-        n.cpuReq += c.cpuRequestCores * c.replicas;
-        n.cpuUse += c.cpuPercentile * c.replicas;
-        n.cpuSave += c.cpuSave || 0;
+        n.cpuReq = plus(n.cpuReq, c.cpuRequestCores * c.replicas);
+        n.cpuUse = plus(n.cpuUse, c.cpuPercentile * c.replicas);
+        if (c.cpuSave !== undefined) n.cpuSave = plus(n.cpuSave, c.cpuSave);
       }
       if (c.memoryRequestBytes >= 0) {
-        n.memReq += c.memoryRequestBytes * c.replicas;
-        n.memUse += c.memoryPeak * c.replicas;
-        n.memSave += c.memSave || 0;
+        n.memReq = plus(n.memReq, c.memoryRequestBytes * c.replicas);
+        n.memUse = plus(n.memUse, c.memoryPeak * c.replicas);
+        if (c.memSave !== undefined) n.memSave = plus(n.memSave, c.memSave);
       }
     }
+    // unknown: the tooltip of an empty sum.
+    const noRequest = "no container which runs all the time has a request";
+    const noSuggestion = `no suggestion yet: no container with a request has ${minHours}h of data`;
+    const unknown = (v, why, title) => (v === undefined ? why : title);
     const signed = (v, f) => (v === undefined ? "" : v < 0 ? "+" + f(-v) : f(v));
     const nsColumns = [
       {
@@ -96,31 +93,45 @@ async function viewResources(params) {
       },
       { key: "containers", label: "Containers", value: (n) => n.containers },
       { key: "noRequest", label: "Without request", value: (n) => n.noRequest },
-      { key: "cpuReq", label: "CPU requested", value: (n) => n.cpuReq, cell: (n) => el("td", {}, cores(n.cpuReq)) },
+      {
+        key: "cpuReq",
+        label: "CPU requested",
+        value: (n) => n.cpuReq,
+        cell: (n) => el("td", { title: unknown(n.cpuReq, noRequest) }, cores(n.cpuReq)),
+      },
       {
         key: "cpuUse",
         label: "CPU used",
         value: (n) => n.cpuUse,
-        cell: (n) => el("td", { title: "Sum of the per-Pod p95 × Pods" }, cores(n.cpuUse)),
+        cell: (n) =>
+          el("td", { title: unknown(n.cpuUse, noRequest, "Sum of the per-Pod p95 × Pods") }, cores(n.cpuUse)),
       },
       {
         key: "cpuSave",
         label: "CPU freed",
         value: (n) => n.cpuSave,
-        cell: (n) => el("td", { title: "+ means more is needed" }, signed(n.cpuSave, cores)),
+        cell: (n) =>
+          el("td", { title: unknown(n.cpuSave, noSuggestion, "+ means more is needed") }, signed(n.cpuSave, cores)),
       },
-      { key: "memReq", label: "Memory requested", value: (n) => n.memReq, cell: (n) => el("td", {}, bytes(n.memReq)) },
+      {
+        key: "memReq",
+        label: "Memory requested",
+        value: (n) => n.memReq,
+        cell: (n) => el("td", { title: unknown(n.memReq, noRequest) }, bytes(n.memReq)),
+      },
       {
         key: "memUse",
         label: "Memory used",
         value: (n) => n.memUse,
-        cell: (n) => el("td", { title: "Sum of the per-Pod peaks × Pods" }, bytes(n.memUse)),
+        cell: (n) =>
+          el("td", { title: unknown(n.memUse, noRequest, "Sum of the per-Pod peaks × Pods") }, bytes(n.memUse)),
       },
       {
         key: "memSave",
         label: "Memory freed",
         value: (n) => n.memSave,
-        cell: (n) => el("td", { title: "+ means more is needed" }, signed(n.memSave, bytes)),
+        cell: (n) =>
+          el("td", { title: unknown(n.memSave, noSuggestion, "+ means more is needed") }, signed(n.memSave, bytes)),
       },
     ];
     const rows = all.filter(

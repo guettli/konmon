@@ -217,7 +217,11 @@ async function viewOverview() {
               "li",
               {},
               objectLink(v.uid, `${v.namespace}/${v.pvc}`),
-              el("span", { class: "muted" }, ` ${lowestFree(v)}${v.fullAt ? ", full " + ago(v.fullAt, o.now) : ""}`),
+              el(
+                "span",
+                { class: "muted", title: v.fullAt || null },
+                ` ${lowestFree(v)}${v.fullAt ? ", full " + ago(v.fullAt, o.now) : ""}`,
+              ),
             ),
           ),
         ),
