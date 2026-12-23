@@ -16,6 +16,7 @@ async function viewChanges(params) {
   let data = await api("/api/changes?" + qs);
   if (token !== routing) return;
   const rows = [...data.changes];
+  const headers = ["Time", "Resource", "Namespace", "Name", "Changed fields", ""];
   const body = el("tbody", {});
   const more = el("div", {});
   const count = el("p", { class: "count" });
@@ -72,6 +73,8 @@ async function viewChanges(params) {
               ),
         ),
       );
+      // On a phone each row is a card, each cell under its column's name.
+      [...tr.children].forEach((td, i) => headers[i] && (td.dataset.label = headers[i]));
       body.append(tr);
     }
   };
@@ -116,66 +119,69 @@ async function viewChanges(params) {
   renderMore();
   show(
     el("div", { class: "title-row" }, el("h1", {}, "Changes"), stableLink(params, "24h")),
-    el(
-      "div",
-      { class: "controls" },
-      timeWindow(get, refetch, since, [
-        ["1h", "hour"],
-        ["6h", "6 hours"],
-        ["24h", "day"],
-        ["168h", "7 days"],
-        ["720h", "30 days"],
-      ]),
+    filterBox(
       el(
-        "label",
-        {},
-        "Resource",
-        select(
-          "resource",
-          get("resource"),
-          [["", "all"], ...types.filter((t) => t.objects > 0).map((t) => [t.resource, t.resource])],
-          (v) => refetch({ resource: v }),
+        "div",
+        { class: "controls" },
+        timeWindow(get, refetch, since, [
+          ["1h", "hour"],
+          ["6h", "6 hours"],
+          ["24h", "day"],
+          ["168h", "7 days"],
+          ["720h", "30 days"],
+        ]),
+        el(
+          "label",
+          {},
+          "Resource",
+          select(
+            "resource",
+            get("resource"),
+            [["", "all"], ...types.filter((t) => t.objects > 0).map((t) => [t.resource, t.resource])],
+            (v) => refetch({ resource: v }),
+          ),
+        ),
+        el(
+          "label",
+          {},
+          "Namespace",
+          namespaceInput(get("namespace"), (v) => refetch({ namespace: v })),
+        ),
+        searchBox(get("q"), "Search name, namespace, kind", (v) => refetch({ q: v })),
+        get("namespace")
+          ? el(
+              "label",
+              { title: "Also changes of cluster-scoped objects: Nodes, CRDs, ClusterRoles, webhooks" },
+              el("input", {
+                type: "checkbox",
+                checked: get("cluster") === "1",
+                onchange: (e) => refetch({ cluster: e.target.checked }),
+              }),
+              "cluster-scoped",
+            )
+          : null,
+        el(
+          "label",
+          { title: "Changes of status only, e.g. heartbeats and timestamps" },
+          el("input", {
+            type: "checkbox",
+            checked: get("status") === "1",
+            onchange: (e) => refetch({ status: e.target.checked }),
+          }),
+          "status-only changes",
+        ),
+        el(
+          "label",
+          { title: "The first revision konmon stored of an object: not a change" },
+          el("input", {
+            type: "checkbox",
+            checked: get("first") === "1",
+            onchange: (e) => refetch({ first: e.target.checked }),
+          }),
+          "first revisions",
         ),
       ),
-      el(
-        "label",
-        {},
-        "Namespace",
-        namespaceInput(get("namespace"), (v) => refetch({ namespace: v })),
-      ),
-      searchBox(get("q"), "Search name, namespace, kind", (v) => refetch({ q: v })),
-      get("namespace")
-        ? el(
-            "label",
-            { title: "Also changes of cluster-scoped objects: Nodes, CRDs, ClusterRoles, webhooks" },
-            el("input", {
-              type: "checkbox",
-              checked: get("cluster") === "1",
-              onchange: (e) => refetch({ cluster: e.target.checked }),
-            }),
-            "cluster-scoped",
-          )
-        : null,
-      el(
-        "label",
-        { title: "Changes of status only, e.g. heartbeats and timestamps" },
-        el("input", {
-          type: "checkbox",
-          checked: get("status") === "1",
-          onchange: (e) => refetch({ status: e.target.checked }),
-        }),
-        "status-only changes",
-      ),
-      el(
-        "label",
-        { title: "The first revision konmon stored of an object: not a change" },
-        el("input", {
-          type: "checkbox",
-          checked: get("first") === "1",
-          onchange: (e) => refetch({ first: e.target.checked }),
-        }),
-        "first revisions",
-      ),
+      activeFilters(params),
     ),
     count,
     el(
@@ -183,14 +189,14 @@ async function viewChanges(params) {
       { class: "table-wrap" },
       el(
         "table",
-        {},
+        { class: "cards-narrow" },
         el(
           "thead",
           {},
           el(
             "tr",
             {},
-            ["Time", "Resource", "Namespace", "Name", "Changed fields", ""].map((h) => el("th", { class: "plain" }, h)),
+            headers.map((h) => el("th", { class: "plain" }, h)),
           ),
         ),
         body,
