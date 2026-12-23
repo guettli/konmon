@@ -77,8 +77,10 @@ function ago(t, now) {
   else if (abs < 3600) v = `${Math.floor(abs / 60)}m`;
   else if (abs < 86400)
     v = `${Math.floor(abs / 3600)}h${Math.floor((abs % 3600) / 60) ? Math.floor((abs % 3600) / 60) + "m" : ""}`;
-  else
+  // Like kubectl: from 8 days on the hours are noise.
+  else if (abs < 8 * 86400)
     v = `${Math.floor(abs / 86400)}d${Math.floor((abs % 86400) / 3600) ? Math.floor((abs % 86400) / 3600) + "h" : ""}`;
+  else v = `${Math.floor(abs / 86400)}d`;
   return s >= 0 ? `${v} ago` : `in ${v}`;
 }
 

@@ -387,7 +387,9 @@ function workloadPods(o) {
                       "td",
                       {},
                       x.lastTermination || "",
-                      x.lastTerminatedAt ? el("div", { class: "muted" }, ago(x.lastTerminatedAt)) : null,
+                      x.lastTerminatedAt
+                        ? el("div", { class: "muted", title: x.lastTerminatedAt }, ago(x.lastTerminatedAt))
+                        : null,
                     ),
                 },
                 { key: "node", label: "Node", value: (x) => x.node || "" },
@@ -731,7 +733,12 @@ async function viewObject(args, params) {
       );
       fill(
         revBox,
-        el("h2", {}, `Revision ${r.resourceVersion}`, el("span", { class: "muted" }, ` observed ${ago(r.observedAt)}`)),
+        el(
+          "h2",
+          {},
+          `Revision ${r.resourceVersion}`,
+          el("span", { class: "muted", title: r.observedAt }, ` observed ${ago(r.observedAt)}`),
+        ),
         el("div", { class: "controls" }, el("label", {}, "Compared with", compare)),
         r.diff
           ? diffPre(r.diff)
@@ -774,7 +781,7 @@ async function viewObject(args, params) {
               "h2",
               {},
               `As of ${new Date(v).toLocaleString()}: revision ${r.resourceVersion}`,
-              el("span", { class: "muted" }, ` observed ${ago(r.observedAt)}`),
+              el("span", { class: "muted", title: r.observedAt }, ` observed ${ago(r.observedAt)}`),
             ),
             el(
               "h3",
