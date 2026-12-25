@@ -1,6 +1,8 @@
 # markdownlint of the check docs (checks/*.md) and their generated pages
-# (docs/checks/*.md): mise run lint-docs.
+# (docs/checks/*.md): mise run markdown.
 config:
+  # prettier formats them (mise run fmt): no rules which disagree with it.
+  extends: markdownlint/style/prettier
   # One paragraph per line: no hard wraps.
   MD013: false
   # A check doc starts with front matter and text: its page gets the title.

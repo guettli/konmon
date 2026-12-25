@@ -92,4 +92,6 @@ depends = ["node_modules"]
 run = [
   "$GO_TOOL golangci-lint fmt",
   "npx --no-install prettier --write 'checks/*.ts' 'checks/*.md' 'examples/*.ts' 'internal/web/static/*.{js,css,html}'",
+  # The pages in docs/checks/ are made from checks/*.md.
+  "go run ./internal/docgen",
 ]

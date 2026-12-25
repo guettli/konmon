@@ -32,7 +32,7 @@ func TestDuration(t *testing.T) {
 }
 
 func TestText(t *testing.T) {
-	if got, want := text("prtb-owner-<name> *a_b* `c`"), "prtb-owner-\\<name\\> \\*a\\_b\\* \\`c\\`"; got != want {
+	if got, want := text("prtb-owner-<name> *a_b* `c` a\\*b [x](y) &amp;"), `prtb-owner-\<name\> \*a\_b\* `+"\\`c\\`"+` a\\\*b \[x](y) \&amp;`; got != want {
 		t.Errorf("got %s, want %s", got, want)
 	}
 }

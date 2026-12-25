@@ -188,7 +188,7 @@ func examples(b *bytes.Buffer, tf *checks.TestFile, base, src string) {
 
 // text escapes what Markdown would read as HTML or emphasis in plain text,
 // such as the name of a test case.
-var text = strings.NewReplacer(`\\`, `\\\\`, "<", `\<`, ">", `\>`, "*", `\*`, "_", `\_`, "`", "\\`").Replace
+var text = strings.NewReplacer(`\`, `\\`,"<", `\<`, ">", `\>`, "*", `\*`, "_", `\_`, "`", "\\`", "[", `\[`, "&", `\&`).Replace
 
 // cell escapes the pipes of a table cell.
 func cell(s string) string { return strings.ReplaceAll(s, "|", `\|`) }
