@@ -52,7 +52,7 @@ fi
 '''
 
 [tasks.docs]
-description = "Generate docs/cli and the table of core checks in docs/checks.md"
+description = "Generate docs/cli, the table of core checks in docs/checks.md and their pages in docs/checks/"
 run = "go run ./internal/docgen"
 
 [tasks.e2e]

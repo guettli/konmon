@@ -180,7 +180,8 @@ type TestResult struct {
 	Err   error
 }
 
-var defaultTestNow = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+// DefaultTestNow is the clock of a test case without now.
+var DefaultTestNow = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
 // Tested reports whether RunTests applies to a test file: its check is not
 // turned off by a flag and, for a test of a core check, not replaced by a
@@ -274,7 +275,7 @@ func (e *Engine) runCase(def *Definition, tc *TestCase) error {
 			Reason: h.Reason, Message: h.Message, LastTransitionTime: h.LastTransitionTime,
 		})
 	}
-	now := defaultTestNow
+	now := DefaultTestNow
 	if tc.Now != nil {
 		now = *tc.Now
 	}

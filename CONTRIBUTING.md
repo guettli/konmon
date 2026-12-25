@@ -12,7 +12,7 @@ prek install         # optional: the git hooks of prek.toml (secrets)
 mise run check       # the same as CI: tests, release builds, golangci-lint, actionlint,
                      # govulncheck, shellcheck, generated docs, tsc and prettier
 mise run fmt         # format Go, TypeScript and the web UI (internal/web/static)
-mise run docs        # regenerate docs/cli and the table of core checks in docs/checks.md
+mise run docs        # regenerate docs/cli, the table of core checks in docs/checks.md and their pages in docs/checks/
 mise run e2e         # deploy/ on a kind cluster (needs kind and docker)
 mise tasks           # all tasks
 ```
@@ -30,7 +30,7 @@ Layout:
 | `internal/watch/` | discovery and informers |
 | `internal/alertmanager/` | the Alertmanager client |
 | `deploy/` | manifests, tested by `hack/e2e.sh` |
-| `docs/` | documentation; `docs/cli` and the checks table are generated |
+| `docs/` | documentation; `docs/cli`, `docs/checks/` and the checks table are generated |
 
 ## A new core check
 

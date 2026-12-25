@@ -1,5 +1,6 @@
 // Command docgen writes the generated parts of the documentation: the CLI
-// reference (docs/cli) and the table of core checks in docs/checks.md. CI
+// reference (docs/cli), the table of core checks in docs/checks.md and a
+// page per core check (docs/checks). CI
 // fails if the committed docs differ: run `mise run docs` after a change.
 package main
 
@@ -28,7 +29,15 @@ func run() error {
 	if err := cliReference("docs/cli"); err != nil {
 		return err
 	}
-	return checksTable("docs/checks.md")
+	core := checks.CoreFiles()
+	engine, err := checks.Load(core.Sources, nil, checks.Options{})
+	if err != nil {
+		return err
+	}
+	if err := checkPages("docs/checks", engine.AllChecks(), core); err != nil {
+		return err
+	}
+	return checksTable("docs/checks.md", engine.AllChecks())
 }
 
 func cliReference(dir string) error {
@@ -54,30 +63,23 @@ const (
 )
 
 // checksTable replaces the table between the markers in path.
-func checksTable(path string) error {
-	core := checks.CoreFiles()
-	engine, err := checks.Load(core.Sources, nil, checks.Options{})
-	if err != nil {
-		return err
-	}
+func checksTable(path string, defs []*checks.Definition) error {
 	var b bytes.Buffer
 	b.WriteString(beginMarker + "\n\n")
 	b.WriteString("| Check | Severity | Default | Reports | Parameters (`--check-param`) | From |\n|---|---|---|---|---|---|\n")
 	for _, severity := range []string{checks.SeverityCritical, checks.SeverityWarning, checks.SeverityInfo} {
-		for _, d := range engine.AllChecks() {
+		for _, d := range defs {
 			if d.Severity != severity {
 				continue
 			}
-			file := strings.TrimPrefix(d.Path, "core/")
-			doc := strings.TrimSuffix(file, filepath.Ext(file)) + ".md"
 			reports := strings.ReplaceAll(d.Doc.Summary, "|", `\|`)
 			from := strings.Join(d.Doc.From, ", ")
 			def := "on"
 			if !d.EnabledByDefault {
 				def = "off"
 			}
-			fmt.Fprintf(&b, "| [`%s`](../checks/%s) | %s | %s | %s | %s | %s |\n",
-				d.Name, doc, d.Severity, def, reports, params(d.Params), from)
+			fmt.Fprintf(&b, "| [`%s`](checks/%s.md) | %s | %s | %s | %s | %s |\n",
+				d.Name, d.Name, d.Severity, def, reports, params(d.Params), from)
 		}
 	}
 	b.WriteString("\n" + endMarker)
