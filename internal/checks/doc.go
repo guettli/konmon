@@ -1,0 +1,153 @@
+package checks
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+
+	"sigs.k8s.io/yaml"
+)
+
+// Doc is the documentation of a check: NAME.md next to NAME.ts.
+//
+//	---
+//	summary: Pods which ...
+//	from: [k8sgpt]
+//	---
+//
+//	Why it matters, in Markdown.
+//
+//	## Parameters
+//
+//	- `olderThanSeconds`: report a request when it waits longer than this.
+//
+// The values (severity, parameter defaults) stay in the check: the doc only
+// explains them, so the two cannot disagree.
+type Doc struct {
+	// Summary is one sentence without the final period: what the check
+	// reports ("Pods which ...").
+	Summary string
+	// From are the projects the check was ported from.
+	From []string
+	// Body is the Markdown after the front matter.
+	Body string
+	// Params explains the parameters, by name.
+	Params map[string]string
+}
+
+type docFrontMatter struct {
+	Summary string   `json:"summary"`
+	From    []string `json:"from"`
+}
+
+const frontMatterDelim = "---"
+
+// paramsHeading starts the section which explains the parameters.
+const paramsHeading = "## Parameters"
+
+// paramItem is one parameter in the parameters section: "- `name`: text".
+var paramItem = regexp.MustCompile("^- `([^`]+)`: (.+)$")
+
+// ParseDoc parses NAME.md of a check.
+func ParseDoc(data []byte) (*Doc, error) {
+	text := strings.ReplaceAll(string(data), "\r\n", "\n")
+	rest, ok := strings.CutPrefix(text, frontMatterDelim+"\n")
+	if !ok {
+		return nil, errors.New("no front matter: the file must start with ---")
+	}
+	fm, body, ok := strings.Cut("\n"+rest, "\n"+frontMatterDelim+"\n")
+	if !ok {
+		return nil, errors.New("front matter is not closed with ---")
+	}
+	var meta docFrontMatter
+	if err := yaml.UnmarshalStrict([]byte(fm), &meta); err != nil {
+		return nil, fmt.Errorf("front matter: %w", err)
+	}
+	meta.Summary = strings.TrimSpace(meta.Summary)
+	switch {
+	case meta.Summary == "":
+		return nil, errors.New("front matter: summary is missing")
+	case strings.Contains(meta.Summary, "\n"):
+		return nil, errors.New("front matter: summary must be one line")
+	case strings.HasSuffix(meta.Summary, "."):
+		return nil, errors.New("front matter: summary must not end with a period")
+	}
+	d := &Doc{Summary: meta.Summary, From: meta.From, Body: strings.TrimSpace(body), Params: map[string]string{}}
+	if err := d.parseParams(); err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
+// parseParams reads the parameters section: a list of "- `name`: text",
+// an item may continue on indented lines.
+func (d *Doc) parseParams() error {
+	lines := strings.Split(d.Body, "\n")
+	start := slices.Index(lines, paramsHeading)
+	if start < 0 {
+		return nil
+	}
+	if slices.Contains(lines[start+1:], paramsHeading) {
+		return errors.New("more than one " + paramsHeading + " section")
+	}
+	var last string
+	for _, line := range lines[start+1:] {
+		switch {
+		case strings.HasPrefix(line, "#"):
+			return d.paramsFound()
+		case strings.TrimSpace(line) == "":
+			last = ""
+		case strings.HasPrefix(line, "- "):
+			m := paramItem.FindStringSubmatch(line)
+			if m == nil {
+				return fmt.Errorf("%s: %q is not \"- `name`: text\"", paramsHeading, line)
+			}
+			if _, dup := d.Params[m[1]]; dup {
+				return fmt.Errorf("%s: parameter %s is explained twice", paramsHeading, m[1])
+			}
+			last, d.Params[m[1]] = m[1], m[2]
+		case strings.HasPrefix(line, "  ") && last != "":
+			d.Params[last] += " " + strings.TrimSpace(line)
+		default:
+			return fmt.Errorf("%s: unexpected line %q: only a list of \"- `name`: text\"", paramsHeading, line)
+		}
+	}
+	return d.paramsFound()
+}
+
+func (d *Doc) paramsFound() error {
+	if len(d.Params) == 0 {
+		return errors.New(paramsHeading + " section without parameters")
+	}
+	return nil
+}
+
+// checkParams reports parameters of the check which the doc does not
+// explain, and the other way round.
+func (d *Doc) checkParams(params map[string]any) error {
+	var missing, unknown []string
+	for name := range params {
+		if _, ok := d.Params[name]; !ok {
+			missing = append(missing, name)
+		}
+	}
+	for name := range d.Params {
+		if _, ok := params[name]; !ok {
+			unknown = append(unknown, name)
+		}
+	}
+	slices.Sort(missing)
+	slices.Sort(unknown)
+	var errs []error
+	if len(missing) > 0 {
+		errs = append(errs, fmt.Errorf("parameters not explained in %s: %s", paramsHeading, strings.Join(missing, ", ")))
+	}
+	if len(unknown) > 0 {
+		errs = append(errs, fmt.Errorf("%s explains parameters the check does not have: %s (have: %s)", paramsHeading,
+			strings.Join(unknown, ", "), strings.Join(slices.Sorted(maps.Keys(params)), ", ")))
+	}
+	return errors.Join(errs...)
+}

@@ -15,6 +15,8 @@ type Source struct {
 	// Path is used for error messages and decides the loader: .ts or .js.
 	Path string
 	Code string
+	// Doc is NAME.md next to the check file, empty if there is none.
+	Doc string
 }
 
 const globalName = "__konmonCheck"

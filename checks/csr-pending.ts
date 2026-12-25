@@ -1,21 +1,6 @@
-// Reports CertificateSigningRequests which wait too long: not approved
-// (nor denied) yet, or approved but without a certificate.
-//
-// Not approved: a kubelet serving certificate (signer
-// kubernetes.io/kubelet-serving) is not approved by the controller
-// manager; without an approver (e.g. kubelet-csr-approver) `kubectl logs`
-// and metrics-server fail with TLS errors. A node which joins and lacks
-// RBAC for certificatesigningrequests/nodeclient waits for its client
-// certificate. A request for kubernetes.io/kube-apiserver-client waits for
-// a person. The kubelet makes a new request every 15 minutes while it
-// waits, so only the oldest waiting request of a signer and requester is
-// reported: one finding, not one per request.
-//
-// Approved without a certificate: no controller signs for the signer.
-//
-// The controller manager deletes waiting requests after 24h and approved
-// ones after 1h. A Failed or Denied condition is reported by the conditions
-// check.
+// Documented in csr-pending.md. The kubelet makes a new request every 15
+// minutes while it waits: only the oldest waiting request of a signer and
+// requester is reported.
 import { defineCheck, parseTime, KubeObject } from "konmon";
 
 function condition(csr: KubeObject, type: string): any {
@@ -42,8 +27,6 @@ export default defineCheck({
   name: "csr-pending",
   match: { resources: ["certificatesigningrequests.certificates.k8s.io"] },
   params: {
-    // Report a request when it waits for longer than this. 0 disables
-    // the check.
     olderThanSeconds: 300,
   },
   check(csr, ctx) {
