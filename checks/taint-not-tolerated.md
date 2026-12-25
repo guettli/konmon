@@ -5,11 +5,11 @@ from: [Popeye]
 
 A taint which no Pod tolerates keeps workloads off the Node: it runs only the agents which tolerate everything, and its capacity is wasted. Usually someone tainted the Node for maintenance and forgot to remove the taint, or the workload the Node was reserved for was removed.
 
-Finished Pods count too: between two runs of a CronJob, only its finished Pods show that the taint is still used.
-
 Only tolerations of a key count. A wildcard toleration (no key, operator `Exists`; also one per effect, as many DaemonSets have) tolerates every taint and says nothing about whether this one is still wanted.
 
 `PreferNoSchedule` taints are not reported. Neither are taints which Kubernetes, Cluster API, cluster autoscalers (also Karpenter) or agents (Cilium) set by themselves, nor the control-plane taint.
+
+Finished Pods count only if a Job controls them: Failed (often Evicted) Pods of a removed workload stay until the Pod garbage collector deletes them, and would hide the leftover taint. The Pod templates of CronJobs count too, so a Node reserved for a CronJob is not reported between two runs.
 
 The check is off by default: a taint which reserves a Node for a workload that is not running right now is legitimate. Enable it with `--enable-check taint-not-tolerated`.
 
