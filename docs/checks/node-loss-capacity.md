@@ -10,8 +10,8 @@ Reports Nodes whose loss (a drain, an upgrade, a failure) leaves Pods unschedule
 | Default | on (`--disable-check node-loss-capacity` turns it off) |
 | Runs on | `nodes` |
 | Reads | `pods`, `persistentvolumeclaims`, `persistentvolumes`, `namespaces`, `nodepools.karpenter.sh` |
-| Fires after | 10m0s (instead of `--for`) |
-| Runs every | 10m0s |
+| Fires after | 10m (instead of `--for`) |
+| Runs every | 10m |
 | Source | [node-loss-capacity.ts](../../checks/node-loss-capacity.ts), [node-loss-capacity.md](../../checks/node-loss-capacity.md), [node-loss-capacity.test.yaml](../../checks/node-loss-capacity.test.yaml) |
 
 A cluster which runs fine today may have no room for the Pods of a Node once that Node is gone: during a node upgrade, a drain, or a failure. Every Node is tried, not only the largest: the worst one to lose is often the one with the most requests, or the only one some Pods may run on. The message names the Pods which fit nowhere and why (all of them in the detail `pods`).
@@ -55,9 +55,10 @@ Change them with `--check-param node-loss-capacity.NAME=VALUE`.
 
 ## Examples
 
-The test cases of [node-loss-capacity.test.yaml](../../checks/node-loss-capacity.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [node-loss-capacity.test.yaml](../../checks/node-loss-capacity.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (12)</summary>
 
 - not enough CPU left on the other Node: `losing this Node (drain, upgrade, failure) leaves 1 Pod unscheduled: app/api-1 (needs 3 CPU, at most 1.5 CPU free on a Node it may run on)`
 - the free CPU is split over two Nodes; Pods are placed one by one: `losing this Node (drain, upgrade, failure) leaves 1 Pod unscheduled: app/big (needs 3 CPU, at most 2 CPU free on a Node it may run on)`
@@ -72,7 +73,10 @@ Reported:
 - with Karpenter anti-affinity per hostname is not reported, per zone it is: `losing this Node (drain, upgrade, failure) leaves 1 Pod unscheduled: db/zk-1 (required Pod anti-affinity rules out every other Node)`
 - with the param node set, also without another Node for workloads: `losing this Node (drain, upgrade, failure) leaves 1 Pod unscheduled: app/web-1 (no other Node matches its nodeSelector, node affinity and tolerations)`
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (9)</summary>
 
 - the Pods fit on the other Node
 - a zonal volume needs a Node in its zone
@@ -83,3 +87,5 @@ Not reported:
 - with Karpenter a lack of CPU is not reported
 - a Node which is not Ready is skipped
 - the param node keeps only that Node
+
+</details>

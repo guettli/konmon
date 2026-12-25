@@ -21,18 +21,24 @@ Turn the feature on: in the Rancher UI under Global Settings, Feature Flags, or 
 
 ## Examples
 
-The test cases of [rancher-token-hashing.test.yaml](../../checks/rancher-token-hashing.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [rancher-token-hashing.test.yaml](../../checks/rancher-token-hashing.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (3)</summary>
 
 - off by default: `token hashing is off: Rancher stores its API tokens in plain text`
 - turned off explicitly: `token hashing is off: Rancher stores its API tokens in plain text`
 - locked off: `token hashing is off: Rancher stores its API tokens in plain text`
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (5)</summary>
 
 - turned on
 - on by default (a newer Rancher)
 - locked on, whatever spec says
 - another feature
 - no status yet
+
+</details>

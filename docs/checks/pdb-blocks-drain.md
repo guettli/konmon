@@ -10,7 +10,7 @@ Reports PodDisruptionBudgets which make `kubectl drain` hang right now: the evic
 | Default | on (`--disable-check pdb-blocks-drain` turns it off) |
 | Runs on | `poddisruptionbudgets.policy` |
 | Reads | `pods` |
-| Fires after | 1s (instead of `--for`) |
+| Fires | at the next evaluation (not after `--for`) |
 | Source | [pdb-blocks-drain.ts](../../checks/pdb-blocks-drain.ts), [pdb-blocks-drain.md](../../checks/pdb-blocks-drain.md), [pdb-blocks-drain.test.yaml](../../checks/pdb-blocks-drain.test.yaml) |
 
 `kubectl drain` evicts the Pods of a node through the eviction API. When a PodDisruptionBudget allows no disruption, the API answers 429 and drain retries until it is stopped.
@@ -44,9 +44,10 @@ Change them with `--check-param pdb-blocks-drain.NAME=VALUE`.
 
 ## Examples
 
-The test cases of [pdb-blocks-drain.test.yaml](../../checks/pdb-blocks-drain.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [pdb-blocks-drain.test.yaml](../../checks/pdb-blocks-drain.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (8)</summary>
 
 - one replica with minAvailable 1 never allows an eviction: `PodDisruptionBudget minAvailable 1 with 1 Pod never allows an eviction: draining node n1 hangs`
 - maxUnavailable 0, matchExpressions: `PodDisruptionBudget maxUnavailable 0 with 3 Pods never allows an eviction: draining nodes n1, n2 hangs`
@@ -57,7 +58,10 @@ Reported:
 - spec not observed yet, even with disruptions allowed: `PodDisruptionBudget is not observed yet (generation 3, observed 2): draining node n1 hangs`
 - node param keeps budgets with a blocking Pod on that node: `PodDisruptionBudget maxUnavailable 0 with 1 Pod never allows an eviction: draining node n1 hangs`
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (7)</summary>
 
 - unready Pods are evicted with AlwaysAllow
 - unready Pods are evicted when the budget is met (IfHealthyBudget)
@@ -66,3 +70,5 @@ Not reported:
 - disruptions allowed
 - no Pods in the namespace
 - a null selector selects no Pods
+
+</details>

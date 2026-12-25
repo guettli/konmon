@@ -22,12 +22,18 @@ Find out why the node was short of resources (the message names the resource), e
 
 ## Examples
 
-The test cases of [pod-evicted.test.yaml](../../checks/pod-evicted.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [pod-evicted.test.yaml](../../checks/pod-evicted.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (1)</summary>
 
 - evicted: `evicted: The node was low on resource: memory.`
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (1)</summary>
 
 - running
+
+</details>

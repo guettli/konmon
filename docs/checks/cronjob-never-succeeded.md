@@ -23,13 +23,19 @@ Find out why the newest Job failed: `kubectl describe job NAME` and the logs of 
 
 ## Examples
 
-The test cases of [cronjob-never-succeeded.test.yaml](../../checks/cronjob-never-succeeded.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [cronjob-never-succeeded.test.yaml](../../checks/cronjob-never-succeeded.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (1)</summary>
 
 - newest job failed: `CronJob has never succeeded; its newest Job backup-2 failed`
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (2)</summary>
 
 - newest job is running again
 - succeeded once
+
+</details>

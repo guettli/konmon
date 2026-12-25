@@ -23,16 +23,22 @@ Use the name of a container port (`ports[].name`) as `targetPort`, or add a port
 
 ## Examples
 
-The test cases of [service-target-port-missing.test.yaml](../../checks/service-target-port-missing.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [service-target-port-missing.test.yaml](../../checks/service-target-port-missing.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (2)</summary>
 
 - named port missing, numeric and matching ports are fine: `Service port dns (53) targets the port dns/UDP, which none of the 2 selected Pods has`
 - plain init containers do not count, unnamed port: `Service port 80 targets the port http/TCP, which none of the 1 selected Pods has`
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (4)</summary>
 
 - no running pods
 - service without selector
 - external name, failed pods, sctp
 - external name
+
+</details>

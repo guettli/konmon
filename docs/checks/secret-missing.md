@@ -29,17 +29,23 @@ Create the Secret, or correct its name in the Pod's workload. If the Pod can run
 
 ## Examples
 
-The test cases of [secret-missing.test.yaml](../../checks/secret-missing.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [secret-missing.test.yaml](../../checks/secret-missing.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (3)</summary>
 
 - missing secrets, optional ones and existing ones are fine: `Secret gone-init does not exist`, `Secret gone-env does not exist`, `Secret gone-tls does not exist`, `Secret gone-proj does not exist`, `image pull Secret regcred does not exist`
 - a secret referenced twice is reported once: `Secret gone does not exist`
 - csi and ephemeral containers: `Secret gone-debug does not exist`, `Secret gone-smb does not exist`
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (4)</summary>
 
 - finished pod
 - secrets cannot be listed
 - terminating and failed pods
 - failed pod
+
+</details>

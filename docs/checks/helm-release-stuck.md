@@ -36,9 +36,10 @@ Change them with `--check-param helm-release-stuck.NAME=VALUE`.
 
 ## Examples
 
-The test cases of [helm-release-stuck.test.yaml](../../checks/helm-release-stuck.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [helm-release-stuck.test.yaml](../../checks/helm-release-stuck.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (10)</summary>
 
 - upgrade interrupted: `Helm release web: revision 3 is pending-upgrade: the upgrade did not finish (helm was interrupted?); further upgrades fail until helm rollback`
 - install interrupted: `Helm release web: revision 1 is pending-install: the install did not finish (helm was interrupted?); helm uninstall it to install it again`
@@ -51,7 +52,10 @@ Reported:
 - the same release name in another namespace does not count: `Helm release web: revision 1 failed`
 - a Flux HelmRelease of another release does not hide it: `Helm release web: revision 3 failed`
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (9)</summary>
 
 - pending, still within the hour
 - a pending revision with a newer one is history
@@ -62,3 +66,5 @@ Not reported:
 - a version label which is not a number
 - not a Helm release
 - pending disabled
+
+</details>

@@ -23,17 +23,23 @@ Set `spec.ingressClassName` to an existing IngressClass (`kubectl get ingresscla
 
 ## Examples
 
-The test cases of [ingress-class-missing.test.yaml](../../checks/ingress-class-missing.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [ingress-class-missing.test.yaml](../../checks/ingress-class-missing.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (2)</summary>
 
 - class missing: `Ingress uses the IngressClass traefik which does not exist`
 - no class, no default: `Ingress names no IngressClass and there is no default IngressClass`
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (5)</summary>
 
 - class exists
 - legacy annotation needs no IngressClass object
 - served, it has a load balancer address
 - no class, default exists
 - GKE built-in class
+
+</details>

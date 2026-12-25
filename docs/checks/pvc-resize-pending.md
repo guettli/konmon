@@ -9,7 +9,7 @@ Reports PersistentVolumeClaims whose resize does not finish: more storage is req
 | Severity | warning |
 | Default | on (`--disable-check pvc-resize-pending` turns it off) |
 | Runs on | `persistentvolumeclaims` |
-| Fires after | 15m0s (instead of `--for`) |
+| Fires after | 15m (instead of `--for`) |
 | Source | [pvc-resize-pending.ts](../../checks/pvc-resize-pending.ts), [pvc-resize-pending.md](../../checks/pvc-resize-pending.md), [pvc-resize-pending.test.yaml](../../checks/pvc-resize-pending.test.yaml) |
 
 After `spec.resources.requests.storage` of a bound claim is raised, the volume is expanded, and `status.capacity.storage` shows the new size. Until then, the application has less space than requested.
@@ -26,18 +26,24 @@ Check that the CSI driver supports expansion and runs its resizer (the `csi-resi
 
 ## Examples
 
-The test cases of [pvc-resize-pending.test.yaml](../../checks/pvc-resize-pending.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [pvc-resize-pending.test.yaml](../../checks/pvc-resize-pending.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (3)</summary>
 
 - requested more, no resize condition: `resize to 20Gi does not finish: the volume has 10Gi, and no resize condition says why (does the CSI driver support expansion?)`
 - a resize state without a condition: `resize to 20Gi does not finish: the volume has 10Gi (ControllerResizeInProgress)`
 - created from a snapshot, smaller than requested: `volume has 10Gi, 20Gi requested: created from VolumeSnapshot nightly, smaller than requested`
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (5)</summary>
 
 - the conditions check reports Resizing
 - infeasible, the conditions check reports ControllerResizeError
 - different units, same size
 - the volume is bigger than requested (rounded up by the provider)
 - not bound yet
+
+</details>

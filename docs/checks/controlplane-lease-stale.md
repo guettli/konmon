@@ -37,15 +37,19 @@ Change them with `--check-param controlplane-lease-stale.NAME=VALUE`.
 
 ## Examples
 
-The test cases of [controlplane-lease-stale.test.yaml](../../checks/controlplane-lease-stale.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [controlplane-lease-stale.test.yaml](../../checks/controlplane-lease-stale.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (3)</summary>
 
 - controller manager and scheduler not renewed: `Lease kube-controller-manager was not renewed (last holder cp1_abc): kube-controller-manager runs in no replica or cannot reach the API server; nothing is reconciled (Pods of Deployments, Jobs and DaemonSets, Node lifecycle, garbage collection)`, `Lease kube-scheduler was not renewed (released): kube-scheduler runs in no replica or cannot reach the API server; new Pods are not scheduled`
 - k3s cloud controller manager: `Lease k3s-cloud-controller-manager was not renewed (last holder n1_x): k3s-cloud-controller-manager runs in no replica or cannot reach the API server; new Nodes are not set up`
 - left behind for days, cloud-controller-manager: `Lease kube-scheduler was not renewed for over 24h (last holder cp1_old): if kube-scheduler was turned off or replaced, delete the Lease; else new Pods are not scheduled`, `Lease cloud-controller-manager was not renewed (released): cloud-controller-manager runs in no replica or cannot reach the API server; new Nodes and LoadBalancer Services are not set up`
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (9)</summary>
 
 - renewed
 - a long lease duration counts
@@ -56,3 +60,5 @@ Not reported:
 - exactly staleSeconds is not stale yet
 - without renewTime and acquireTime, or in deletion
 - only other Leases (the named ones are absent)
+
+</details>

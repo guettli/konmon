@@ -10,7 +10,7 @@ Reports containers whose memory use (working set) stays at a share of their memo
 | Default | on (`--disable-check container-memory-near-limit` turns it off) |
 | Runs on | `pods` |
 | Uses | `container-usage` |
-| Fires after | 15m0s (instead of `--for`) |
+| Fires after | 15m (instead of `--for`) |
 | Ported from | Popeye |
 | Source | [container-memory-near-limit.ts](../../checks/container-memory-near-limit.ts), [container-memory-near-limit.md](../../checks/container-memory-near-limit.md), [container-memory-near-limit.test.yaml](../../checks/container-memory-near-limit.test.yaml) |
 
@@ -34,19 +34,35 @@ Change them with `--check-param container-memory-near-limit.NAME=VALUE`.
 
 ## Examples
 
-The test cases of [container-memory-near-limit.test.yaml](../../checks/container-memory-near-limit.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [container-memory-near-limit.test.yaml](../../checks/container-memory-near-limit.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (3)</summary>
 
 - one container near its limit, one below, one without limit, a sidecar: `container uses 93% of its memory limit (953.7 MiB working set of 1.0 GiB): at the limit it is OOM-killed unless the kernel can reclaim page cache`, `container uses 95% of its memory limit (95.0 MiB working set of 100.0 MiB): at the limit it is OOM-killed unless the kernel can reclaim page cache`
 - threshold as a param, decimal limit: `container uses 50% of its memory limit (476.8 MiB working set of 953.7 MiB): at the limit it is OOM-killed unless the kernel can reclaim page cache`
 - the applied limit of a resize counts, a status without resources does not: `container uses 93% of its memory limit (953.7 MiB working set of 1.0 GiB): at the limit it is OOM-killed unless the kernel can reclaim page cache`, `container uses 93% of its memory limit (953.7 MiB working set of 1.0 GiB): at the limit it is OOM-killed unless the kernel can reclaim page cache`
-- usage while the metrics API failed the last time is still used
-- a container missing from the usage, no creation time
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (4)</summary>
 
 - not measured yet
 - measurement of an earlier pod of the same name
 - without limits the usage is not needed
 - pending and terminating pods
+
+</details>
+
+<details>
+<summary>The check fails (its findings stay as they are) (4)</summary>
+
+- not collected yet: `not collected yet`
+- metrics api fails: `not known`
+- out of date: `out of date`
+- stale beats the guard against an earlier pod: `out of date`
+
+</details>
+
+2 more cases test details of findings.

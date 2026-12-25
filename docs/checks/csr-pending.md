@@ -33,9 +33,10 @@ Change them with `--check-param csr-pending.NAME=VALUE`.
 
 ## Examples
 
-The test cases of [csr-pending.test.yaml](../../checks/csr-pending.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [csr-pending.test.yaml](../../checks/csr-pending.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (6)</summary>
 
 - kubelet serving certificate waits for approval: `not approved (signer kubernetes.io/kubelet-serving)`
 - approved, not signed: `approved, but no certificate (signer example.com/my-signer)`
@@ -44,7 +45,10 @@ Reported:
 - approved without times, since creation: `approved, but no certificate (signer example.com/my-signer)`
 - a shorter threshold: `not approved (signer kubernetes.io/kubelet-serving)`
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (11)</summary>
 
 - new, within 5 minutes
 - approved and issued
@@ -57,3 +61,5 @@ Not reported:
 - in deletion
 - failed without approval is reported by the conditions check
 - without creationTimestamp
+
+</details>

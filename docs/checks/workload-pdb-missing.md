@@ -27,16 +27,22 @@ Add a PodDisruptionBudget which selects the Pods of the workload, e.g. with `max
 
 ## Examples
 
-The test cases of [workload-pdb-missing.test.yaml](../../checks/workload-pdb-missing.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [workload-pdb-missing.test.yaml](../../checks/workload-pdb-missing.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (2)</summary>
 
 - several replicas without budget: `3 replicas, but no PodDisruptionBudget: a node drain may evict them all at once (if they share a node, or several nodes are drained together)`
 - an HPA with minReplicas 2 at 2, and one of another kind: `2 replicas, but no PodDisruptionBudget: a node drain may evict them all at once (if they share a node, or several nodes are drained together)`
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (4)</summary>
 
 - covered by a budget
 - an empty selector covers the whole namespace
 - one replica, the default, and zero
 - an HPA with minReplicas 1 scaled up to 4
+
+</details>

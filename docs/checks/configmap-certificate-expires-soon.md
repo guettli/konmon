@@ -10,7 +10,7 @@ Reports certificates in ConfigMaps which expire soon: CA bundles (kube-root-ca.c
 | Default | on (`--disable-check configmap-certificate-expires-soon` turns it off) |
 | Runs on | `configmaps` |
 | Reads | `namespaces` |
-| Runs every | 10m0s |
+| Runs every | 10m |
 | Source | [configmap-certificate-expires-soon.ts](../../checks/configmap-certificate-expires-soon.ts), [configmap-certificate-expires-soon.md](../../checks/configmap-certificate-expires-soon.md), [configmap-certificate-expires-soon.test.yaml](../../checks/configmap-certificate-expires-soon.test.yaml) |
 
 A client which trusts an expired CA, or a server which presents an expired certificate, fails the TLS handshake. Certificates in ConfigMaps are often copied there once and forgotten.
@@ -45,25 +45,23 @@ Change them with `--check-param configmap-certificate-expires-soon.NAME=VALUE`.
 
 ## Examples
 
-The test cases of [configmap-certificate-expires-soon.test.yaml](../../checks/configmap-certificate-expires-soon.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [configmap-certificate-expires-soon.test.yaml](../../checks/configmap-certificate-expires-soon.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (7)</summary>
 
 - the CA of an application expires in 9 days, in two keys, reported once: `certificate (key ca-bundle.pem) expires 2026-01-10 00:00 UTC: CN=app-ca`
 - expired: `certificate (key ca.crt) expired 2025-12-20 00:00 UTC: CN=old-ca`
 - DER in binaryData, 5 days left: `certificate (key ca.der) expires 2026-01-06 00:00 UTC: CN=der-ca`
-- a single certificate with 5 days left is critical
 - kube-root-ca.crt is reported in kube-system: `certificate (key ca.crt) expires 2026-01-11 00:00 UTC: CN=kubernetes`
-- a copy with other content is reported on its own
-- a copy in a namespace konmon does not look into does not count
-- without access to namespaces, other copies are not known
-- a copy which is being deleted does not report, so this one does
 - PEM in binaryData: `certificate (key ca.pem) expires 2026-01-10 00:00 UTC: CN=app-ca`
 - a private CA mixed into public roots (trust-manager useDefaultCAs) is reported: `certificate (key ca-certificates.crt) expires 2026-01-10 00:00 UTC: CN=app-ca`
 - a long-living root which only a distribution ships does not hide a private CA: `certificate (key ca-certificates.crt) expires 2026-01-10 00:00 UTC: CN=app-ca`
-- a single public root counts like any certificate
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (11)</summary>
 
 - a 10-year cluster CA with a year left is fine
 - a 24h CA renewed on time is fine
@@ -76,3 +74,7 @@ Not reported:
 - thresholds are params
 - being deleted
 - no certificates
+
+</details>
+
+6 more cases test details of findings.

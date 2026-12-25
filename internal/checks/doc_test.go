@@ -211,3 +211,19 @@ export default defineCheck({ name: "csr-pending", match: { resources: ["pods"] }
 		}
 	}
 }
+
+func TestDocText(t *testing.T) {
+	for _, tc := range []struct{ body, text string }{
+		{"Why.\n\n## Fix\n\nDo it.", "Why.\n\n## Fix\n\nDo it."},
+		{"Why.\n\n## Parameters\n\n- `a`: A.", "Why."},
+		{"## Parameters\n\n- `a`: A.\n\n## Fix\n\nDo it.", "## Fix\n\nDo it."},
+	} {
+		d, err := ParseDoc([]byte("---\nsummary: x\n---\n" + tc.body + "\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d.Text != tc.text {
+			t.Errorf("%q: text %q, want %q", tc.body, d.Text, tc.text)
+		}
+	}
+}

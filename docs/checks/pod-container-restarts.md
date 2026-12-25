@@ -34,9 +34,10 @@ Change them with `--check-param pod-container-restarts.NAME=VALUE`.
 
 ## Examples
 
-The test cases of [pod-container-restarts.test.yaml](../../checks/pod-container-restarts.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [pod-container-restarts.test.yaml](../../checks/pod-container-restarts.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (7)</summary>
 
 - crash loop: `container app restarted 7 times, currently CrashLoopBackOff`
 - not ready init container: `container init restarted 5 times, currently not ready`
@@ -46,9 +47,14 @@ Reported:
 - CRI-O after a reboot (ContainerStatusUnknown) is not recognized: `container app restarted 6 times, currently not ready`
 - the closest of several reboots: `container app restarted 6 times, currently not ready (the last restart: the Node rebooted at 2026-12-09 02:31 UTC)`
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (4)</summary>
 
 - below the limit
 - disabled
 - finished Job Pod after retries
 - failed Pod
+
+</details>

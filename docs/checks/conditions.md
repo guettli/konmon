@@ -8,7 +8,7 @@ Reports unhealthy entries of status.conditions; a failed Job of a CronJob (and i
 |---|---|
 | Severity | warning |
 | Default | on (`--disable-check conditions` turns it off) |
-| Runs on | `*`, except `bindings`, `configmaps`, `events`, `limitranges`, `persistentvolumes`, `podtemplates`, `resourcequotas`, `serviceaccounts`, `controllerrevisions.apps`, `cronjobs.batch` |
+| Runs on | all types, except `bindings`, `configmaps`, `events`, `limitranges`, `persistentvolumes`, `podtemplates`, `resourcequotas`, `serviceaccounts`, `controllerrevisions.apps`, `cronjobs.batch` |
 | Reads | `jobs.batch` |
 | Ported from | check-conditions |
 | Source | [conditions.ts](../../checks/conditions.ts), [conditions.md](../../checks/conditions.md), [conditions.test.yaml](../../checks/conditions.test.yaml) |
@@ -43,22 +43,13 @@ Change them with `--check-param conditions.NAME=VALUE`.
 
 ## Examples
 
-The test cases of [conditions.test.yaml](../../checks/conditions.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [conditions.test.yaml](../../checks/conditions.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (14)</summary>
 
 - unavailable deployment with replica detail: `Condition Available=False MinimumReplicasUnavailable: Deployment does not have minimum availability. (available 1/3)`
 - negative polarity node conditions: `Condition DiskPressure=True KubeletHasDiskPressure`
-- unknown condition type is reported when not True
-- merged conditions with the same reason and message
-- failed CronJob run stays while no newer run succeeded
-- failed Job without a CronJob is always reported
-- Ready summary is dropped when another condition says the same
-- starting pod after the grace period
-- hetznerbaremetalhosts read spec.status
-- grace period param 0 disables it
-- the same condition type twice
-- a timestamp without zone is not RFC3339
 - taught polarity wins over the built-in tables: `Condition Synced=True Weird`
 - a taught condition is still reported with its bad status: `Condition Stalled=True Stuck: no progress`
 - a message with a line break is quoted, to stay on one line: `Condition Stalled=True Stuck: "no progress\nsee logs"`
@@ -66,23 +57,16 @@ Reported:
 - taught types are reported with status Unknown, the rule of the resource wins over "*": `Condition Synced=Unknown Pending`
 - rules which are not lists are ignored: `Condition Ready=False X`
 - Longhorn node with multipathd running: `Condition Multipathd=False MultipathdIsRunning: multipathd is running with a known issue`
-- plan which does not validate
 - failed Keycloak realm import: `Condition HasErrors=True: import job failed: 1 error`
 - Keycloak during a rolling update: `Condition RollingUpdate=True: Rolling out deployment update`
 - kstatus Stalled=True is reported, also in a Rancher group: `Condition Stalled=True Stalled: git clone failed`
 - Rancher conditions which are False or Unknown with a message are reported: `Condition Updated=False Error: cluster agent disconnected`, `Condition PreBootstrapped=Unknown: waiting for bootstrap`
-- Rancher driver which failed to activate is reported
-- Rancher NoMemoryPressure=False is pressure
-- Rancher types which are unhealthy when True are reported
-- canceled Rancher operation
-- Unknown polarity outside of Rancher groups is unchanged
-- denied CertificateSigningRequest is reported (csr-pending leaves it to this check)
 - Cilium LB IP pool with a conflict is reported: `Condition cilium.io/PoolConflict=True cidr_overlap: Pool overlaps with CIDR of other-pool`
-- a type konmon does not know is guessed (info, polarity guessed), a known one is not
-- a group with a known type is not guessed
-- a type taught in the config is not guessed
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (25)</summary>
 
 - healthy deployment
 - failed CronJob run is history once a newer run succeeded
@@ -109,3 +93,7 @@ Not reported:
 - Rancher fleet and RBAC steps
 - Rancher drivers which are switched off
 - Cilium LB IP pools carry their counts as Unknown conditions
+
+</details>
+
+20 more cases test details of findings.

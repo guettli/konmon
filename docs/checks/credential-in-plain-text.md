@@ -27,9 +27,10 @@ Move the credential into a Secret and use it from there (`valueFrom.secretKeyRef
 
 ## Examples
 
-The test cases of [credential-in-plain-text.test.yaml](../../checks/credential-in-plain-text.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [credential-in-plain-text.test.yaml](../../checks/credential-in-plain-text.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (5)</summary>
 
 - env literal with a credential name in a CronJob: `container cleanup: env CATTLE_TOKEN holds a credential in plain text (a credential name)`
 - camelCase env, flags in args, URL password, base64 private key: `container init: env dbPassword holds a credential in plain text (a credential name)`, `container db: env KEY_DATA holds a credential in plain text (private key (base64))`, `container db: args holds a credential in plain text (flag --admin-pass)`, `container db: args holds a credential in plain text (flag --password)`, `container db: args holds a credential in plain text (password in a URL)`
@@ -37,8 +38,13 @@ Reported:
 - default passwords, a credential name from a ConfigMap, quoted flags, command and args: `container db: env POSTGRES_PASSWORD holds a credential in plain text (a credential name)`, `container db: env GF_SECURITY_ADMIN_PASSWORD holds a credential in plain text (a credential name)`, `container db: env DB_PASSWORD holds a credential in plain text (a credential name, from ConfigMap db-config)`, `container db: command holds a credential in plain text (flag --password)`
 - two credentials of one kind get distinct keys; capitalized words are no credentials: `container sync: args holds a credential in plain text (flag --password)`, `container sync: args holds a credential in plain text (flag --password)`
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (3)</summary>
 
 - names and values which are no credentials
 - Pods and Jobs of a workload are reported via the workload
 - shell variables, placeholders, names with digits, booleans
+
+</details>

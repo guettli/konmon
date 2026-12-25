@@ -35,15 +35,21 @@ Change them with `--check-param pod-multiple-pdbs.NAME=VALUE`.
 
 ## Examples
 
-The test cases of [pod-multiple-pdbs.test.yaml](../../checks/pod-multiple-pdbs.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [pod-multiple-pdbs.test.yaml](../../checks/pod-multiple-pdbs.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (3)</summary>
 
 - two PDBs: `Pod is selected by 2 PodDisruptionBudgets (a, b): it cannot be evicted`
 - an empty selector selects every pod: `Pod is selected by 2 PodDisruptionBudgets (all, web): it cannot be evicted`
 - node param keeps Pods on that node: `Pod is selected by 2 PodDisruptionBudgets (a, b): it cannot be evicted`
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (2)</summary>
 
 - one PDB
 - node param drops Pods on other nodes
+
+</details>

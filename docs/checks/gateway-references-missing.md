@@ -23,10 +23,13 @@ Correct the name (and namespace) in `spec.gatewayClassName`, `spec.parentRefs` o
 
 ## Examples
 
-The test cases of [gateway-references-missing.test.yaml](../../checks/gateway-references-missing.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [gateway-references-missing.test.yaml](../../checks/gateway-references-missing.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (3)</summary>
 
 - gateway class missing: `Gateway uses the GatewayClass cilium which does not exist`
 - route attached to two listeners of a missing gateway: `HTTPRoute uses the Gateway infra/gw which does not exist`
 - route with missing parent, missing backend and wrong port: `HTTPRoute uses the Gateway infra/gw which does not exist`, `HTTPRoute uses port 8080 of Service app/web, which the Service does not define`, `HTTPRoute uses the Service app/gone which does not exist`
+
+</details>

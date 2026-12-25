@@ -27,16 +27,22 @@ Add a `readinessProbe` to the serving container, e.g. an HTTP or TCP probe of th
 
 ## Examples
 
-The test cases of [container-probes-missing.test.yaml](../../checks/container-probes-missing.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [container-probes-missing.test.yaml](../../checks/container-probes-missing.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (2)</summary>
 
 - the serving container has no readiness probe, a sidecar is not reported: `container app has no readiness probe, but Services web, web-alt send traffic to it as soon as it starts`
 - undeclared port, no container has a probe: `no container has a readiness probe, but Service db sends traffic to the Pods as soon as they start`
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (4)</summary>
 
 - the serving container has a probe, a sidecar without does not matter
 - undeclared port, but some container has a probe
 - publishNotReadyAddresses, ExternalName, no selector or an empty one
 - protocol must match
+
+</details>

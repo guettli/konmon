@@ -22,12 +22,18 @@ If the data is still needed, point `spec.claimRef` at the claim which should get
 
 ## Examples
 
-The test cases of [pv-released.test.yaml](../../checks/pv-released.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [pv-released.test.yaml](../../checks/pv-released.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (1)</summary>
 
 - released: `PersistentVolume is Released and not used by a claim`
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (1)</summary>
 
 - bound
+
+</details>

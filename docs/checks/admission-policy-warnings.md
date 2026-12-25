@@ -22,8 +22,11 @@ Correct the expression at the named field, e.g. the spelling of the field or the
 
 ## Examples
 
-The test cases of [admission-policy-warnings.test.yaml](../../checks/admission-policy-warnings.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [admission-policy-warnings.test.yaml](../../checks/admission-policy-warnings.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (1)</summary>
 
 - type-check warning: `CEL type-check warning at spec.validations[0].expression: no such key: foo`
+
+</details>

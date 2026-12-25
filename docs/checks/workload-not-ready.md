@@ -9,7 +9,7 @@ Reports StatefulSets and DaemonSets with fewer ready Pods than wanted.
 | Severity | warning |
 | Default | on (`--disable-check workload-not-ready` turns it off) |
 | Runs on | `statefulsets.apps`, `daemonsets.apps` |
-| Fires after | 10m0s (instead of `--for`) |
+| Fires after | 10m (instead of `--for`) |
 | Ported from | k8sgpt |
 | Source | [workload-not-ready.ts](../../checks/workload-not-ready.ts), [workload-not-ready.md](../../checks/workload-not-ready.md), [workload-not-ready.test.yaml](../../checks/workload-not-ready.test.yaml) |
 
@@ -25,17 +25,23 @@ Find the Pods which are not ready (`kubectl get pods -n NAMESPACE -o wide`) and 
 
 ## Examples
 
-The test cases of [workload-not-ready.test.yaml](../../checks/workload-not-ready.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [workload-not-ready.test.yaml](../../checks/workload-not-ready.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (4)</summary>
 
 - statefulset not ready: `StatefulSet has 1/3 ready replicas`
 - daemonset not ready: `DaemonSet has 1/2 ready Pods`
 - statefulset rolling update: `StatefulSet has 2/3 ready replicas, 1 updated`
 - daemonset rolling update: `DaemonSet has 2/3 ready Pods, 2 updated`
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (3)</summary>
 
 - statefulset rolling out
 - daemonset ready
 - statefulset rollout finished, all ready
+
+</details>

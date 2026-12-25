@@ -23,14 +23,20 @@ Create the ServiceAccount, or correct `serviceAccountName` in the Pod template.
 
 ## Examples
 
-The test cases of [serviceaccount-missing.test.yaml](../../checks/serviceaccount-missing.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [serviceaccount-missing.test.yaml](../../checks/serviceaccount-missing.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (1)</summary>
 
 - missing: `Pods use the ServiceAccount web which does not exist`
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (3)</summary>
 
 - cronjob with existing account
 - scaled to zero or finished
 - completed job
+
+</details>

@@ -34,16 +34,20 @@ Change them with `--check-param ca-bundle-expires-soon.NAME=VALUE`.
 
 ## Examples
 
-The test cases of [ca-bundle-expires-soon.test.yaml](../../checks/ca-bundle-expires-soon.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [ca-bundle-expires-soon.test.yaml](../../checks/ca-bundle-expires-soon.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (4)</summary>
 
 - webhook CA expires in 9 days: `CA bundle of webhook validate.example.com expires 2026-01-10 00:00 UTC: CN=ca-2026-01-10`
 - APIService CA expires in 36 hours: `CA bundle expires 2026-01-02 12:00 UTC: CN=ca-2026-01-02`
 - expired conversion webhook CA: `CA bundle of the conversion webhook expired 2025-12-01 00:00 UTC: CN=ca-2025-12-01`
 - a 24h CA with 5 hours left is past its renewal: `CA bundle expires 2026-01-01 05:00 UTC: CN=ca-2026-01-01`
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (6)</summary>
 
 - the API server does not use the caBundle with insecureSkipTLSVerify
 - a leaf pasted with its CA into the caBundle does not count, the CA does
@@ -51,3 +55,5 @@ Not reported:
 - rotation, the old CA in the bundle expired, the new one is fine
 - a 24h CA with 10 hours left was renewed on time
 - garbage in caBundle is ignored
+
+</details>

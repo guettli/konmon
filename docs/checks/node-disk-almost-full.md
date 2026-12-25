@@ -10,7 +10,7 @@ Reports Nodes whose disk stays almost full: the kubelet's filesystem (nodefs) or
 | Default | on (`--disable-check node-disk-almost-full` turns it off) |
 | Runs on | `nodes` |
 | Uses | `volume-stats` |
-| Fires after | 15m0s (instead of `--for`) |
+| Fires after | 15m (instead of `--for`) |
 | Source | [node-disk-almost-full.ts](../../checks/node-disk-almost-full.ts), [node-disk-almost-full.md](../../checks/node-disk-almost-full.md), [node-disk-almost-full.test.yaml](../../checks/node-disk-almost-full.test.yaml) |
 
 The kubelet deletes unused images from 85% on (image garbage collection, every 5 minutes, down to 80%). It evicts Pods when nodefs has less than 10% or imagefs less than 15% free; the `conditions` check reports that as `DiskPressure`. A root disk which stays above 85% is one which image garbage collection cannot clean up, and this finding comes before Pods are evicted. For a separate image disk, 85% is where eviction starts.
@@ -35,14 +35,29 @@ Change them with `--check-param node-disk-almost-full.NAME=VALUE`.
 
 ## Examples
 
-The test cases of [node-disk-almost-full.test.yaml](../../checks/node-disk-almost-full.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [node-disk-almost-full.test.yaml](../../checks/node-disk-almost-full.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (2)</summary>
 
 - root disk 90% full: `disk is 90% full (90 B used of 100 B, 10 B free)`
 - image disk and inodes: `disk has used 95% of its inodes (5 free)`, `image disk is 100% full (2.0 GiB used of 2.0 GiB, 0 B free)`
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (2)</summary>
 
 - below 85%
 - no stats from this kubelet
+
+</details>
+
+<details>
+<summary>The check fails (its findings stay as they are) (3)</summary>
+
+- the kubelet could not be asked: `could not be asked`
+- out of date: `out of date`
+- not collected yet: `not collected yet`
+
+</details>

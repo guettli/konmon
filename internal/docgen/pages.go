@@ -10,11 +10,13 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/guettli/konmon/internal/checks"
 )
 
-// checkPages writes a page per check into dir: its doc, the facts of its
+// checkPages writes a page per check into dir, after removing everything
+// in it: dir holds generated pages only. A page has its doc, the facts of its
 // definition, and its test cases as examples.
 func checkPages(dir string, defs []*checks.Definition, core *checks.Files) error {
 	if err := os.RemoveAll(dir); err != nil {
@@ -49,14 +51,23 @@ func checkPage(d *checks.Definition, tf *checks.TestFile) ([]byte, error) {
 	fmt.Fprintf(&b, "Reports %s.\n\n", d.Doc.Summary)
 
 	b.WriteString("| | |\n|---|---|\n")
-	row := func(k, v string) { fmt.Fprintf(&b, "| %s | %s |\n", k, strings.ReplaceAll(v, "|", `\|`)) }
+	row := func(k, v string) { fmt.Fprintf(&b, "| %s | %s |\n", k, cell(v)) }
 	row("Severity", d.Severity)
 	if d.EnabledByDefault {
 		row("Default", "on (`--disable-check "+d.Name+"` turns it off)")
 	} else {
 		row("Default", "off (`--enable-check "+d.Name+"` turns it on)")
 	}
-	runsOn := codes(d.MatchResources)
+	match := codes(d.MatchResources)
+	if slices.Contains(d.MatchResources, "*") {
+		// "*" leaves out the types a check has to name (Secrets, deprecated types).
+		named := slices.DeleteFunc(slices.Clone(d.MatchResources), func(r string) bool { return r == "*" })
+		match = "all types"
+		if len(named) > 0 {
+			match += ", also " + codes(named)
+		}
+	}
+	runsOn := match
 	if len(d.ExcludeTypes) > 0 {
 		runsOn += ", except " + codes(d.ExcludeTypes)
 	}
@@ -67,11 +78,14 @@ func checkPage(d *checks.Definition, tf *checks.TestFile) ([]byte, error) {
 	if len(d.Uses) > 0 {
 		row("Uses", codes(d.Uses))
 	}
-	if d.For > 0 {
-		row("Fires after", d.For.String()+" (instead of `--for`)")
+	switch {
+	case d.For > 0 && d.For <= 5*time.Second:
+		row("Fires", "at the next evaluation (not after `--for`)")
+	case d.For > 0:
+		row("Fires after", duration(d.For)+" (instead of `--for`)")
 	}
 	if d.Interval > 0 {
-		row("Runs every", d.Interval.String())
+		row("Runs every", duration(d.Interval))
 	}
 	if len(d.Doc.From) > 0 {
 		row("Ported from", strings.Join(d.Doc.From, ", "))
@@ -97,11 +111,13 @@ func checkPage(d *checks.Definition, tf *checks.TestFile) ([]byte, error) {
 		}
 		slices.Sort(names)
 		for _, name := range names {
-			v, err := json.Marshal(d.Params[name])
-			if err != nil {
+			var v bytes.Buffer
+			enc := json.NewEncoder(&v)
+			enc.SetEscapeHTML(false)
+			if err := enc.Encode(d.Params[name]); err != nil {
 				return nil, fmt.Errorf("%s: param %s: %w", d.Name, name, err)
 			}
-			fmt.Fprintf(&b, "| `%s` | %s | %s |\n", name, code(string(v)), strings.ReplaceAll(relink(d.Doc.Params[name], src), "|", `\|`))
+			fmt.Fprintf(&b, "| `%s` | %s | %s |\n", name, cell(code(strings.TrimSpace(v.String()))), cell(relink(d.Doc.Params[name], src)))
 		}
 		b.WriteString("\n")
 	}
@@ -127,13 +143,16 @@ func relink(text, src string) string {
 	})
 }
 
-// examples lists the test cases: which states are reported, which not.
+// examples lists the test cases: which states are reported, which not,
+// and when the check fails. Cases which only test a detail (no message
+// expected) are counted, not listed.
 func examples(b *bytes.Buffer, tf *checks.TestFile, base, src string) {
-	var reported, quiet []string
+	var reported, quiet, failing []string
+	other := 0
 	for _, tc := range tf.Cases {
 		switch {
 		case tc.ExpectError != "":
-			continue
+			failing = append(failing, "- "+tc.Name+": "+code(tc.ExpectError))
 		case len(tc.Expect) == 0:
 			quiet = append(quiet, "- "+tc.Name)
 		default:
@@ -143,21 +162,43 @@ func examples(b *bytes.Buffer, tf *checks.TestFile, base, src string) {
 					msgs = append(msgs, code(m))
 				}
 			}
-			line := "- " + tc.Name
-			if len(msgs) > 0 {
-				line += ": " + strings.Join(msgs, ", ")
+			if len(msgs) == 0 {
+				other++
+				continue
 			}
-			reported = append(reported, line)
+			reported = append(reported, "- "+tc.Name+": "+strings.Join(msgs, ", "))
 		}
 	}
 	b.WriteString("## Examples\n\n")
-	fmt.Fprintf(b, "The test cases of [%s.test.yaml](%s%s.test.yaml), which CI runs (`konmon checks test`).\n\n", base, src, base)
-	if len(reported) > 0 {
-		b.WriteString("Reported:\n\n" + strings.Join(reported, "\n") + "\n\n")
+	fmt.Fprintf(b, "From the test cases in [%s.test.yaml](%s%s.test.yaml), which CI runs (`konmon checks test`). Their clock is %s, unless a case sets `now`.\n\n",
+		base, src, base, checks.DefaultTestNow.Format("2006-01-02T15:04:05Z"))
+	list := func(title string, items []string) {
+		if len(items) == 0 {
+			return
+		}
+		fmt.Fprintf(b, "<details>\n<summary>%s (%d)</summary>\n\n%s\n\n</details>\n\n", title, len(items), strings.Join(items, "\n"))
 	}
-	if len(quiet) > 0 {
-		b.WriteString("Not reported:\n\n" + strings.Join(quiet, "\n") + "\n\n")
+	list("Reported in the tests", reported)
+	list("Not reported in the tests", quiet)
+	list("The check fails (its findings stay as they are)", failing)
+	if other > 0 {
+		fmt.Fprintf(b, "%d more cases test details of findings.\n\n", other)
 	}
+}
+
+// cell escapes the pipes of a table cell.
+func cell(s string) string { return strings.ReplaceAll(s, "|", `\|`) }
+
+// duration is like time.Duration.String without the zero units: 15m, 1h.
+func duration(d time.Duration) string {
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
 }
 
 func codes(items []string) string {

@@ -36,9 +36,10 @@ Change them with `--check-param pvc-almost-full.NAME=VALUE`.
 
 ## Examples
 
-The test cases of [pvc-almost-full.test.yaml](../../checks/pvc-almost-full.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [pvc-almost-full.test.yaml](../../checks/pvc-almost-full.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (7)</summary>
 
 - 95% full: `volume is 95% full (9.5 GiB used of 10.0 GiB, 512.0 MiB free)`
 - exactly at the threshold: `volume is 90% full (90 B used of 100 B, 10 B free)`
@@ -46,17 +47,12 @@ Reported:
 - no available bytes reported: `volume is 95% full (95 B used of 100 B)`
 - inodes used up: `volume has used 99% of its inodes (990 used of 1000, 10 free)`
 - inodes without a total: `volume has used 95% of its inodes (95 used, 5 free)`
-- threshold as parameter
 - one container mounts it writable: `volume is 100% full (100 B used of 100 B, 0 B free)`
-- one Pod read-only, another writable
-- generic ephemeral volume
-- shared filesystems can be checked anyway
-- a hand-written local PV on a disk of its own is checked, even with a placeholder capacity
-- a CSI volume is checked
-- the PV does not exist, or the claim has no volume name
-- without access to PVs nothing is skipped
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (8)</summary>
 
 - below the threshold
 - not mounted
@@ -66,3 +62,16 @@ Not reported:
 - a finished Pod does not make it writable
 - local-path volume on the node's filesystem is skipped, bytes and inodes
 - OpenEBS hostpath, a large claim on the node's filesystem
+
+</details>
+
+<details>
+<summary>The check fails (its findings stay as they are) (3)</summary>
+
+- not collected yet: `not collected yet`
+- no stats while a kubelet fails: `some node could not be asked`
+- stale stats: `out of date`
+
+</details>
+
+8 more cases test details of findings.

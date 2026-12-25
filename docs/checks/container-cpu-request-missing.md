@@ -27,17 +27,21 @@ Set `resources.requests.cpu` in the container, based on what it uses (`kubectl t
 
 ## Examples
 
-The test cases of [container-cpu-request-missing.test.yaml](../../checks/container-cpu-request-missing.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [container-cpu-request-missing.test.yaml](../../checks/container-cpu-request-missing.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (1)</summary>
 
 - a container without a CPU request is reported: `container a has no CPU request: the scheduler counts it as using no CPU, and it gets the smallest CPU share under contention`
-- a native sidecar is checked, a plain init container is not
-- a CronJob is reported
-- an explicit request of 0 is missing
-- a limit of 0 does not imply a request
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (2)</summary>
 
 - a CPU limit implies the request (reported by container-cpu-limit)
 - a Job of a CronJob is reported via the CronJob
+
+</details>
+
+4 more cases test details of findings.

@@ -28,9 +28,10 @@ Make the selector match the labels of the Pods it should select: fix the typo, o
 
 ## Examples
 
-The test cases of [affinity-selector-matches-no-pods.test.yaml](../../checks/affinity-selector-matches-no-pods.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [affinity-selector-matches-no-pods.test.yaml](../../checks/affinity-selector-matches-no-pods.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (5)</summary>
 
 - typo in the anti-affinity: `spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].labelSelector (app=gw-intrn) matches no Pod in the namespace, the labels of its Pods are: app=gw-intern`
 - preferred affinity to a CronJob template, spread with a typo: `spec.template.spec.topologySpreadConstraints[0].labelSelector (app=web) matches no Pod in the namespace, the labels of its Pods are: app.kubernetes.io/name=web`
@@ -38,7 +39,10 @@ Reported:
 - an Argo Rollout, its canary labels count: `spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[1].labelSelector (app=wbe) matches no Pod in the namespace, the labels of its Pods are: app=web`
 - a bare Pod with a required affinity to nothing: `spec.affinity.podAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].labelSelector (app=cache) matches no Pod in the namespace, the labels of its Pods are: app=p`
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (6)</summary>
 
 - matches the own template, scaled to zero
 - not checked - controller labels, empty selectors, namespaceSelector without Namespaces
@@ -46,3 +50,5 @@ Not reported:
 - an Argo Rollout with workloadRef has no template
 - a blue-green Rollout, its preview labels count
 - a ReplicaSet of a Deployment is checked at the Deployment
+
+</details>

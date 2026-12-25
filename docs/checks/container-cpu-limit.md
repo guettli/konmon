@@ -33,20 +33,22 @@ Change them with `--check-param container-cpu-limit.NAME=VALUE`.
 
 ## Examples
 
-The test cases of [container-cpu-limit.test.yaml](../../checks/container-cpu-limit.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [container-cpu-limit.test.yaml](../../checks/container-cpu-limit.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (1)</summary>
 
 - a CPU limit is reported, memory limits are not: `container a has a CPU limit (500m): it is throttled even while the node has idle CPU; drop the limit and keep a CPU request`
-- a native sidecar is checked, a plain init container is not
-- numeric limit
-- request equal to limit is reported by default
-- allowGuaranteed still reports a limit above the request
-- a standalone Pod is reported
-- allowGuaranteed compares values, not spelling
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (3)</summary>
 
 - allowGuaranteed skips request equal to limit
 - a Pod of a ReplicaSet is reported via the workload
 - a limit of 0 is no limit
+
+</details>
+
+6 more cases test details of findings.

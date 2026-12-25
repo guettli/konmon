@@ -34,9 +34,10 @@ Change them with `--check-param container-resources-strange.NAME=VALUE`.
 
 ## Examples
 
-The test cases of [container-resources-strange.test.yaml](../../checks/container-resources-strange.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [container-resources-strange.test.yaml](../../checks/container-resources-strange.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (7)</summary>
 
 - milli memory: `container app: limits.memory 1m is 0.001 bytes (did you mean 1Mi?)`
 - memory without a suffix: `container a: requests.memory 512 is 512 bytes (did you mean 512Mi?)`
@@ -45,10 +46,11 @@ Reported:
 - too many CPU cores: `container a: limits.cpu 1000 is 1000 CPU cores, more than maxCpu 64`
 - micro CPU: `container a: requests.cpu 100u is 0.0001 CPU cores, less than minCpu 1m`
 - one bad cpu and one bad memory value: `container a: requests.cpu 500 is 500 CPU cores, more than maxCpu 64`, `container a: requests.memory 1k is 1000 bytes`
-- an initContainer is reported
-- a Pod of an operator's custom resource is reported
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (9)</summary>
 
 - normal values
 - a container without resources
@@ -59,3 +61,14 @@ Not reported:
 - a higher maxCpu
 - minMemory 0 disables the rule
 - a plain byte count with a lowered minMemory
+
+</details>
+
+<details>
+<summary>The check fails (its findings stay as they are) (1)</summary>
+
+- a param which is not a quantity: `param maxMemory: 1Gib is not a Kubernetes quantity`
+
+</details>
+
+2 more cases test details of findings.

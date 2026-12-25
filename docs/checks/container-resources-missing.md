@@ -24,16 +24,21 @@ Set `resources.requests` (at least `cpu` and `memory`) in the container, based o
 
 ## Examples
 
-The test cases of [container-resources-missing.test.yaml](../../checks/container-resources-missing.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [container-resources-missing.test.yaml](../../checks/container-resources-missing.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (1)</summary>
 
 - one without resources: `container b has no resource requests or limits`
-- pods of an operator's custom resource are reported
-- a standalone Job is reported
-- a ReplicaSet of an Argo Rollout is reported
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (2)</summary>
 
 - a Job of a CronJob is reported via the CronJob
 - a ReplicaSet of a Deployment is reported via the Deployment
+
+</details>
+
+3 more cases test details of findings.

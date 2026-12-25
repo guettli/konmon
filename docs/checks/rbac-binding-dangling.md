@@ -23,12 +23,18 @@ Delete the binding if it is left over, or correct `roleRef` (a binding's `roleRe
 
 ## Examples
 
-The test cases of [rbac-binding-dangling.test.yaml](../../checks/rbac-binding-dangling.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [rbac-binding-dangling.test.yaml](../../checks/rbac-binding-dangling.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (1)</summary>
 
 - missing role, missing service accounts are fine: `binding references the Role reader which does not exist`
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (1)</summary>
 
 - cluster role binding ok
+
+</details>

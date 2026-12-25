@@ -11,7 +11,7 @@ Reports hosts of an Ingress, a Gateway listener or a Traefik IngressRoute which 
 | Runs on | `ingresses.networking.k8s.io`, `gateways.gateway.networking.k8s.io`, `ingressroutes.traefik.io`, `ingressroutes.traefik.containo.us` |
 | Reads | `secrets`, `referencegrants.gateway.networking.k8s.io`, `tlsstores.traefik.io`, `tlsstores.traefik.containo.us` |
 | Uses | `credentials` |
-| Fires after | 30m0s (instead of `--for`) |
+| Fires after | 30m (instead of `--for`) |
 | Source | [tls-host-mismatch.ts](../../checks/tls-host-mismatch.ts), [tls-host-mismatch.md](../../checks/tls-host-mismatch.md), [tls-host-mismatch.test.yaml](../../checks/tls-host-mismatch.test.yaml) |
 
 Typical causes: a host was added to the Ingress but not to the certificate (a hand-made Secret, or a cert-manager Certificate with its own `dnsNames`), or two Ingresses share a Secret.
@@ -30,9 +30,10 @@ Add the host to the certificate (for cert-manager: to `dnsNames` of the Certific
 
 ## Examples
 
-The test cases of [tls-host-mismatch.test.yaml](../../checks/tls-host-mismatch.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [tls-host-mismatch.test.yaml](../../checks/tls-host-mismatch.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (8)</summary>
 
 - a host the certificate does not cover: `host a.b.api.example.com is not covered by the certificate in Secret web-tls`, `host api.example.com is not covered by the certificate in Secret web-tls`, `host shop.example.com is not covered by the certificate in Secret web-tls`
 - a certificate with only a common name: `the certificate in Secret old-tls has no DNS names (subjectAltName): clients ignore the common name`
@@ -43,10 +44,23 @@ Reported:
 - Traefik rules, double quotes, HostHeader, ports, negation and IPs: `host h.example.com is not covered by the certificate in Secret web-tls`, `host q.example.com is not covered by the certificate in Secret web-tls`
 - Traefik serves another IngressRoute's certificate or the default one by SNI: `host nobody.example.com is not covered by the certificate in Secret old-tls`
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (5)</summary>
 
 - all hosts covered, case and trailing dot do not matter
 - without hosts or Secret, and a missing Secret, nothing to check
 - Traefik IngressRoute with a certResolver is not checked
 - Gateway, a Secret in another namespace without ReferenceGrant is not served
 - a Secret without tls.crt
+
+</details>
+
+<details>
+<summary>The check fails (its findings stay as they are) (2)</summary>
+
+- the data of Secrets is not read, previous findings stay: `not read yet`
+- the credentials are out of date, previous findings stay: `out of date`
+
+</details>

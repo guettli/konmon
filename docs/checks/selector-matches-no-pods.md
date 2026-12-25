@@ -23,17 +23,23 @@ Compare the selector with the labels of the Pods (`kubectl get pods --show-label
 
 ## Examples
 
-The test cases of [selector-matches-no-pods.test.yaml](../../checks/selector-matches-no-pods.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [selector-matches-no-pods.test.yaml](../../checks/selector-matches-no-pods.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (4)</summary>
 
 - pdb without pods: `PodDisruptionBudget selects no Pods`
 - namespace selectors which match no namespace: `ingress namespaceSelector kubernetes.io/metadata.name=monitorng selects no Namespaces`, `egress namespaceSelector team in (a,b),gone selects no Namespaces`
 - same selector in ingress and egress, DoesNotExist: `ingress namespaceSelector team=x selects no Namespaces`, `egress namespaceSelector team=x selects no Namespaces`, `egress namespaceSelector !team,a selects no Namespaces`
 - pdb does not need namespaces: `PodDisruptionBudget selects no Pods`
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (3)</summary>
 
 - network policy with matching pod, and default-deny
 - default deny
 - namespaces cannot be listed
+
+</details>

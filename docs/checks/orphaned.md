@@ -8,7 +8,7 @@ Reports resources which neither a controller nor a GitOps tool manages: created 
 |---|---|
 | Severity | info |
 | Default | off (`--enable-check orphaned` turns it on) |
-| Runs on | `*`, `secrets`, except `events`, `events.events.k8s.io`, `bindings` |
+| Runs on | all types, also `secrets`, except `events`, `events.events.k8s.io`, `bindings` |
 | Reads | `helmcharts.helm.cattle.io`, `statefulsets.apps` |
 | Ported from | korphan |
 | Source | [orphaned.ts](../../checks/orphaned.ts), [orphaned.md](../../checks/orphaned.md), [orphaned.test.yaml](../../checks/orphaned.test.yaml) |
@@ -51,9 +51,10 @@ Change them with `--check-param orphaned.NAME=VALUE`.
 
 ## Examples
 
-The test cases of [orphaned.test.yaml](../../checks/orphaned.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [orphaned.test.yaml](../../checks/orphaned.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (54)</summary>
 
 - hand-made ConfigMap: `not managed by a controller or GitOps tool`
 - hand-made Secret with a kubernetes.io label only: `not managed by a controller or GitOps tool`
@@ -110,7 +111,10 @@ Reported:
 - Rancher system chart name in another namespace: `not managed by a controller or GitOps tool; likely: helm release app/fleet`
 - Rancher itself is installed with helm: `not managed by a controller or GitOps tool; likely: helm release cattle-system/rancher`
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (85)</summary>
 
 - owned
 - Flux label while Flux runs in another cluster
@@ -197,3 +201,13 @@ Not reported:
 - Fleet controller state
 - Rancher system chart on a downstream cluster
 - Rancher system chart without release-namespace annotation
+
+</details>
+
+<details>
+<summary>The check fails (its findings stay as they are) (2)</summary>
+
+- bad maxDebugPodAge: `maxDebugPodAge`
+- a bad maxDebugPodAge fails for every object, not only Pods: `maxDebugPodAge`
+
+</details>

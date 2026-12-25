@@ -22,12 +22,18 @@ Read the message and the events of the volume (`kubectl describe pv NAME`), and 
 
 ## Examples
 
-The test cases of [pv-failed.test.yaml](../../checks/pv-failed.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [pv-failed.test.yaml](../../checks/pv-failed.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (1)</summary>
 
 - failed: `PersistentVolume is Failed: recycler failed`
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (1)</summary>
 
 - bound
+
+</details>

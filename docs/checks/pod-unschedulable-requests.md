@@ -11,7 +11,7 @@ Reports Pods which are not scheduled for lack of CPU or memory ("Insufficient cp
 | Runs on | `pods` |
 | Reads | `nodes` |
 | Uses | `container-usage` |
-| Fires after | 5m0s (instead of `--for`) |
+| Fires after | 5m (instead of `--for`) |
 | Source | [pod-unschedulable-requests.ts](../../checks/pod-unschedulable-requests.ts), [pod-unschedulable-requests.md](../../checks/pod-unschedulable-requests.md), [pod-unschedulable-requests.test.yaml](../../checks/pod-unschedulable-requests.test.yaml) |
 
 The scheduler places a Pod by the requests of the Pods on a Node, never by their use. When the Pods on a Node request much more than they use, a new Pod does not fit although the Node is mostly idle. A finding is reported only after a few minutes, as the cluster autoscaler may add a Node meanwhile.
@@ -39,19 +39,32 @@ Change them with `--check-param pod-unschedulable-requests.NAME=VALUE`.
 
 ## Examples
 
-The test cases of [pod-unschedulable-requests.test.yaml](../../checks/pod-unschedulable-requests.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [pod-unschedulable-requests.test.yaml](../../checks/pod-unschedulable-requests.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (4)</summary>
 
 - fits by use, not by requests: `not scheduled for lack of requested memory, but it fits by real use: Node w1 has 1.0 GiB memory unrequested but 13.0 GiB unused, the Pod requests 2.0 GiB; largest memory requests above use there: data/db-0 (12.0 GiB requested, 1.0 GiB used), data/cache-0 (3.0 GiB requested, 2.0 GiB used): lower the requests which are above the use (konmon suggest-requests)`
 - hidden requests are named: `not scheduled for lack of requested memory, but it fits by real use: Node w1 has 2.0 GiB memory unrequested but 15.9 GiB unused, the Pod requests 3.1 GiB; largest memory requests above use there: data/old-0 (14.0 GiB requested, 100.0 MiB used); note: a LimitRange set requests of this Pod (LimitRanger plugin set: memory request for container main); an init container requests more memory (3.0 GiB) than the containers; the Pod overhead of its RuntimeClass adds 128.0 MiB memory; Pods being deleted on w1 still request 14.0 GiB memory: lower the requests which are above the use (konmon suggest-requests)`
 - cordoned, not ready, selected away, affinity and taints rule Nodes out: `not scheduled for lack of requested cpu, but it fits by real use: Node web has 500m cpu unrequested but 1990m unused, the Pod requests 1000m; largest cpu requests above use there: data/idle (1500m requested, 10m used): lower the requests which are above the use (konmon suggest-requests)`
 - Nodes without the extended resource or at their Pod limit are no candidates; pod-level requests; the roomiest Node wins: `not scheduled for lack of requested cpu, but it fits by real use: Node gpu-b has 500m cpu unrequested but 1900m unused, the Pod requests 1000m; largest cpu requests above use there: x/b (1500m requested, 100m used): lower the requests which are above the use (konmon suggest-requests)`
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (5)</summary>
 
 - a real shortage is left to the check conditions
 - a Pod without measurement counts with its requests
 - fits by requests now
 - scheduled, or another reason
 - also short of a GPU
+
+</details>
+
+<details>
+<summary>The check fails (its findings stay as they are) (1)</summary>
+
+- use not collected yet: `not collected yet`
+
+</details>

@@ -37,9 +37,10 @@ Change them with `--check-param secret-credential-expires-soon.NAME=VALUE`.
 
 ## Examples
 
-The test cases of [secret-credential-expires-soon.test.yaml](../../checks/secret-credential-expires-soon.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [secret-credential-expires-soon.test.yaml](../../checks/secret-credential-expires-soon.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (5)</summary>
 
 - TLS Secret, the leaf of the chain expires in 9 days: `certificate (key tls.crt) expires 2026-01-10 00:00 UTC: CN=web.example`
 - Cluster API kubeconfig, the client certificate expires in 2 days: `client certificate of user workload-admin in the kubeconfig (key value) expires 2026-01-03 00:00 UTC: CN=kubernetes-admin`
@@ -47,10 +48,25 @@ Reported:
 - an expired token: `token (key token) expired 2025-12-01 00:00 UTC: old`
 - the same certificate in two keys is reported once: `certificate (key fullchain.pem) expires 2026-01-10 00:00 UTC: CN=web.example`
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (5)</summary>
 
 - cert-manager checks its own Secrets, also tls-combined.pem
 - a short-lived token which is renewed on time
 - no credentials
 - a CA bundle being rotated, the old CA expired
 - a token without an issue time which is not expired yet
+
+</details>
+
+<details>
+<summary>The check fails (its findings stay as they are) (4)</summary>
+
+- the Secrets are not read yet: `not read yet`
+- the Secrets could not be read: `could not be read`
+- out of date: `out of date`
+- the Secret changed since its data was read: `changed since its data was read`
+
+</details>

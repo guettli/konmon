@@ -22,17 +22,22 @@ Use a version tag (`nginx:1.27.3`) or a digest in the `image` of the container.
 
 ## Examples
 
-The test cases of [container-image-tag.test.yaml](../../checks/container-image-tag.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [container-image-tag.test.yaml](../../checks/container-image-tag.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (1)</summary>
 
 - latest, no tag, registry port, digest: `container init uses image busybox without a tag`, `container a uses image nginx:latest`, `container b uses image registry:5000/team/app without a tag`
-- pods of an operator's custom resource are reported
-- a standalone Job is reported
-- a ReplicaSet of an Argo Rollout is reported
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (3)</summary>
 
 - pods of workloads are reported via the workload
 - a Job of a CronJob is reported via the CronJob
 - a ReplicaSet of a Deployment is reported via the Deployment
+
+</details>
+
+3 more cases test details of findings.

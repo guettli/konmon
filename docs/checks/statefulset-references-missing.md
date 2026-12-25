@@ -23,13 +23,19 @@ Create the headless Service (`clusterIP: None`, selecting the StatefulSet's Pods
 
 ## Examples
 
-The test cases of [statefulset-references-missing.test.yaml](../../checks/statefulset-references-missing.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [statefulset-references-missing.test.yaml](../../checks/statefulset-references-missing.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (1)</summary>
 
 - missing service and storage class: `StatefulSet uses the Service db-headless which does not exist`, `StatefulSet uses the StorageClass fast which does not exist`
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (2)</summary>
 
 - all there
 - types not available
+
+</details>

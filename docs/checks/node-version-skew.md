@@ -24,9 +24,10 @@ Upgrade the kubelet of the Node, or drain the Node and replace it with one of a 
 
 ## Examples
 
-The test cases of [node-version-skew.test.yaml](../../checks/node-version-skew.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [node-version-skew.test.yaml](../../checks/node-version-skew.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (7)</summary>
 
 - three minor versions older: supported, but blocks the next upgrade: `kubelet v1.33.5 is 3 minor versions older than the API server v1.36.1: upgrade it before the next upgrade of the control plane`
 - four minor versions older: `kubelet v1.32.9-eks-1234 is 4 minor versions older than the API server v1.36.1: at most 3 are supported`
@@ -36,7 +37,10 @@ Reported:
 - upgrade of the control plane: not newer than the oldest API server: `kubelet v1.37.0 is newer than the API server v1.36.1: not supported`
 - upgrade of the control plane: not too far behind the newest: `kubelet v1.33.2 is 4 minor versions older than the API server v1.37.0: at most 3 are supported`
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (9)</summary>
 
 - same version
 - two minor versions older
@@ -47,3 +51,12 @@ Not reported:
 - virtual-kubelet
 - virtual-kubelet by taint
 - in deletion
+
+</details>
+
+<details>
+<summary>The check fails (its findings stay as they are) (1)</summary>
+
+- the API server version is not known yet: `not known yet`
+
+</details>

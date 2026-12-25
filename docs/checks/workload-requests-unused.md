@@ -11,7 +11,7 @@ Reports containers of Deployments, StatefulSets and DaemonSets which request far
 | Runs on | `deployments.apps`, `statefulsets.apps`, `daemonsets.apps` |
 | Reads | `pods`, `nodes` |
 | Uses | `usage-history` |
-| Fires after | 1h0m0s (instead of `--for`) |
+| Fires after | 1h (instead of `--for`) |
 | Source | [workload-requests-unused.ts](../../checks/workload-requests-unused.ts), [workload-requests-unused.md](../../checks/workload-requests-unused.md), [workload-requests-unused.test.yaml](../../checks/workload-requests-unused.test.yaml) |
 
 The scheduler counts requests, not use, so requests which a container does not use keep other Pods off the Node although it has room. In a cluster with room to spare, generous requests harm nobody and are not reported: only while a Node the workload runs on is tight. Each resource counts on its own: a CPU request is reported only while one of these Nodes is tight on CPU, a memory request only while one is tight on memory. A Node is tight now and then, e.g. during a rollout, so a finding is reported only after an hour.
@@ -38,17 +38,30 @@ Change them with `--check-param workload-requests-unused.NAME=VALUE`.
 
 ## Examples
 
-The test cases of [workload-requests-unused.test.yaml](../../checks/workload-requests-unused.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [workload-requests-unused.test.yaml](../../checks/workload-requests-unused.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (3)</summary>
 
 - requests far above use on a tight Node: `container api requests 2000m cpu per Pod, but used 120m (95th percentile of the hourly averages) over 168 sampled hours, while Nodes it runs on have most of their cpu requested (w1 93%): the unused requests keep other Pods off them; lower the request (konmon suggest-requests)`, `container small requests 150m cpu per Pod, but used 10m (95th percentile of the hourly averages) over 168 sampled hours, while Nodes it runs on have most of their cpu requested (w1 93%): the unused requests keep other Pods off them; lower the request (konmon suggest-requests)`, `container small requests 200.0 MiB memory per Pod, but its working set peaked at 10.0 MiB over 168 sampled hours, while Nodes it runs on have most of their memory requested (w1 91%): the unused requests keep other Pods off them; lower the request (konmon suggest-requests)`
 - a StatefulSet owns its Pods directly: `container db requests 6.0 GiB memory per Pod, but its working set peaked at 1.0 GiB over 100 sampled hours, while Nodes it runs on have most of their memory requested (w1 75%): the unused requests keep other Pods off them; lower the request (konmon suggest-requests)`
 - the requests of the running Pods count, not the template (VPA), ended Pods do not: `container agent requests 900m cpu per Pod, but used 50m (95th percentile of the hourly averages) over 168 sampled hours, while Nodes it runs on have most of their cpu requested (w1 90%): the unused requests keep other Pods off them; lower the request (konmon suggest-requests)`
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (4)</summary>
 
 - no tight Node
 - too few hours
 - no database
 - a busy Pod among idle replicas keeps its CPU request
+
+</details>
+
+<details>
+<summary>The check fails (its findings stay as they are) (1)</summary>
+
+- database fails: `could not be read`
+
+</details>

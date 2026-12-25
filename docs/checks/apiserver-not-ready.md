@@ -10,7 +10,7 @@ Reports the API server konmon is connected to when it says it is not ready (/rea
 | Default | on (`--disable-check apiserver-not-ready` turns it off) |
 | Runs on | `namespaces` |
 | Uses | `apiserver-readyz` |
-| Fires after | 3m0s (instead of `--for`) |
+| Fires after | 3m (instead of `--for`) |
 | Source | [apiserver-not-ready.ts](../../checks/apiserver-not-ready.ts), [apiserver-not-ready.md](../../checks/apiserver-not-ready.md), [apiserver-not-ready.test.yaml](../../checks/apiserver-not-ready.test.yaml) |
 
 The API server answers `/readyz?verbose` with a list of items, and the failing ones tell why it is not ready: `etcd` (the database is unreachable or has no quorum), `informer-sync`, or a poststarthook which did not finish. The finding names them (detail `failed`). A starting API server finishes its poststarthooks within seconds, so the finding waits a few minutes before it fires.
@@ -31,15 +31,28 @@ See the failing items with `kubectl get --raw '/readyz?verbose'` and read the lo
 
 ## Examples
 
-The test cases of [apiserver-not-ready.test.yaml](../../checks/apiserver-not-ready.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [apiserver-not-ready.test.yaml](../../checks/apiserver-not-ready.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (2)</summary>
 
 - etcd fails: `the API server is not ready, failing: etcd, etcd-readiness`
 - a poststarthook: `the API server is not ready, failing: poststarthook/start-apiextensions-controllers`
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (3)</summary>
 
 - ready
 - shutdown alone is a restart
 - other Namespaces are not checked
+
+</details>
+
+<details>
+<summary>The check fails (its findings stay as they are) (1)</summary>
+
+- readiness not known: `not known`
+
+</details>

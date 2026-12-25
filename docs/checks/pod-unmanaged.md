@@ -22,15 +22,21 @@ Delete the Pod if it is a leftover. If it should keep running, run it from a Dep
 
 ## Examples
 
-The test cases of [pod-unmanaged.test.yaml](../../checks/pod-unmanaged.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [pod-unmanaged.test.yaml](../../checks/pod-unmanaged.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (2)</summary>
 
 - naked pod: `Pod is not managed by a controller`
 - kubectl debug node: `Pod is not managed by a controller`
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (3)</summary>
 
 - managed by a controller
 - managed, mirror or finished
 - finished
+
+</details>

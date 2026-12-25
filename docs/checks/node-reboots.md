@@ -31,16 +31,29 @@ Change them with `--check-param node-reboots.NAME=VALUE`.
 
 ## Examples
 
-The test cases of [node-reboots.test.yaml](../../checks/node-reboots.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [node-reboots.test.yaml](../../checks/node-reboots.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (2)</summary>
 
 - rebooted three times within a day: `the Node rebooted at least 3 times within 24h`
 - other limits: `the Node rebooted at least 2 times within 1h`
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (4)</summary>
 
 - a reboot every two weeks is fine
 - another Node's reboots do not count
 - not known without the database
 - exactly at the start of the window does not count
+
+</details>
+
+<details>
+<summary>The check fails (its findings stay as they are) (1)</summary>
+
+- the reboots could not be read, previous findings stay: `could not be read`
+
+</details>

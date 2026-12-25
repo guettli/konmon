@@ -23,15 +23,21 @@ Look at the Pods which match the selector (the message names it): `kubectl get p
 
 ## Examples
 
-The test cases of [service-without-endpoints.test.yaml](../../checks/service-without-endpoints.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [service-without-endpoints.test.yaml](../../checks/service-without-endpoints.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (2)</summary>
 
 - pods exist, no endpoints: `Service has no ready endpoints, but 1 Pods match its selector app=web,tier=front`
 - endpoints not ready: `Service has no ready endpoints, but 1 Pods match its selector app=web`
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (3)</summary>
 
 - ready endpoint, also without conditions
 - scaled to zero, or only finished pods
 - no selector or ExternalName
+
+</details>

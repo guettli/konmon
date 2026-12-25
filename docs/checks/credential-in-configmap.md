@@ -23,12 +23,18 @@ Move the credential into a Secret and use it from there (`secretKeyRef`, a Secre
 
 ## Examples
 
-The test cases of [credential-in-configmap.test.yaml](../../checks/credential-in-configmap.test.yaml), which CI runs (`konmon checks test`).
+From the test cases in [credential-in-configmap.test.yaml](../../checks/credential-in-configmap.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-Reported:
+<details>
+<summary>Reported in the tests (1)</summary>
 
 - ConfigMap with a URL password and a base64 private key, not a certificate: `key kubeconfig holds a credential in plain text (private key (base64))`, `key remote holds a credential in plain text (password in a URL)`
 
-Not reported:
+</details>
+
+<details>
+<summary>Not reported in the tests (1)</summary>
 
 - ConfigMap with only a certificate
+
+</details>
