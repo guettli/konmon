@@ -1,36 +1,6 @@
-// Reports PodDisruptionBudgets which make `kubectl drain` hang right now:
-// the eviction API refuses (429) to evict one of their Pods, and drain
-// retries forever.
-//
-// Only Pods drain waits for count: bound to a node, Running, not terminating,
-// not a mirror Pod, not owned by a DaemonSet, and not an unready Pod the
-// budget lets through (unhealthyPodEvictionPolicy). The message names the
-// cause:
-//
-//   - the budget can never allow an eviction, even with all Pods healthy
-//     (maxUnavailable: 0, minAvailable: 100%, one replica with
-//     minAvailable: 1, ...);
-//   - too few of its Pods are healthy right now;
-//   - it counts no Pods (expectedPods 0: Pods without a controller, or
-//     neither minAvailable nor maxUnavailable set);
-//   - the disruption controller cannot compute it (SyncFailed) or has not
-//     observed its spec yet.
-//
-// One key for all causes: during a rollout a budget moves between "never"
-// and "too few healthy", which must not resolve and re-fire the finding.
-//
-// Fires at the next evaluation (forSeconds: 1, not konmon's --for): a drain
-// hangs as soon as this is true. Rollouts and drains themselves can open it
-// for a while.
-//
-// Ad hoc, before draining a node (`konmon check` ignores forSeconds; or
-// konmon drain-check NODE, which also checks the room for its Pods):
-//
-//   konmon check pdb-blocks-drain --check-param pdb-blocks-drain.node=NODE
-//
-// The node param keeps only budgets with a blocking Pod on that node. Each
-// finding names the nodes its blocking Pods run on (message and "nodes"
-// annotation).
+// Documented in pdb-blocks-drain.md. One key for all causes: during a
+// rollout a budget moves between "never" and "too few healthy", which must
+// not resolve and re-fire the finding.
 import { defineCheck, matchesSelector, KubeObject } from "konmon";
 
 export default defineCheck({
@@ -40,7 +10,6 @@ export default defineCheck({
   reads: ["pods"],
   forSeconds: 1,
   params: {
-    // Only report budgets with a blocking Pod on this node. "": all nodes.
     node: "",
   },
   check(pdb, ctx) {

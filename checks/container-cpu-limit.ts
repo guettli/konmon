@@ -1,21 +1,4 @@
-// Reports containers with a CPU limit: the kernel throttles them (CFS quota)
-// as soon as they use the limit within a scheduling period, even while the
-// node has idle CPU. That shows up as latency spikes and slow starts, not as
-// an error. Without a limit a container can use idle CPU and is still held to
-// its share under contention by its CPU request. Drop the limit and set a
-// request.
-//
-// A limit of 0 is no limit (no CFS quota) and is not reported.
-//
-// Param allowGuaranteed: skip containers whose CPU request equals the limit
-// (Guaranteed QoS on purpose, e.g. for the static CPU manager). A missing
-// request counts as equal: Kubernetes then sets request = limit.
-//
-// Pods of workloads are skipped (reported via the workload), so a default CPU
-// limit from a LimitRange, applied to the Pods only, is not seen here.
-//
-// Long-running containers only: regular containers and native sidecars (init
-// containers with restartPolicy Always).
+// Documented in container-cpu-limit.md.
 import { defineCheck, podSpec, Finding, KubeObject } from "konmon";
 
 const quantity = /^([+-]?(?:\d+\.?\d*|\.\d+))(?:(Ki|Mi|Gi|Ti|Pi|Ei|n|u|m|k|M|G|T|P|E)|([eE][+-]?\d+))?$/;
@@ -63,7 +46,6 @@ export default defineCheck({
     ],
   },
   params: {
-    // Skip containers whose CPU request equals the CPU limit.
     allowGuaranteed: false,
   },
   check(obj, ctx) {

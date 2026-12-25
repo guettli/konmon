@@ -1,10 +1,5 @@
-// Reports StatefulSets whose governing Service or the StorageClass of a
-// volumeClaimTemplate does not exist. Info: many charts never create
-// the headless Service, and a missing StorageClass only matters when the
-// StatefulSet scales up (pvc-not-bound reports the Pending claim then).
-//
-// Ported from k8sgpt (github.com/k8sgpt-ai/k8sgpt, Apache-2.0),
-// pkg/analyzer/statefulset.go.
+// Documented in statefulset-references-missing.md. Ported from k8sgpt
+// (github.com/k8sgpt-ai/k8sgpt, Apache-2.0), pkg/analyzer/statefulset.go.
 import { defineCheck, Finding } from "konmon";
 
 export default defineCheck({

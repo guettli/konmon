@@ -1,9 +1,7 @@
-// Reports suspended CronJobs and Jobs, and cordoned Nodes: often a manual
-// action which was not undone.
-//
-// Ported from k8sgpt (github.com/k8sgpt-ai/k8sgpt, Apache-2.0),
-// pkg/analyzer/cronjob.go and job.go, and Popeye
-// (github.com/derailed/popeye, Apache-2.0), internal/lint/node.go (code 711).
+// Documented in suspended.md. Ported from k8sgpt
+// (github.com/k8sgpt-ai/k8sgpt, Apache-2.0), pkg/analyzer/cronjob.go and
+// job.go, and Popeye (github.com/derailed/popeye, Apache-2.0),
+// internal/lint/node.go (code 711).
 import { defineCheck } from "konmon";
 
 export default defineCheck({

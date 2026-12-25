@@ -1,6 +1,4 @@
-// Reports container images without a tag or with the tag "latest": which
-// version runs depends on when the node pulled it. Images pinned by digest
-// are fine.
+// Documented in container-image-tag.md.
 //
 // Ported from Popeye (github.com/derailed/popeye, Apache-2.0),
 // internal/lint/container.go (codes 100, 101), with proper parsing of

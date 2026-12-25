@@ -1,6 +1,5 @@
-// Reports ValidatingAdmissionPolicyBindings whose policy does not exist.
-//
-// Ported from k8sgpt (github.com/k8sgpt-ai/k8sgpt, Apache-2.0),
+// Documented in admission-policy-missing.md. Ported from k8sgpt
+// (github.com/k8sgpt-ai/k8sgpt, Apache-2.0),
 // pkg/analyzer/validating_admission_policy.go.
 import { defineCheck } from "konmon";
 

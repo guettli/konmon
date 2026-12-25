@@ -1,12 +1,6 @@
-// Reports containers without any resource requests or limits: the
-// scheduler cannot place them sensibly and they are evicted first.
-//
-// Off by default: in most clusters most containers have no requests, which
-// is noise. Enable it with --enable-check container-resources-missing.
-//
-// Ported from Popeye (github.com/derailed/popeye, Apache-2.0),
-// internal/lint/container.go (code 106). Missing limits alone (code 107)
-// are not reported: CPU limits are often left out on purpose.
+// Documented in container-resources-missing.md. Ported from Popeye
+// (github.com/derailed/popeye, Apache-2.0), internal/lint/container.go (code
+// 106). Missing limits alone (code 107) are not reported.
 import { defineCheck, podSpec, Finding, KubeObject } from "konmon";
 
 // Pods of a workload, ReplicaSets of a Deployment and Jobs of a CronJob

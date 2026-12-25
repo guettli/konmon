@@ -1,24 +1,7 @@
-// Reports Helm releases whose newest revision is pending or failed.
-//
-//   - pending-install, pending-upgrade or pending-rollback for longer than
-//     pendingSeconds: helm was killed (or its Pod, e.g. of a CI job) while
-//     it worked, and the revision stays pending forever; every further
-//     helm upgrade fails with "another operation (install/upgrade/rollback)
-//     is in progress". Waiting does not help, so the default is generous
-//     (an upgrade with --wait and migration hooks may take long).
-//   - uninstalling for longer than pendingSeconds.
-//   - failed: the last install, upgrade or rollback failed; the cluster may
-//     run a mix of the old and the new revision. It stays reported until
-//     the next upgrade, rollback or uninstall.
-//
-// Helm stores a revision as a Secret named
-// sh.helm.release.v1.<release>.v<revision> with the labels owner=helm,
+// Documented in helm-release-stuck.md. Helm stores a revision as a Secret
+// named sh.helm.release.v1.<release>.v<revision> with the labels owner=helm,
 // name, version and status, so the metadata is enough. Releases stored in
-// ConfigMaps (HELM_DRIVER=configmap) are not checked: konmon would have to
-// store all ConfigMaps. Only the newest revision of a release is checked:
-// an old failed revision which a later upgrade fixed is history. Releases
-// of a Flux HelmRelease are left to the conditions check (its Ready
-// condition says what failed, and Flux unlocks pending revisions itself).
+// ConfigMaps are not checked: konmon would have to store all ConfigMaps.
 import { defineCheck, parseTime, Context, KubeObject } from "konmon";
 
 // What a pending status means, and what helps. Stable texts.
@@ -60,8 +43,6 @@ export default defineCheck({
   match: { resources: ["secrets"] },
   reads: [fluxHelmReleases],
   params: {
-    // Report a pending revision after this long. 0 disables pending
-    // revisions.
     pendingSeconds: 3600,
   },
   check(obj, ctx) {

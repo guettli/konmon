@@ -1,23 +1,5 @@
-// Reports Pod affinity, Pod anti-affinity and topology spread selectors of
-// a workload which match no Pod in the namespaces they select. The labels
-// of a Pod are written twice, in the pod template and in these selectors,
-// so a typo is easy (app: gw-intrn), or a chart renames its labels (app to
-// app.kubernetes.io/name) and forgets one selector. Kubernetes accepts it,
-// and the selector silently matches nothing: anti-affinity no longer keeps
-// the replicas apart, a spread constraint no longer spreads, a required
-// affinity keeps the Pods Pending.
-//
-// A selector counts as matching if it matches a Pod of a selected namespace
-// or the pod template of a workload there (scaled to zero, a CronJob
-// between runs), the workload's own template included: anti-affinity
-// against its own Pods is the common case. The namespaces are the own one,
-// or those of the term's namespaces and namespaceSelector. Selectors with
-// labels which controllers add (pod-template-hash, job-name) are not
-// checked; objects with a controller are checked at the controller (a
-// Deployment, not its ReplicaSets). Argo Rollouts are checked like
-// Deployments; the labels of their canary, stable, active and preview
-// metadata count. The rules are those of `kubenorm norm` (package
-// podselector), which checks rendered manifests before they are applied.
+// Documented in affinity-selector-matches-no-pods.md. The rules are those of
+// `kubenorm norm` (package podselector); keep them in sync.
 import {
   defineCheck,
   matchesSelector,

@@ -1,16 +1,5 @@
-// Reports Node taints (NoSchedule, NoExecute) which no Pod tolerates: only
-// Pods which tolerate all taints (CNI, log and monitoring agents) can be
-// scheduled there, usually a leftover of maintenance or of a removed
-// workload. Taints which Kubernetes, Cluster API, cluster autoscalers or
-// agents set by themselves are skipped.
-//
-// Only tolerations of a key count: a wildcard toleration (no key, operator
-// Exists; also one per effect, as many DaemonSets have) tolerates every
-// taint and says nothing about whether this one is still wanted.
-//
-// Off by default: a taint which reserves a Node for a workload that is not
-// running right now is legitimate. Enable it with
-// --enable-check taint-not-tolerated.
+// Documented in taint-not-tolerated.md. Only tolerations of a key count: a
+// wildcard toleration says nothing about whether a taint is still wanted.
 //
 // Ported from Popeye (github.com/derailed/popeye, Apache-2.0),
 // internal/lint/node.go (code 700).

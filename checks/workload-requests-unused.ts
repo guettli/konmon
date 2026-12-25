@@ -1,24 +1,4 @@
-// Reports containers of Deployments, StatefulSets and DaemonSets which
-// request far more CPU or memory than they used in the last 7 days (from
-// the database of konmon run), but only while a Node they run on is tight: its Pods request at least
-// tightPercent of its allocatable CPU or memory. The scheduler counts
-// requests, not use, so such requests keep other Pods off the Node
-// although it has room. In a cluster with room to spare, generous requests
-// harm nobody and are not reported.
-//
-// The use comes from the hourly samples which konmon run records from the
-// metrics API (metrics-server): CPU is the 95th percentile of the hourly
-// averages over all Pods of the workload, memory the highest working set.
-// A container is reported if its request is at least factor times that
-// use, and the difference is at least minCPUMillis or minMemoryMiB; for
-// CPU also the highest single sample (of any Pod: a busy primary among idle
-// replicas) must stay below request / factor. The request is the largest
-// one of the running Pods (after VPA, a LimitRange or an in-place resize),
-// else the one of the template. Workloads with less than minHours
-// of samples are not judged. Needs the database: konmon check reports
-// nothing without --use-db. A container which needs its request rarely
-// (a nightly peak older than 7 days, a JVM at start) may look idle: raise
-// factor, or disable the check for it in the config file.
+// Documented in workload-requests-unused.md.
 import { defineCheck, parseQuantity, podRequests, podSpec, KubeObject } from "konmon";
 
 type Res = "cpu" | "memory";
@@ -99,14 +79,10 @@ export default defineCheck({
   // A Node is tight now and then, during a rollout.
   forSeconds: 3600,
   params: {
-    // A Node is tight if its Pods request this share of its CPU or memory.
     tightPercent: 85,
-    // Report a request of at least factor times the use.
     factor: 2,
-    // ... which is at least this much above the use.
     minCPUMillis: 100,
     minMemoryMiB: 128,
-    // Judge only containers with this many hours of samples.
     minHours: 72,
   },
   check(obj, ctx) {

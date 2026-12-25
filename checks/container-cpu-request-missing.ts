@@ -1,20 +1,4 @@
-// Reports containers without a CPU request: the scheduler counts them as
-// using no CPU, so a node can be packed with them, and under contention they
-// get the smallest CPU share (2 of 1024). An explicit request of 0 is the same
-// and is reported too.
-//
-// A container with a CPU limit (above 0) but no request gets request = limit
-// from Kubernetes: that is reported by container-cpu-limit, not here.
-//
-// Pods of workloads are skipped (reported via the workload), so a
-// defaultRequest from a LimitRange, applied to the Pods only, is not seen
-// here: such a workload is reported although its Pods have a request.
-//
-// Overlaps with container-resources-missing (off by default), which reports
-// containers without any requests or limits.
-//
-// Long-running containers only: regular containers and native sidecars (init
-// containers with restartPolicy Always).
+// Documented in container-cpu-request-missing.md.
 import { defineCheck, podSpec, Finding, KubeObject } from "konmon";
 
 const quantity = /^([+-]?(?:\d+\.?\d*|\.\d+))(?:(Ki|Mi|Gi|Ti|Pi|Ei|n|u|m|k|M|G|T|P|E)|([eE][+-]?\d+))?$/;

@@ -1,23 +1,6 @@
-// Reports workloads whose Pods a Service sends traffic to, while the
-// container serving it has no readiness probe: the Service sends traffic as
-// soon as the process starts, before it can answer, and keeps sending it to
-// a process which hangs. The serving container is the one whose port the
-// Service's targetPort names or numbers; if no port matches (numeric ports
-// need not be declared), the workload is reported only if none of its
-// containers has a readiness probe (a Pod is ready only when all its
-// containers are).
-//
-// Not reported: workloads which no Service selects (operators, workers),
-// Services with publishNotReadyAddresses (they send traffic to unready Pods
-// on purpose, e.g. for peer discovery), and a missing liveness probe (one
-// which is too strict restarts healthy containers).
-//
-// Off by default: many apps start fast enough that it does not matter.
-// Enable it with --enable-check container-probes-missing.
-//
-// Ported from Popeye (github.com/derailed/popeye, Apache-2.0),
-// internal/lint/container.go (codes 102, 104), narrowed to what a Service
-// depends on.
+// Documented in container-probes-missing.md. Ported from Popeye
+// (github.com/derailed/popeye, Apache-2.0), internal/lint/container.go
+// (codes 102, 104), narrowed to what a Service depends on.
 import { defineCheck, podSpec, podLabels, matchesSelector, Finding } from "konmon";
 
 function list(names: string[]): string {

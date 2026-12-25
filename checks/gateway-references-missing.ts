@@ -1,10 +1,7 @@
-// Reports Gateway API objects which reference something that does not
-// exist: a Gateway's GatewayClass, an HTTPRoute's parent Gateway, or an
-// HTTPRoute backend Service (or its port).
-//
-// Ported from k8sgpt (github.com/k8sgpt-ai/k8sgpt, Apache-2.0),
-// pkg/analyzer/gateway.go and httproute.go, and Popeye
-// (github.com/derailed/popeye, Apache-2.0), internal/lint/gw.go and gwr.go.
+// Documented in gateway-references-missing.md. Ported from k8sgpt
+// (github.com/k8sgpt-ai/k8sgpt, Apache-2.0), pkg/analyzer/gateway.go and
+// httproute.go, and Popeye (github.com/derailed/popeye, Apache-2.0),
+// internal/lint/gw.go and gwr.go.
 import { defineCheck, Finding } from "konmon";
 
 export default defineCheck({

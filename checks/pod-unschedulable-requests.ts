@@ -1,28 +1,4 @@
-// Reports Pods which are not scheduled for lack of CPU or memory
-// ("Insufficient cpu/memory") although a Node has room for them by the real
-// use: the scheduler counts requests, never use. On such a Node the Pods
-// request much more than they use. The finding names the Node, its
-// unrequested and its unused share, the Pods with the largest requests
-// above their use there, and requests which are easy to miss: set by a
-// LimitRange (annotation kubernetes.io/limit-ranger), an init container
-// which requests more than the containers, the Pod overhead of the
-// RuntimeClass, and Pods being deleted which still count.
-//
-// A real shortage (no Node has room by use either) is not reported here:
-// the check conditions reports the Pod as PodScheduled=False anyway.
-//
-// Pods which also lack another resource ("Insufficient nvidia.com/gpu",
-// "Insufficient ephemeral-storage") are skipped. The use is what the
-// metrics API (metrics-server) reports for the containers, plus the Pod
-// overhead; a Pod without a measurement counts with its requests.
-// Without metrics-server the use equals the requests, so nothing is
-// reported. Nodes are candidates if they are Ready, not cordoned, their
-// NoSchedule and NoExecute taints are tolerated, and they match the
-// nodeSelector and the required node affinity of the Pod; other
-// constraints (Pod affinity, topology spread, ports, the zone of volumes)
-// are not considered, so the Node named is a likely one, not a sure one.
-// Also left out: Nodes at their Pod limit (allocatable pods), and Nodes
-// without an extended resource the Pod requests.
+// Documented in pod-unschedulable-requests.md.
 import { defineCheck, parseQuantity, podRequests, schedulableOn, KubeObject } from "konmon";
 
 type Res = "cpu" | "memory";
@@ -101,9 +77,7 @@ export default defineCheck({
   // The cluster autoscaler may add a Node meanwhile.
   forSeconds: 300,
   params: {
-    // Fits by use: after the Pod this share of the Node stays unused.
     headroomPercent: 10,
-    // How many Pods with requests above their use to name.
     topPods: 3,
   },
   check(pod, ctx) {

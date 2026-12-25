@@ -1,20 +1,8 @@
-// Reports CA bundles which expire soon: the caBundle of admission webhooks,
-// of aggregated APIs (APIService) and of CRD conversion webhooks. When it
-// expires, the API server no longer trusts the webhook or API: admission
-// fails (deploys break, or pass unchecked), or the API is gone. Only the
-// CAs and self-signed certificates of a bundle count, as for the API
-// server: a leaf pasted with its chain does not. Of those
-// relevantCertificate picks the one: private CAs grouped by subject, so
-// that a rotation (old and new CA in the bundle) is quiet.
-// An APIService with insecureSkipTLSVerify does not use its caBundle.
-//
-// The thresholds are the same in all *-expires-soon checks
-// (expirySeverity): warning once 75% of the lifetime (notBefore to
-// notAfter) has passed and at most 30 days are left, critical once 85% has
-// passed and at most 7 days are left, or when expired. The percentage keeps
-// short-lived credentials which are renewed on time quiet, the days keep a
-// 10-year CA quiet for years. Set them for all these checks at once with
-// --check-param '*-expires-soon.warningPercent=80'.
+// Documented in ca-bundle-expires-soon.md. Of the CAs (and self-signed
+// certificates) of a bundle relevantCertificate picks the one: private CAs
+// grouped by subject, so that a rotation (old and new CA in the bundle) is
+// quiet. The thresholds are those of expirySeverity, the same in all
+// *-expires-soon checks.
 import { defineCheck, expirySeverity, relevantCertificate, type Finding } from "konmon";
 
 // utc formats a time stably: the message must not change from one

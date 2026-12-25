@@ -107,14 +107,11 @@ func TestDocMustExplainTheParams(t *testing.T) {
 	}
 }
 
-func TestCoreDocs(t *testing.T) {
-	e, err := Load(CoreFiles().Sources, nil, Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	i := slices.IndexFunc(e.AllChecks(), func(d *Definition) bool { return d.Name == "csr-pending" })
-	if i < 0 || e.AllChecks()[i].Doc == nil {
-		t.Fatal("csr-pending has no doc")
+func TestCoreChecksNeedADoc(t *testing.T) {
+	src := Source{Path: "core/doc-check.ts", Code: docCheck}
+	_, err := Load([]Source{src}, nil, Options{})
+	if err == nil || !strings.Contains(err.Error(), "a core check needs a doc: core/doc-check.md") {
+		t.Fatalf("want error, got %v", err)
 	}
 }
 

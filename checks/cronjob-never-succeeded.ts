@@ -1,6 +1,5 @@
-// Reports CronJobs which have run but never succeeded, while their newest
-// Job failed. Once the newest Job succeeds (or a new one runs), the
-// finding resolves; lastSuccessfulTime alone would keep it until the next
+// Documented in cronjob-never-succeeded.md. The newest Job decides, not
+// lastSuccessfulTime alone, which would keep the finding until the next
 // successful schedule.
 //
 // Ported from Popeye (github.com/derailed/popeye, Apache-2.0),

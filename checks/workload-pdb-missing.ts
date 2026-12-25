@@ -1,14 +1,4 @@
-// Reports Deployments and StatefulSets with more than one replica which no
-// PodDisruptionBudget covers: a node drain (or a cluster autoscaler) may
-// evict all their Pods at once if they share a Node or several Nodes are
-// drained together. With one replica a budget cannot help (it would only
-// block the drain, see pdb-blocks-drain). With a HorizontalPodAutoscaler its
-// minReplicas counts, so the finding does not come and go with the load.
-// Whether a budget is useful (minAvailable 0, maxUnavailable 100%) is not
-// judged: any budget which selects the Pods counts.
-//
-// Off by default: many workloads tolerate a short outage. Enable it with
-// --enable-check workload-pdb-missing.
+// Documented in workload-pdb-missing.md.
 //
 // Ported from Popeye (github.com/derailed/popeye, Apache-2.0),
 // internal/lint/pod.go (code 206), checked per workload instead of per Pod.
