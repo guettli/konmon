@@ -88,3 +88,28 @@ cases:
       spec: {selector: {matchLabels: {app: gone}}}
     expect:
       - {message: PodDisruptionBudget selects no Pods}
+  - name: an Evicted Pod of a removed Deployment does not count
+    resource: poddisruptionbudgets.policy
+    object:
+      kind: PodDisruptionBudget
+      metadata: {name: b, namespace: default}
+      spec: {selector: {matchLabels: {app: gone}}}
+    related:
+      - resource: pods
+        object:
+          metadata: {name: gone-5d8f-xyz, namespace: default, labels: {app: gone}, ownerReferences: [{kind: ReplicaSet, name: gone-5d8f, uid: rs1, controller: true, apiVersion: apps/v1}]}
+          status: {phase: Failed, reason: Evicted}
+    expect:
+      - {message: PodDisruptionBudget selects no Pods}
+  - name: a finished Pod of a Job counts
+    resource: networkpolicies.networking.k8s.io
+    object:
+      kind: NetworkPolicy
+      metadata: {name: backup, namespace: default}
+      spec: {podSelector: {matchLabels: {app: backup}}}
+    related:
+      - resource: pods
+        object:
+          metadata: {name: backup-29000000-abcde, namespace: default, labels: {app: backup}, ownerReferences: [{kind: Job, name: backup-29000000, uid: j1, controller: true, apiVersion: batch/v1}]}
+          status: {phase: Succeeded}
+    expect: []

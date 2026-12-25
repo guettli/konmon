@@ -19,6 +19,14 @@ function selectorString(s: LabelSelector): string {
   return [...labels.sort(), ...exprs].join(",");
 }
 
+// A finished Pod counts only if a Job controls it: Failed (often Evicted)
+// Pods of a removed workload stay until PodGC and would hide the leftover.
+function counts(p: KubeObject): boolean {
+  const phase = p.status?.phase;
+  if (phase !== "Succeeded" && phase !== "Failed") return true;
+  return (p.metadata.ownerReferences ?? []).some((r) => r.controller && r.kind === "Job");
+}
+
 export default defineCheck({
   name: "selector-matches-no-pods",
   severity: "info",
@@ -29,7 +37,7 @@ export default defineCheck({
     const isPDB = ctx.resource.resource === "poddisruptionbudgets";
     const selector = isPDB ? obj.spec?.selector : obj.spec?.podSelector;
     if (selector != null && !isEmptySelector(selector)) {
-      const pods = ctx.list("pods", { namespace: obj.metadata.namespace });
+      const pods = ctx.list("pods", { namespace: obj.metadata.namespace }).filter(counts);
       if (!pods.some((p) => matchesSelector(p.metadata.labels, selector))) {
         findings.push({ message: `${obj.kind ?? ctx.resource.resource} selects no Pods` });
       }

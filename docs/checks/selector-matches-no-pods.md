@@ -15,7 +15,7 @@ Reports PodDisruptionBudgets and NetworkPolicies whose pod selector matches no P
 
 A PodDisruptionBudget whose `spec.selector` matches no Pod in its namespace protects nothing. A NetworkPolicy whose `spec.podSelector` matches no Pod applies to nothing. A peer of an `ingress` or `egress` rule whose `namespaceSelector` matches no Namespace allows nothing. Usually the labels have a typo, or the workload was removed and the PDB or NetworkPolicy left behind.
 
-An empty selector (all Pods, e.g. a default-deny policy; all Namespaces) is fine. The `podSelector` of a peer is not checked: allowing traffic from Pods which run only now and then (Jobs) is normal. The check compares with the Pods which exist now, so a selector for Pods which run only now and then is reported while none runs.
+An empty selector (all Pods, e.g. a default-deny policy; all Namespaces) is fine. The `podSelector` of a peer is not checked: allowing traffic from Pods which run only now and then (Jobs) is normal. The check compares with the Pods which exist now, so a selector for Pods which run only now and then is reported while none runs. Finished Pods count only if a Job controls them: Failed (often Evicted) Pods of a removed workload stay until the Pod garbage collector deletes them, and would hide the leftover PDB or NetworkPolicy.
 
 ## Fix
 
@@ -26,20 +26,22 @@ Compare the selector with the labels of the Pods (`kubectl get pods --show-label
 From the test cases in [selector-matches-no-pods.test.yaml](../../checks/selector-matches-no-pods.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
 <details>
-<summary>Reported in the tests (4)</summary>
+<summary>Reported in the tests (5)</summary>
 
 - pdb without pods: `PodDisruptionBudget selects no Pods`
 - namespace selectors which match no namespace: `ingress namespaceSelector kubernetes.io/metadata.name=monitorng selects no Namespaces`, `egress namespaceSelector team in (a,b),gone selects no Namespaces`
 - same selector in ingress and egress, DoesNotExist: `ingress namespaceSelector team=x selects no Namespaces`, `egress namespaceSelector team=x selects no Namespaces`, `egress namespaceSelector !team,a selects no Namespaces`
 - pdb does not need namespaces: `PodDisruptionBudget selects no Pods`
+- an Evicted Pod of a removed Deployment does not count: `PodDisruptionBudget selects no Pods`
 
 </details>
 
 <details>
-<summary>Not reported in the tests (3)</summary>
+<summary>Not reported in the tests (4)</summary>
 
 - network policy with matching pod, and default-deny
 - default deny
 - namespaces cannot be listed
+- a finished Pod of a Job counts
 
 </details>
