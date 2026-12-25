@@ -14,6 +14,10 @@ export default defineCheck({
   check(pod, ctx) {
     if (!ctx.has("poddisruptionbudgets.policy")) return [];
     if (ctx.params.node !== "" && pod.spec?.nodeName !== ctx.params.node) return [];
+    // The eviction API checks budgets only for Pods which run or will run:
+    // finished and terminating Pods are evicted anyway.
+    const phase = pod.status?.phase;
+    if (phase === "Succeeded" || phase === "Failed" || pod.metadata.deletionTimestamp) return [];
     const names = ctx
       .list("poddisruptionbudgets.policy", { namespace: pod.metadata.namespace })
       // An empty selector selects every Pod of the namespace.
