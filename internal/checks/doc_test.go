@@ -25,6 +25,9 @@ func TestParseDoc(t *testing.T) {
 	if !strings.HasPrefix(d.Body, "Why.") || !strings.HasSuffix(d.Body, "Do it.") {
 		t.Errorf("body %q", d.Body)
 	}
+	if d.Text != "Why.\n\n## Fix\n\nDo it." {
+		t.Errorf("text %q", d.Text)
+	}
 }
 
 func TestParseDocErrors(t *testing.T) {

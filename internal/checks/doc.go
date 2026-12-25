@@ -34,6 +34,8 @@ type Doc struct {
 	From []string
 	// Body is the Markdown after the front matter.
 	Body string
+	// Text is Body without the parameters section.
+	Text string
 	// Params explains the parameters, by name.
 	Params map[string]string
 }
@@ -106,14 +108,18 @@ func (d *Doc) parseParams() error {
 			start = i
 		}
 	}
+	d.Text = d.Body
 	if start < 0 {
 		return nil
 	}
+	end := len(lines)
+	if i := slices.Index(heading[start+1:], true); i >= 0 {
+		end = start + 1 + i
+	}
+	d.Text = strings.TrimSpace(strings.Join(slices.Concat(lines[:start], lines[end:]), "\n"))
 	var last string
-	for i, line := range lines[start+1:] {
+	for _, line := range lines[start+1 : end] {
 		switch {
-		case heading[start+1+i]:
-			return d.paramsFound()
 		case strings.TrimSpace(line) == "":
 			last = ""
 		case strings.HasPrefix(line, "- "):
