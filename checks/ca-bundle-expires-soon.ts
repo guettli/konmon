@@ -3,13 +3,7 @@
 // grouped by subject, so that a rotation (old and new CA in the bundle) is
 // quiet. The thresholds are those of expirySeverity, the same in all
 // *-expires-soon checks.
-import { defineCheck, expirySeverity, relevantCertificate, type Finding } from "konmon";
-
-// utc formats a time stably: the message must not change from one
-// evaluation to the next.
-function utc(t: Date): string {
-  return t.toISOString().slice(0, 16).replace("T", " ") + " UTC";
-}
+import { defineCheck, formatUTC, expirySeverity, relevantCertificate, type Finding } from "konmon";
 
 export default defineCheck({
   name: "ca-bundle-expires-soon",
@@ -56,7 +50,7 @@ export default defineCheck({
       const expired = last.notAfter.getTime() <= ctx.now.getTime();
       findings.push({
         key,
-        message: `${what} ${expired ? "expired" : "expires"} ${utc(last.notAfter)}: ${last.subject}`,
+        message: `${what} ${expired ? "expired" : "expires"} ${formatUTC(last.notAfter)}: ${last.subject}`,
         severity,
         since: expired ? last.notAfter : undefined,
         details: { notAfter: last.notAfter.toISOString(), subject: last.subject, issuer: last.issuer },

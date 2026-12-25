@@ -1,7 +1,7 @@
 // Documented in pvc-full-soon.md. The growth (st.fullAt,
 // st.growthBytesPerDay) comes from the hourly samples of konmon run;
 // without samples (konmon check) it is undefined.
-import { defineCheck, type KubeObject } from "konmon";
+import { defineCheck, formatBytes, type KubeObject } from "konmon";
 
 const day = 24 * 3600 * 1000;
 const sharedProvisioners = new Set(["rancher.io/local-path", "openebs.io/local"]);
@@ -12,16 +12,6 @@ function sharedFilesystem(pv: KubeObject | null): boolean {
     !!(pv.spec?.local || pv.spec?.hostPath) &&
     sharedProvisioners.has(pv.metadata.annotations?.["pv.kubernetes.io/provisioned-by"] ?? "")
   );
-}
-
-function bytes(n: number): string {
-  const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
-  let i = 0;
-  while (n >= 1024 && i < units.length - 1) {
-    n /= 1024;
-    i++;
-  }
-  return `${i === 0 ? Math.round(n) : n.toFixed(1)} ${units[i]}`;
 }
 
 export default defineCheck({
@@ -46,7 +36,7 @@ export default defineCheck({
         severity: left <= ctx.params.criticalDays * day ? "critical" : "warning",
         details: {
           fullAt: st.fullAt.toISOString(),
-          growthPerDay: bytes(st.growthBytesPerDay),
+          growthPerDay: formatBytes(st.growthBytesPerDay),
           availableBytes: st.availableBytes ?? "",
         },
       },

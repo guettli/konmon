@@ -3,13 +3,7 @@
 // would be reported forever.
 //
 // Ported from check-conditions (github.com/guettli/check-conditions).
-import { defineCheck, parseTime } from "konmon";
-
-// utc formats a time stably: the message must not change from one
-// evaluation to the next.
-function utc(t: Date): string {
-  return t.toISOString().slice(0, 16).replace("T", " ") + " UTC";
-}
+import { defineCheck, formatUTC, parseTime } from "konmon";
 
 // The reboot of the Node which ended the container last; undefined if
 // there is none (or it is not known). containerd ends the containers of
@@ -58,7 +52,7 @@ export default defineCheck({
         const details: Record<string, string | number> = { restartCount: restarts, state };
         let message = `container ${name} restarted ${restarts} times, currently ${state}`;
         if (reboot) {
-          message += ` (the last restart: the Node rebooted at ${utc(reboot)})`;
+          message += ` (the last restart: the Node rebooted at ${formatUTC(reboot)})`;
           details.nodeRebootedAt = reboot.toISOString();
         }
         findings.push({ key: name, container: name, message, details });

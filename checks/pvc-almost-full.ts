@@ -1,7 +1,7 @@
 // Documented in pvc-almost-full.md. Volumes on a shared filesystem are
 // recognized by the provisioner (pv.kubernetes.io/provisioned-by) of a
 // local or hostPath PV.
-import { defineCheck, type KubeObject } from "konmon";
+import { defineCheck, formatBytes, type KubeObject } from "konmon";
 
 // Provisioners whose volumes are directories on the node's filesystem.
 const sharedProvisioners = new Set(["rancher.io/local-path", "openebs.io/local"]);
@@ -20,16 +20,6 @@ function percent(used: number | undefined, free: number | undefined, total: numb
   if (used !== undefined && free !== undefined && used + free > 0) return (100 * used) / (used + free);
   if (used !== undefined && total) return (100 * used) / total;
   return undefined;
-}
-
-function bytes(n: number): string {
-  const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
-  let i = 0;
-  while (n >= 1024 && i < units.length - 1) {
-    n /= 1024;
-    i++;
-  }
-  return `${i === 0 ? n : n.toFixed(1)} ${units[i]}`;
 }
 
 // readOnly: the claim is only ReadOnlyMany, or all running Pods which use
@@ -92,11 +82,11 @@ export default defineCheck({
     };
     const findings = [];
     if (full(space)) {
-      const free = st.availableBytes !== undefined ? `, ${bytes(st.availableBytes)} free` : "";
-      const of = st.capacityBytes !== undefined ? ` of ${bytes(st.capacityBytes)}` : "";
+      const free = st.availableBytes !== undefined ? `, ${formatBytes(st.availableBytes)} free` : "";
+      const of = st.capacityBytes !== undefined ? ` of ${formatBytes(st.capacityBytes)}` : "";
       findings.push({
         key: "bytes",
-        message: `volume is ${Math.floor(space)}% full (${bytes(st.usedBytes ?? 0)} used${of}${free})`,
+        message: `volume is ${Math.floor(space)}% full (${formatBytes(st.usedBytes ?? 0)} used${of}${free})`,
         details: {
           node: st.node,
           pod: st.pod,
