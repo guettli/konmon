@@ -9,6 +9,8 @@ Only tolerations of a key count. A wildcard toleration (no key, operator `Exists
 
 `PreferNoSchedule` taints are not reported. Neither are taints which Kubernetes, Cluster API, cluster autoscalers (also Karpenter) or agents (Cilium) set by themselves, nor the control-plane taint.
 
+The Pods of a Job count even when finished; other finished Pods do not: Failed (often Evicted) Pods of a removed workload stay until the Pod garbage collector deletes them, and would hide the leftover taint. The Pod templates of CronJobs which are not suspended count too, so a Node reserved for a CronJob is not reported between two runs.
+
 The check is off by default: a taint which reserves a Node for a workload that is not running right now is legitimate. Enable it with `--enable-check taint-not-tolerated`.
 
 ## Fix

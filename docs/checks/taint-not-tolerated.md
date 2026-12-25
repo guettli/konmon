@@ -9,7 +9,7 @@ Reports Node taints (NoSchedule, NoExecute) which no Pod tolerates: only Pods wh
 | Severity | info |
 | Default | off (`--enable-check taint-not-tolerated` turns it on) |
 | Runs on | `nodes` |
-| Reads | `pods` |
+| Reads | `pods`, `cronjobs.batch` |
 | Ported from | Popeye |
 | Source | [taint-not-tolerated.ts](../../checks/taint-not-tolerated.ts), [taint-not-tolerated.md](../../checks/taint-not-tolerated.md), [taint-not-tolerated.test.yaml](../../checks/taint-not-tolerated.test.yaml) |
 
@@ -18,6 +18,8 @@ A taint which no Pod tolerates keeps workloads off the Node: it runs only the ag
 Only tolerations of a key count. A wildcard toleration (no key, operator `Exists`; also one per effect, as many DaemonSets have) tolerates every taint and says nothing about whether this one is still wanted.
 
 `PreferNoSchedule` taints are not reported. Neither are taints which Kubernetes, Cluster API, cluster autoscalers (also Karpenter) or agents (Cilium) set by themselves, nor the control-plane taint.
+
+The Pods of a Job count even when finished; other finished Pods do not: Failed (often Evicted) Pods of a removed workload stay until the Pod garbage collector deletes them, and would hide the leftover taint. The Pod templates of CronJobs which are not suspended count too, so a Node reserved for a CronJob is not reported between two runs.
 
 The check is off by default: a taint which reserves a Node for a workload that is not running right now is legitimate. Enable it with `--enable-check taint-not-tolerated`.
 
@@ -37,10 +39,11 @@ From the test cases in [taint-not-tolerated.test.yaml](../../checks/taint-not-to
 </details>
 
 <details>
-<summary>Not reported in the tests (1)</summary>
+<summary>Not reported in the tests (2)</summary>
 
 - tolerated with Exists and without effect
+- a CronJob between two runs, without Pods
 
 </details>
 
-2 more cases test details of findings.
+4 more cases test details of findings.
