@@ -68,3 +68,16 @@ cases:
           spec: {tolerations: [{key: dedicated, operator: Exists, effect: NoSchedule}, {key: gen, operator: Gt, value: "3"}]}
     expect:
       - {key: "dedicated=db:NoExecute"}
+  - name: a finished Pod shows the taint is still used
+    resource: nodes
+    available: [pods]
+    object:
+      metadata: {name: n1}
+      spec: {taints: [{key: batch, effect: NoSchedule}]}
+    related:
+      - resource: pods
+        object:
+          metadata: {name: nightly-29000000-abcde, namespace: x}
+          spec: {tolerations: [{key: batch, operator: Exists, effect: NoSchedule}]}
+          status: {phase: Succeeded}
+    expect: []

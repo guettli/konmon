@@ -1,4 +1,5 @@
-// Documented in taint-not-tolerated.md. Only tolerations of a key count: a
+// Documented in taint-not-tolerated.md. Finished Pods count (CronJobs). Only
+// tolerations of a key count: a
 // wildcard toleration says nothing about whether a taint is still wanted.
 //
 // Ported from Popeye (github.com/derailed/popeye, Apache-2.0),
