@@ -26,15 +26,16 @@ Compare the selector with the labels of the Pods (`kubectl get pods --show-label
 From the test cases in [selector-matches-no-pods.test.yaml](../../checks/selector-matches-no-pods.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
 <details>
-<summary>Reported in the tests (8)</summary>
+<summary>Reported in the tests (9)</summary>
 
 - pdb without pods: `PodDisruptionBudget selects no Pods`
 - namespace selectors which match no namespace: `ingress namespaceSelector kubernetes.io/metadata.name=monitorng selects no Namespaces`, `egress namespaceSelector team in (a,b),gone selects no Namespaces`
 - same selector in ingress and egress, DoesNotExist: `ingress namespaceSelector team=x selects no Namespaces`, `egress namespaceSelector team=x selects no Namespaces`, `egress namespaceSelector !team,a selects no Namespaces`
 - pdb does not need namespaces: `PodDisruptionBudget selects no Pods`
 - an Evicted Pod of a removed Deployment does not count: `PodDisruptionBudget selects no Pods`
-- a NetworkPolicy which matches only an Evicted Pod, next to a running Pod: `NetworkPolicy selects no Pods`
+- an Evicted Pod with a Job ref which is not its controller does not count: `NetworkPolicy selects no Pods`
 - a PDB which matches only finished Pods of a Job protects nothing: `PodDisruptionBudget selects no Pods`
+- a CronJob of another namespace does not count: `NetworkPolicy selects no Pods`
 - a suspended CronJob does not count: `NetworkPolicy selects no Pods`
 
 </details>
@@ -47,6 +48,6 @@ From the test cases in [selector-matches-no-pods.test.yaml](../../checks/selecto
 - namespaces cannot be listed
 - a failed Pod of a Job counts for a NetworkPolicy
 - a Pod without a phase counts
-- a NetworkPolicy for a CronJob between two runs, not a suspended one
+- a NetworkPolicy for a CronJob between two runs
 
 </details>

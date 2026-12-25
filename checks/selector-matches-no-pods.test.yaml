@@ -113,7 +113,7 @@ cases:
           metadata: {name: backup-29000000-abcde, namespace: default, labels: {app: backup}, ownerReferences: [{kind: Job, name: backup-29000000, uid: j1, controller: true, apiVersion: batch/v1}]}
           status: {phase: Failed}
     expect: []
-  - name: a NetworkPolicy which matches only an Evicted Pod, next to a running Pod
+  - name: an Evicted Pod with a Job ref which is not its controller does not count
     resource: networkpolicies.networking.k8s.io
     object:
       kind: NetworkPolicy
@@ -138,7 +138,6 @@ cases:
         object:
           metadata: {name: backup-29000000-abcde, namespace: default, labels: {app: backup}, ownerReferences: [{kind: Job, name: backup-29000000, uid: j1, controller: true, apiVersion: batch/v1}]}
           status: {phase: Succeeded}
-      - {resource: pods, object: {metadata: {name: pending, namespace: default, labels: {app: other}}}}
     expect:
       - {message: PodDisruptionBudget selects no Pods}
   - name: a Pod without a phase counts
@@ -150,7 +149,7 @@ cases:
     related:
       - {resource: pods, object: {metadata: {name: p, namespace: default, labels: {app: web}}}}
     expect: []
-  - name: a NetworkPolicy for a CronJob between two runs, not a suspended one
+  - name: a NetworkPolicy for a CronJob between two runs
     resource: networkpolicies.networking.k8s.io
     available: [pods]
     object:
@@ -162,11 +161,21 @@ cases:
         object:
           metadata: {name: backup, namespace: default}
           spec: {jobTemplate: {spec: {template: {metadata: {labels: {app: backup}}}}}}
+    expect: []
+  - name: a CronJob of another namespace does not count
+    resource: networkpolicies.networking.k8s.io
+    available: [pods]
+    object:
+      kind: NetworkPolicy
+      metadata: {name: backup, namespace: default}
+      spec: {podSelector: {matchLabels: {app: backup}}}
+    related:
       - resource: cronjobs.batch
         object:
-          metadata: {name: old, namespace: default}
-          spec: {suspend: true, jobTemplate: {spec: {template: {metadata: {labels: {app: old}}}}}}
-    expect: []
+          metadata: {name: backup, namespace: other}
+          spec: {jobTemplate: {spec: {template: {metadata: {labels: {app: backup}}}}}}
+    expect:
+      - {message: NetworkPolicy selects no Pods}
   - name: a suspended CronJob does not count
     resource: networkpolicies.networking.k8s.io
     available: [pods]
