@@ -12,7 +12,7 @@ require (
 	github.com/guettli/kubenorm v1.81.0
 	github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2
 	github.com/spf13/cobra v1.10.2
-	github.com/spf13/pflag v1.0.10
+	github.com/spf13/pflag v1.1.0
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/crypto/x509roots/fallback v0.0.0-20261221220334-4677eb4e1796
 	golang.org/x/sync v0.25.0
