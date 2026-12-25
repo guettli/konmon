@@ -28,7 +28,10 @@ func checkPages(dir string, defs []*checks.Definition, core *checks.Files) error
 		tests[tf.Check] = tf
 	}
 	for _, d := range defs {
-		page := checkPage(d, tests[d.Name])
+		page, err := checkPage(d, tests[d.Name])
+		if err != nil {
+			return err
+		}
 		if err := os.WriteFile(filepath.Join(dir, d.Name+".md"), page, 0o644); err != nil { //nolint:gosec // docs in the repo
 			return err
 		}
@@ -36,7 +39,7 @@ func checkPages(dir string, defs []*checks.Definition, core *checks.Files) error
 	return nil
 }
 
-func checkPage(d *checks.Definition, tf *checks.TestFile) []byte {
+func checkPage(d *checks.Definition, tf *checks.TestFile) ([]byte, error) {
 	file := path.Base(d.Path)
 	base := strings.TrimSuffix(file, path.Ext(file))
 	src := "../../checks/"
@@ -94,7 +97,10 @@ func checkPage(d *checks.Definition, tf *checks.TestFile) []byte {
 		}
 		slices.Sort(names)
 		for _, name := range names {
-			v, _ := json.Marshal(d.Params[name])
+			v, err := json.Marshal(d.Params[name])
+			if err != nil {
+				return nil, fmt.Errorf("%s: param %s: %w", d.Name, name, err)
+			}
 			fmt.Fprintf(&b, "| `%s` | %s | %s |\n", name, code(string(v)), strings.ReplaceAll(relink(d.Doc.Params[name], src), "|", `\|`))
 		}
 		b.WriteString("\n")
@@ -103,7 +109,7 @@ func checkPage(d *checks.Definition, tf *checks.TestFile) []byte {
 	if tf != nil {
 		examples(&b, tf, base, src)
 	}
-	return append(bytes.TrimRight(b.Bytes(), "\n"), '\n')
+	return append(bytes.TrimRight(b.Bytes(), "\n"), '\n'), nil
 }
 
 var mdLink = regexp.MustCompile(`\]\(([^)\s]+)\)`)
