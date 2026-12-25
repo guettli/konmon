@@ -9,6 +9,7 @@ Reports containers without a CPU request: the scheduler counts them as using no 
 | Severity | info |
 | Default | on (`--disable-check container-cpu-request-missing` turns it off) |
 | Runs on | `pods`, `deployments.apps`, `statefulsets.apps`, `daemonsets.apps`, `replicasets.apps`, `jobs.batch`, `cronjobs.batch` |
+| Reads | `limitranges` |
 | Source | [container-cpu-request-missing.ts](../../checks/container-cpu-request-missing.ts), [container-cpu-request-missing.md](../../checks/container-cpu-request-missing.md), [container-cpu-request-missing.test.yaml](../../checks/container-cpu-request-missing.test.yaml) |
 
 The scheduler places Pods by their requests. A container without a CPU request counts as using no CPU, so many of them can land on one node. When the CPUs of the node are busy, the kernel shares the time by the requests: a container without a request gets the smallest share (2 of 1024) and starves next to containers which have one. An explicit request of `0` is the same and is reported too.
@@ -17,7 +18,7 @@ A container with a CPU limit above 0 but no request gets the limit as its reques
 
 Only long-running containers are checked: regular containers and native sidecars (init containers with `restartPolicy: Always`).
 
-Pods of a workload are reported via the workload. So a `defaultRequest` of a LimitRange, which Kubernetes applies to the Pods only, is not seen: such a workload is reported although its Pods have a request.
+Pods of a workload are reported via the workload. A LimitRange of type `Container` with a CPU `defaultRequest` (or `default`, `max` or `min`, from which Kubernetes fills it in) in the namespace gives the Pods a request when they are created: then a container of a workload without a CPU request is not reported. Pods created before the LimitRange have no request, but their workload is no longer reported.
 
 The check overlaps with `container-resources-missing` (off by default), which reports containers without any requests or limits.
 
@@ -44,4 +45,4 @@ From the test cases in [container-cpu-request-missing.test.yaml](../../checks/co
 
 </details>
 
-4 more cases test details of findings.
+6 more cases test details of findings.
