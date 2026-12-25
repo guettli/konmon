@@ -210,6 +210,10 @@ func TestAlertsHaveTheDocOfTheirCheck(t *testing.T) {
 	if a := alert("unknown", nil); a["description"] != "" || a["runbook_url"] != "" {
 		t.Errorf("unknown: %v", a)
 	}
+	f := checks.Finding{Check: checks.ErrorCheck, Severity: "warning", Key: "conditions", Message: "failed"}
+	if a := c.alert(&store.FindingRow{Finding: f, FirstSeen: now}, now, now).Annotations; a["runbook_url"] != "https://example.org/conditions" || a["description"] != "" {
+		t.Errorf("check-error: %v", a)
+	}
 	// A detail of the finding wins.
 	if a := alert("conditions", map[string]string{"description": "this one"}); a["description"] != "this one" {
 		t.Errorf("detail: %v", a)

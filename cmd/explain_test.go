@@ -56,3 +56,33 @@ export default defineCheck({ name: "mine", match: { resources: ["pods"] }, param
 		}
 	}
 }
+
+func TestExplainOverrideAndDisabled(t *testing.T) {
+	own := `import { defineCheck } from "konmon";
+export default defineCheck({ name: "csr-pending", match: { resources: ["pods"] }, params: { n: 1 }, check() { return []; } });
+`
+	files, err := checks.ReadFiles(fstest.MapFS{"csr-pending.ts": {Data: []byte(own)}}, "own")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := checks.Load(checks.CoreFiles().Sources, files.Sources, checks.Options{Disabled: []string{"csr-pending"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d *checks.Definition
+	for _, c := range e.AllChecks() {
+		if c.Name == "csr-pending" {
+			d = c
+		}
+	}
+	got := explain(d, e.State("csr-pending"), "v1.2.3")
+	for _, w := range []string{"disabled", "Source: own/csr-pending.ts.", "has no doc", "The defaults: the check does not run."} {
+		if !strings.Contains(got, w) {
+			t.Errorf("no %q in\n%s", w, got)
+		}
+	}
+	// The page of the core check describes other code.
+	if strings.Contains(got, "github.com") {
+		t.Errorf("a user check which replaces a core check has no page:\n%s", got)
+	}
+}

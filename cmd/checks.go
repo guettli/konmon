@@ -282,18 +282,23 @@ var checksExplainCmd = &cobra.Command{
 	Short: "Show the documentation of a check",
 	Long: `Show what a check reports, why it matters, how to fix it, its parameters
 and where it runs: from its doc (NAME.md next to the check). Works for the
-core checks and for your own (--checks DIR).`,
+core checks and for your own (--checks DIR). The output is Markdown.`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		e, _, err := checksFlags.engine(slog.New(slog.DiscardHandler), nil)
 		if err != nil {
 			return err
 		}
-		i := slices.IndexFunc(e.AllChecks(), func(d *checks.Definition) bool { return d.Name == args[0] })
+		if args[0] == checks.ErrorCheck {
+			_, err = io.WriteString(cmd.OutOrStdout(), "check-error is not a check: a finding of this name reports that a check failed (threw) for some objects; its key is the check. Their previous findings stay open meanwhile.\n")
+			return err
+		}
+		all := e.AllChecks()
+		i := slices.IndexFunc(all, func(d *checks.Definition) bool { return d.Name == args[0] })
 		if i < 0 {
 			return fmt.Errorf("no check %q: konmon checks list --all lists them", args[0])
 		}
-		_, err = io.WriteString(cmd.OutOrStdout(), explain(e.AllChecks()[i], e.State(args[0]), buildVersion()))
+		_, err = io.WriteString(cmd.OutOrStdout(), explain(all[i], e.State(args[0]), buildVersion()))
 		return err
 	},
 }
@@ -316,7 +321,12 @@ func explain(d *checks.Definition, state, version string) string {
 		b.WriteString(d.Doc.Text + "\n\n")
 	}
 	if len(d.Params) > 0 {
-		fmt.Fprintf(&b, "## Parameters\n\n--check-param %s.NAME=VALUE\n\n", d.Name)
+		b.WriteString("## Parameters\n\n")
+		if state != "enabled" {
+			// Only the checks which run get the values of --check-param.
+			b.WriteString("The defaults: the check does not run. ")
+		}
+		fmt.Fprintf(&b, "--check-param %s.NAME=VALUE\n\n", d.Name)
 		for _, name := range slices.Sorted(maps.Keys(d.Params)) {
 			v, err := json.Marshal(d.Params[name])
 			if err != nil {

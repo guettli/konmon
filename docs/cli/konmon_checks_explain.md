@@ -6,7 +6,7 @@ Show the documentation of a check
 
 Show what a check reports, why it matters, how to fix it, its parameters
 and where it runs: from its doc (NAME.md next to the check). Works for the
-core checks and for your own (--checks DIR).
+core checks and for your own (--checks DIR). The output is Markdown.
 
 ```
 konmon checks explain NAME [flags]

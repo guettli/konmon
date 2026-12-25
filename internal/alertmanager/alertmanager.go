@@ -210,6 +210,11 @@ func (c *Client) alert(r *store.FindingRow, now, endsAt time.Time) Alert {
 	annotations["summary"] = strings.TrimSpace(f.Line(now))
 	// A detail of the same name wins: it is about this finding.
 	doc := c.Docs[f.Check]
+	if f.Check == checks.ErrorCheck {
+		// The key is the check which failed: its page helps, what it
+		// reports does not.
+		doc = CheckDoc{RunbookURL: c.Docs[f.Key].RunbookURL}
+	}
 	for k, v := range map[string]string{"description": doc.Description, "runbook_url": doc.RunbookURL} {
 		if _, ok := annotations[k]; !ok && v != "" {
 			annotations[k] = v
