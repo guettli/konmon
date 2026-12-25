@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -275,6 +277,75 @@ konmon repository.`,
 	},
 }
 
+var checksExplainCmd = &cobra.Command{
+	Use:   "explain NAME",
+	Short: "Show the documentation of a check",
+	Long: `Show what a check reports, why it matters, how to fix it, its parameters
+and where it runs: from its doc (NAME.md next to the check). Works for the
+core checks and for your own (--checks DIR). The output is Markdown.`,
+	Args: cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		e, _, err := checksFlags.engine(slog.New(slog.DiscardHandler), nil)
+		if err != nil {
+			return err
+		}
+		if args[0] == checks.ErrorCheck {
+			_, err = io.WriteString(cmd.OutOrStdout(), "check-error is not a check: a finding of this name reports that a check failed (threw) for some objects; its key is the check. Their previous findings stay open meanwhile.\n")
+			return err
+		}
+		all := e.AllChecks()
+		i := slices.IndexFunc(all, func(d *checks.Definition) bool { return d.Name == args[0] })
+		if i < 0 {
+			return fmt.Errorf("no check %q: konmon checks list --all lists them", args[0])
+		}
+		_, err = io.WriteString(cmd.OutOrStdout(), explain(all[i], e.State(args[0]), buildVersion()))
+		return err
+	},
+}
+
+// explain is the documentation of a check for the terminal: Markdown.
+func explain(d *checks.Definition, state, version string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# %s\n\n", d.Name)
+	if desc := d.Description(); desc != "" {
+		b.WriteString(desc + "\n\n")
+	}
+	fmt.Fprintf(&b, "Severity: %s, %s. Runs on: %s.", d.Severity, state, strings.Join(d.MatchResources, ", "))
+	if len(d.ReadsResources) > 0 {
+		fmt.Fprintf(&b, " Reads: %s.", strings.Join(d.ReadsResources, ", "))
+	}
+	fmt.Fprintf(&b, " Source: %s.\n\n", d.Path)
+	if d.Doc == nil {
+		b.WriteString("The check has no doc: put NAME.md next to it (see docs/checks.md).\n\n")
+	} else if d.Doc.Text != "" {
+		b.WriteString(d.Doc.Text + "\n\n")
+	}
+	if len(d.Params) > 0 {
+		b.WriteString("## Parameters\n\n")
+		if state != "enabled" {
+			// Only the checks which run get the values of --check-param.
+			b.WriteString("The defaults: the check does not run. ")
+		}
+		fmt.Fprintf(&b, "--check-param %s.NAME=VALUE\n\n", d.Name)
+		for _, name := range slices.Sorted(maps.Keys(d.Params)) {
+			v, err := json.Marshal(d.Params[name])
+			if err != nil {
+				v = []byte(fmt.Sprint(d.Params[name]))
+			}
+			fmt.Fprintf(&b, "- %s = %s", name, v)
+			if d.Doc != nil && d.Doc.Params[name] != "" {
+				b.WriteString(": " + d.Doc.Params[name])
+			}
+			b.WriteString("\n")
+		}
+		b.WriteString("\n")
+	}
+	if url := d.PageURL(version); url != "" {
+		fmt.Fprintf(&b, "More, with examples: %s\n", url)
+	}
+	return strings.TrimRight(b.String(), "\n") + "\n"
+}
+
 var checksTypesCmd = &cobra.Command{
 	Use:   "types",
 	Short: "Print konmon.d.ts, the TypeScript types for writing checks",
@@ -289,7 +360,7 @@ func init() {
 	checksFlags.register(checksCmd.PersistentFlags())
 	checksListCmd.Flags().BoolVar(&checksListAll, "all", false,
 		"Also list the checks which are disabled or off by default, with a STATE column.")
-	checksCmd.AddCommand(checksListCmd, checksTestCmd, checksTypesCmd)
+	checksCmd.AddCommand(checksListCmd, checksExplainCmd, checksTestCmd, checksTypesCmd)
 	rootCmd.AddCommand(checksCmd)
 }
 

@@ -94,7 +94,7 @@ Parameters of the checks: see [Checks](checks.md#core-checks).
 | `container` | e.g. for `pod-container-restarts` |
 | `key` | the finding key, if there is no condition or container |
 
-Annotations: `summary` (the output line), `since`, and the finding's `details` (for `conditions`: `status`, `reason`, `message`).
+Annotations: `summary` (the output line), `since`, the finding's `details` (for `conditions`: `status`, `reason`, `message`), `description` (what the check reports, from its [doc](checks.md#docs); also for your own checks with a doc) and, for the core checks, `runbook_url`: the [page of the check](checks/csr-pending.md) with why it matters and how to fix it, for the version of konmon (`main` for a build which is not a release). A detail named `description` or `runbook_url` wins. A `check-error` alert gets the `runbook_url` of the check which failed. `konmon checks explain CHECK` shows the same in the terminal.
 
 A firing alert about a Pod also gets the annotation `logs`: the last `--alert-log-lines` (40) log lines of the container, at most `--alert-log-bytes` (4096) bytes, cut at the front (the first line is then `[... truncated by konmon ...]`). The logs are of the previous instance if the container restarted (that is the one which crashed), else of the current one. The first line says which:
 

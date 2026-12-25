@@ -64,6 +64,9 @@ konmon check --context prod --min-severity crit   # only critical
 # A check named as an argument shows and fails on its info findings too: a CI gate.
 konmon check pod-evicted -n my-app
 
+# What does a check report, why does it matter, how to fix it?
+konmon checks explain pod-evicted
+
 # Resources created by hand, not in git (like korphan): exit code 1 if there are any.
 konmon orphaned -n my-app
 
@@ -111,7 +114,7 @@ In a cluster: `kubectl apply -k 'github.com/guettli/konmon/deploy?ref=main'` to 
 ## Documentation
 
 - [Using konmon](docs/usage.md): `check`, `findings`, `history`, `web`, `drain-check`, `volumes`, `certs`, `suggest-requests`, the database
-- [Checks](docs/checks.md): the core checks, and how to write your own in TypeScript
+- [Checks](docs/checks.md): the core checks (each with [a page](docs/checks/csr-pending.md)), and how to write your own in TypeScript
 - [Ignoring findings](docs/config.md): the config file, teaching condition polarity, escalating findings which stay, `konmon triage`
 - [Running in a cluster](docs/deploy.md): manifests, flags, alerts, memory
 - [CLI reference](docs/cli/konmon.md) (generated)
