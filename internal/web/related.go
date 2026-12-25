@@ -1,15 +1,12 @@
 package web
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
 	"time"
-
-	"go.yaml.in/yaml/v3"
 
 	"github.com/guettli/konmon/internal/checks"
 	"github.com/guettli/konmon/internal/config"
@@ -166,15 +163,13 @@ func (s *Server) rules(w http.ResponseWriter, r *http.Request) {
 		}
 		rule.Comment = "TODO: why this is fine"
 		rule.Until = now.AddDate(0, 3, 0).UTC().Format(time.DateOnly)
-		var buf bytes.Buffer
-		enc := yaml.NewEncoder(&buf)
-		enc.SetIndent(2)
 		// A list item, to add under ignore: in the config file.
-		if err := enc.Encode([]config.IgnoreRule{rule}); err != nil {
+		data, err := config.MarshalYAML([]config.IgnoreRule{rule})
+		if err != nil {
 			s.fail(w, fmt.Errorf("rule as YAML: %w", err))
 			return
 		}
-		result = append(result, RuleOption{Label: o.label, YAML: buf.String(), Matches: n})
+		result = append(result, RuleOption{Label: o.label, YAML: string(data), Matches: n})
 	}
 	s.writeJSON(w, result)
 }
