@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/dop251/goja"
@@ -46,6 +47,8 @@ type Definition struct {
 	Interval time.Duration
 	// Params are the effective parameters: defaults merged with overrides.
 	Params map[string]any
+	// Doc is the documentation of the check (NAME.md), nil if it has none.
+	Doc *Doc
 	// defaults are the parameters of the source, for test cases.
 	defaults map[string]any
 
@@ -174,7 +177,25 @@ func define(src Source, prg *goja.Program, core bool) (*Definition, error) {
 			return nil, fmt.Errorf("%s: unknown entry %q in uses (known: history, volume-stats, container-usage, usage-history, credentials, server-version, node-boots, apiserver-readyz)", src.Path, u)
 		}
 	}
+	if src.Doc != "" {
+		// The doc is found by the file name; explain, pages and alerts
+		// find it by the check name.
+		if base := path.Base(src.Path); strings.TrimSuffix(base, path.Ext(base)) != d.Name {
+			return nil, fmt.Errorf("%s: a check with a doc must be in a file named like the check: %s.ts", src.Path, d.Name)
+		}
+		if d.Doc, err = ParseDoc([]byte(src.Doc)); err != nil {
+			return nil, fmt.Errorf("%s: %w", docPath(src.Path), err)
+		}
+		if err := d.Doc.checkParams(d.defaults); err != nil {
+			return nil, fmt.Errorf("%s: %w", docPath(src.Path), err)
+		}
+	}
 	return d, nil
+}
+
+// docPath is the doc of a check file: NAME.md next to NAME.ts or NAME.js.
+func docPath(checkPath string) string {
+	return strings.TrimSuffix(checkPath, path.Ext(checkPath)) + ".md"
 }
 
 // runProgram runs a bundled check file and returns its default export.

@@ -75,6 +75,11 @@ func checksTable(path string) error {
 			}
 			file := strings.TrimPrefix(d.Path, "core/")
 			reports, from := describe(sources[d.Path])
+			if d.Doc != nil {
+				file = strings.TrimSuffix(file, filepath.Ext(file)) + ".md"
+				reports = strings.ReplaceAll(d.Doc.Summary, "|", `\|`)
+				from = strings.Join(d.Doc.From, ", ")
+			}
 			def := "on"
 			if !d.EnabledByDefault {
 				def = "off"
