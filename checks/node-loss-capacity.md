@@ -4,7 +4,7 @@ summary: "Nodes whose loss (a drain, an upgrade, a failure) leaves Pods unschedu
 
 A cluster which runs fine today may have no room for the Pods of a Node once that Node is gone: during a node upgrade, a drain, or a failure. Every Node is tried, not only the largest: the worst one to lose is often the one with the most requests, or the only one some Pods may run on. The message names the Pods which fit nowhere and why (all of them in the detail `pods`).
 
-The Pods which move are those a controller recreates. DaemonSet Pods, mirror (static) Pods, finished Pods and Pods being deleted do not move, nor Pods without a controller (`pod-unmanaged` reports them; a drain deletes them for good).
+The Pods which move are those a controller recreates. DaemonSet Pods, mirror (static) Pods, finished Pods and Pods being deleted do not move (Pods being deleted are gone soon, so they do not take room on the other Nodes either), nor Pods without a controller (`pod-unmanaged` reports them; a drain deletes them for good).
 
 The Pods are placed one by one, the largest memory request first, on the first candidate Node in the order of their room before (most free share of CPU and memory first). One Node at a time is what counts: a Pod which requests 4 CPUs does not fit if no single Node has 4 free, however much is free in total. Pods which fit nowhere are tried again while others can be placed (Pod affinity to a Pod placed later). A Node is a candidate if the scheduler would take the Pod there:
 

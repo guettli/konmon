@@ -55,6 +55,8 @@ const systemNamespaces = new Set(["kube-system", "kube-public", "kube-node-lease
 // tool's types are in the cluster (a GitOps tool may run in another
 // cluster), unless the tool has requires: the API group it needs here.
 // fieldManagers: the names in metadata.managedFields of what the tool writes.
+// Argo CD sets no tracking annotation on some objects (CRDs), the field
+// manager is there anyway.
 const managers: {
   name: string;
   labels: string[];

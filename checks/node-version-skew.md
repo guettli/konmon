@@ -6,7 +6,7 @@ The [version skew policy](https://kubernetes.io/releases/version-skew-policy/) s
 
 A kubelet exactly at the limit is reported as info: it is supported now, but the next upgrade of the control plane needs it upgraded first.
 
-konmon asks the API server for its version with every discovery. During an upgrade of a control plane with several API servers both versions count for 30 minutes, as the policy says: the kubelet must not be newer than the oldest API server, nor too far behind the newest. Virtual kubelets (virtual-kubelet, Liqo) are not checked: their version is not one of a kubelet.
+konmon asks the API server for its version with every discovery. During an upgrade of a control plane with several API servers both versions count for 30 minutes (konmon's choice). As the policy says, the kubelet must not be newer than the oldest API server, nor too far behind the newest. Virtual kubelets (virtual-kubelet, Liqo) are not checked: their version is not one of a kubelet.
 
 ## Fix
 

@@ -14,6 +14,8 @@ ConfigMaps, Events, ServiceAccounts, PersistentVolumes, CronJobs, ControllerRevi
 
 Find the controller of the finalizer and make it run again, or check its logs for why it cannot clean up. Remove a finalizer by hand only when you are sure its cleanup is done or not needed, since its resources may be left behind: `kubectl patch KIND NAME --type=merge -p '{"metadata":{"finalizers":null}}'`.
 
+A Namespace is usually held by `spec.finalizers: [kubernetes]`, which the patch does not remove. Look at its `status.conditions` (e.g. `NamespaceDeletionDiscoveryFailure`: an APIService is unavailable) and at the objects left in it.
+
 ## Parameters
 
 - `olderThanSeconds`: report an object when its `deletionTimestamp` is older than this. 0 disables the check.

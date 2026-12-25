@@ -10,4 +10,4 @@ The finding is only info: many charts never create the headless Service, and a m
 
 ## Fix
 
-Create the headless Service (`clusterIP: None`, selecting the StatefulSet's Pods) if something uses the Pods' DNS names. Create the StorageClass, or note that `volumeClaimTemplates` cannot be changed in place: the StatefulSet has to be recreated (e.g. `kubectl delete statefulset NAME --cascade=orphan`, then applied again) to use another StorageClass.
+Create the headless Service (`clusterIP: None`, selecting the StatefulSet's Pods) if something uses the Pods' DNS names. Create the StorageClass, or note that `volumeClaimTemplates` cannot be changed in place: the StatefulSet has to be recreated (e.g. `kubectl delete statefulset NAME --cascade=orphan`, then applied again) to use another StorageClass. This changes only the template: existing claims keep the old (missing) class, and only claims of new replicas get the new one.

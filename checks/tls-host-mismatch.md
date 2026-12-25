@@ -10,7 +10,7 @@ Only the subjectAltName DNS names count, since clients ignore the common name; a
 
 **Traefik:** the hosts are those of the ``Host(`...`)`` and `HostHeader` rules of the routes (not negated ones, not `HostRegexp`, not IP addresses). Traefik picks any certificate of its TLS store by SNI, so a host is fine when the Secret of any IngressRoute or the default certificate of the TLSStore `default` covers it. A route which gets its certificate from a `certResolver` (ACME) is not checked.
 
-konmon reads the certificates of Secrets every `--credentials-interval`. A finding is reported after 30 minutes, so a certificate which cert-manager reissues for a new host is not reported.
+konmon reads the certificates of Secrets every `--credentials-interval`. A finding is reported after 30 minutes (with the default interval of 10m), so a certificate which cert-manager reissues for a new host is not reported.
 
 ## Fix
 

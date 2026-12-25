@@ -4,7 +4,7 @@ summary: "resource requests and limits whose value is almost certainly a mistake
 
 A unit suffix is easy to get wrong. `cpu: 1000` asks for 1000 cores, and no node has that many. `memory: 1m` is a thousandth of a byte, and `memory: 512` is 512 bytes: far too little for any container. For a tiny memory value of plain digits the message guesses what was meant (`did you mean 512Mi?`).
 
-Only `cpu` and `memory` are looked at, in `requests` and `limits` of all containers and init containers. An explicit 0 means "no request" and is legal. A missing value is reported by `container-resources-missing`.
+Only `cpu` and `memory` are looked at, in `requests` and `limits` of all containers and init containers. An explicit 0 means "no request" and is legal. A missing CPU request is reported by `container-cpu-request-missing`; a container without any requests or limits by `container-resources-missing` (off by default).
 
 The Pods of a workload, the ReplicaSets of a Deployment and the Jobs of a CronJob are reported via the workload. Objects of other owners (an operator's custom resource, an Argo Rollout, a static Pod's Node) are reported themselves.
 

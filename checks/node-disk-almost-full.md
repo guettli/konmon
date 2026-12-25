@@ -8,6 +8,8 @@ Besides the images (without a separate imagefs), nodefs holds container logs and
 
 A full inode table has the same effect as a full disk: no new files can be created. Many small files (e.g. in an `emptyDir` or a local-path volume) use up the inodes before the space.
 
+The numbers come from the summary API of each kubelet, read via the API server proxy (`get` on `nodes/proxy`) every `--volume-stats-interval`. Without this permission, or while the numbers are out of date, the previous findings stay.
+
 ## Fix
 
 Find what uses the space on the node: large `emptyDir` or local-path volumes, container logs, many large images in use. Delete what is not needed, or give the node a bigger disk.

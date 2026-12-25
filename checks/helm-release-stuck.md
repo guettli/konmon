@@ -14,7 +14,7 @@ Releases stored in ConfigMaps (`HELM_DRIVER=configmap`) are not checked. Release
 
 ## Fix
 
-The message says what helps. For `pending-upgrade` or `pending-rollback`: `helm rollback RELEASE -n NAMESPACE` to the last good revision, then upgrade again. For `pending-install`: `helm uninstall RELEASE -n NAMESPACE` and install again. For `uninstalling`: run `helm uninstall` again. For a failed revision: look at `helm history RELEASE -n NAMESPACE` and the events of the release's objects, fix the cause and upgrade again.
+The message says what helps. For `pending-upgrade` or `pending-rollback`: `helm rollback RELEASE -n NAMESPACE` to the last good revision, then upgrade again. For `pending-install`: `helm uninstall RELEASE -n NAMESPACE` and install again. Uninstall deletes what the interrupted install created, including PersistentVolumeClaims the chart defines: check `helm get manifest RELEASE -n NAMESPACE` first. For `uninstalling`: run `helm uninstall` again. For a failed revision: look at `helm history RELEASE -n NAMESPACE` and the events of the release's objects, fix the cause and upgrade again.
 
 ## Parameters
 

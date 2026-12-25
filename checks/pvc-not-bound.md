@@ -11,7 +11,7 @@ A Pending claim of a StorageClass with `volumeBindingMode: WaitForFirstConsumer`
 
 ## Fix
 
-Look at the events of the claim: `kubectl describe pvc -n NAMESPACE NAME`. Check that the StorageClass exists and that its provisioner runs; for a claim without a StorageClass, check that a matching PersistentVolume exists.
+Look at the events of the claim: `kubectl describe pvc -n NAMESPACE NAME`. Check that the StorageClass exists and that its provisioner runs; a claim without `storageClassName` gets the default StorageClass. Only a claim with `storageClassName: ""`, or one in a cluster without a default class, needs a matching PersistentVolume made in advance: check that it exists.
 
 ## Parameters
 

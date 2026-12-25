@@ -3,7 +3,7 @@ summary: "StorageClasses marked as default when there is more than one: which on
 from: [k8sgpt]
 ---
 
-A PersistentVolumeClaim without `storageClassName` gets the default StorageClass. With more than one StorageClass marked as default (annotation `storageclass.kubernetes.io/is-default-class: "true"`), which one a new claim gets is surprising. Each of them is reported, with the names of all default classes.
+A PersistentVolumeClaim without `storageClassName` gets the default StorageClass. With more than one StorageClass marked as default (annotation `storageclass.kubernetes.io/is-default-class: "true"`), which one a new claim gets is surprising. Since Kubernetes 1.26 the newest default class wins; before, a claim without a class was rejected. Each of them is reported, with the names of all default classes.
 
 ## Fix
 
