@@ -1,36 +1,7 @@
 // Documented in container-memory-near-limit.md. Ported from Popeye
 // (github.com/derailed/popeye, Apache-2.0), internal/lint/container.go
 // (code 112).
-import { defineCheck, Finding } from "konmon";
-
-// The grammar of resource.Quantity: a number, then a binary suffix (group
-// 2), a decimal SI suffix (group 2) or a decimal exponent (group 3).
-const quantity = /^([+-]?(?:\d+\.?\d*|\.\d+))(?:(Ki|Mi|Gi|Ti|Pi|Ei|n|u|m|k|M|G|T|P|E)|([eE][+-]?\d+))?$/;
-const binary: Record<string, number> = { Ki: 2 ** 10, Mi: 2 ** 20, Gi: 2 ** 30, Ti: 2 ** 40, Pi: 2 ** 50, Ei: 2 ** 60 };
-const decimal: Record<string, number> = { n: -9, u: -6, m: -3, k: 3, M: 6, G: 9, T: 12, P: 15, E: 18 };
-
-// A Kubernetes quantity in bytes; undefined if it is none.
-function parseQuantity(v: unknown): number | undefined {
-  if (typeof v === "number") return isFinite(v) ? v : undefined;
-  if (typeof v !== "string") return undefined;
-  const m = quantity.exec(v);
-  if (!m) return undefined;
-  if (m[3]) return Number(v);
-  const suffix = m[2];
-  if (!suffix) return Number(m[1]);
-  if (suffix in binary) return Number(m[1]) * binary[suffix];
-  return Number(`${m[1]}e${decimal[suffix]}`);
-}
-
-function bytes(n: number): string {
-  const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
-  let i = 0;
-  while (n >= 1024 && i < units.length - 1) {
-    n /= 1024;
-    i++;
-  }
-  return `${i === 0 ? n : n.toFixed(1)} ${units[i]}`;
-}
+import { defineCheck, formatBytes, parseQuantity, Finding } from "konmon";
 
 export default defineCheck({
   name: "container-memory-near-limit",
@@ -68,7 +39,7 @@ export default defineCheck({
       findings.push({
         key: name,
         container: name,
-        message: `container uses ${Math.floor(pct)}% of its memory limit (${bytes(used)} working set of ${bytes(limit)}): at the limit it is OOM-killed unless the kernel can reclaim page cache`,
+        message: `container uses ${Math.floor(pct)}% of its memory limit (${formatBytes(used)} working set of ${formatBytes(limit)}): at the limit it is OOM-killed unless the kernel can reclaim page cache`,
         details: { memoryBytes: used, limitBytes: limit },
       });
     }

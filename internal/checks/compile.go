@@ -82,7 +82,18 @@ export function parseQuantity(v) {
   const n = Number(m[1]);
   if (!m[2]) return n;
   if (binarySuffix[m[2]]) return n * binarySuffix[m[2]];
-  return n * Math.pow(10, decimalSuffix[m[2]]);
+  // The power of ten applied to the digits: Number("100e-6") is 0.0001,
+  // while 100 * 1e-6 is 0.00009999999999999999 and reads badly in a message.
+  return Number(m[1] + "e" + decimalSuffix[m[2]]);
+}
+const byteUnits = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
+export function formatBytes(n) {
+  let i = 0;
+  while (n >= 1024 && i < byteUnits.length - 1) { n /= 1024; i++; }
+  return (i === 0 ? String(Math.round(n)) : n.toFixed(1)) + " " + byteUnits[i];
+}
+export function formatUTC(t) {
+  return t.toISOString().slice(0, 16).replace("T", " ") + " UTC";
 }
 function containerRequest(c, r) {
   const res = (c && c.resources) || {};

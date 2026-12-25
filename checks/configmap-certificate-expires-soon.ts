@@ -1,13 +1,7 @@
 // Documented in configmap-certificate-expires-soon.md. Which certificate
 // counts is relevantCertificate; the thresholds are those of all
 // *-expires-soon checks (expirySeverity).
-import { defineCheck, expirySeverity, relevantCertificate, type Finding, type KubeObject } from "konmon";
-
-// utc formats a time stably: the message must not change from one
-// evaluation to the next.
-function utc(t: Date): string {
-  return t.toISOString().slice(0, 16).replace("T", " ") + " UTC";
-}
+import { defineCheck, expirySeverity, formatUTC, relevantCertificate, type Finding, type KubeObject } from "konmon";
 
 // mayHoldCertificate is a cheap test before parsing: ConfigMaps hold
 // dashboards and configs of megabytes.
@@ -75,7 +69,7 @@ export default defineCheck({
         const expired = c.notAfter.getTime() <= ctx.now.getTime();
         findings.push({
           key: `${field}/${key}`,
-          message: `certificate (key ${key}) ${expired ? "expired" : "expires"} ${utc(c.notAfter)}: ${c.subject}`,
+          message: `certificate (key ${key}) ${expired ? "expired" : "expires"} ${formatUTC(c.notAfter)}: ${c.subject}`,
           severity,
           since: expired ? c.notAfter : undefined,
           details: { notAfter: c.notAfter.toISOString(), subject: c.subject, issuer: c.issuer },

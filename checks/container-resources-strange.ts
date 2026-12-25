@@ -1,5 +1,5 @@
 // Documented in container-resources-strange.md.
-import { defineCheck, podSpec, Finding, KubeObject } from "konmon";
+import { defineCheck, parseQuantity, podSpec, Finding, KubeObject } from "konmon";
 
 // Pods of a workload, ReplicaSets of a Deployment and Jobs of a CronJob
 // are reported via the workload. Objects of other owners (an operator's
@@ -17,45 +17,6 @@ function reportedViaOwner(obj: KubeObject, resource: string): boolean {
 // The grammar of resource.Quantity: a number, then a binary suffix (group
 // 2), a decimal SI suffix (group 2) or a decimal exponent (group 3).
 const quantity = /^([+-]?(?:\d+\.?\d*|\.\d+))(?:(Ki|Mi|Gi|Ti|Pi|Ei|n|u|m|k|M|G|T|P|E)|([eE][+-]?\d+))?$/;
-
-const binary: Record<string, number> = {
-  Ki: 1024,
-  Mi: 1048576,
-  Gi: 1073741824,
-  Ti: 1099511627776,
-  Pi: 1125899906842624,
-  Ei: 1152921504606846976,
-};
-
-// A power of ten, applied to the digits: Number("100e-6") is 0.0001, while
-// 100 * 1e-6 is 0.00009999999999999999 and reads badly in a message.
-const decimal: Record<string, number> = {
-  n: -9,
-  u: -6,
-  m: -3,
-  k: 3,
-  M: 6,
-  G: 9,
-  T: 12,
-  P: 15,
-  E: 18,
-};
-
-// A Kubernetes quantity ("100m", "1.5Gi", "1e3", 512) as cores or bytes.
-// undefined for anything resource.Quantity rejects. A float is enough: the
-// values are only compared against thresholds.
-function parseQuantity(v: unknown): number | undefined {
-  if (typeof v === "number") return isFinite(v) ? v : undefined;
-  if (typeof v !== "string") return undefined;
-  const m = quantity.exec(v);
-  if (!m) return undefined;
-  // A decimal exponent is a JavaScript number literal as it stands.
-  if (m[3]) return Number(v);
-  const suffix = m[2];
-  if (!suffix) return Number(m[1]);
-  if (suffix in binary) return Number(m[1]) * binary[suffix];
-  return Number(`${m[1]}e${decimal[suffix]}`);
-}
 
 function threshold(name: string, value: string): number {
   const v = parseQuantity(value);

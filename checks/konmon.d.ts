@@ -525,6 +525,16 @@ declare module "konmon" {
    */
   export function parseQuantity(v: unknown): number | undefined;
 
+  /** Bytes for a message, in binary units: "512 B", "1.5 GiB". */
+  export function formatBytes(n: number): string;
+
+  /**
+   * A time for a message, to the minute and in UTC: "2026-01-01 12:30 UTC".
+   * Stable, unlike toLocaleString: a message must not change from one
+   * evaluation to the next.
+   */
+  export function formatUTC(t: Date): string;
+
   /**
    * The CPU (cores) and memory (bytes) a Pod spec requests, like the
    * scheduler counts it: the pod-level request (spec.resources) if set,
