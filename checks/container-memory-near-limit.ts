@@ -1,7 +1,7 @@
 // Documented in container-memory-near-limit.md. Ported from Popeye
 // (github.com/derailed/popeye, Apache-2.0), internal/lint/container.go
 // (code 112).
-import { defineCheck, Finding, formatBytes, parseQuantity } from "konmon";
+import { defineCheck, formatBytes, parseQuantity, Finding } from "konmon";
 
 export default defineCheck({
   name: "container-memory-near-limit",

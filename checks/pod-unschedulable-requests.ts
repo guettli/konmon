@@ -1,5 +1,5 @@
 // Documented in pod-unschedulable-requests.md.
-import { defineCheck, KubeObject, parseQuantity, podRequests, schedulableOn } from "konmon";
+import { defineCheck, parseQuantity, podRequests, schedulableOn, KubeObject } from "konmon";
 
 type Res = "cpu" | "memory";
 

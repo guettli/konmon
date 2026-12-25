@@ -1,5 +1,5 @@
 // Documented in container-resources-strange.md.
-import { defineCheck, Finding, KubeObject, parseQuantity, podSpec } from "konmon";
+import { defineCheck, parseQuantity, podSpec, Finding, KubeObject } from "konmon";
 
 // Pods of a workload, ReplicaSets of a Deployment and Jobs of a CronJob
 // are reported via the workload. Objects of other owners (an operator's

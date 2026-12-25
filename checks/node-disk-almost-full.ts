@@ -1,5 +1,5 @@
 // Documented in node-disk-almost-full.md.
-import { defineCheck, type Finding, formatBytes, type FsStats } from "konmon";
+import { defineCheck, formatBytes, type Finding, type FsStats } from "konmon";
 
 // percent used like df: used / (used + available).
 function percent(used?: number, free?: number, total?: number): number | undefined {
