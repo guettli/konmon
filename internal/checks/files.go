@@ -56,11 +56,19 @@ func ReadFiles(fsys fs.FS, prefix string) (*Files, error) {
 			docs[name] = string(data)
 		}
 	}
-	// A Markdown file is the doc of the check of the same name; others
-	// (a README) are not read.
+	// A Markdown file is the doc of the check of the same name. Others (a
+	// README) are not read, unless they look like the doc of a check (front
+	// matter): then the check file is missing or misspelled.
 	for i, src := range files.Sources {
 		base := path.Base(src.Path)
-		files.Sources[i].Doc = docs[strings.TrimSuffix(base, path.Ext(base))+".md"]
+		name := strings.TrimSuffix(base, path.Ext(base)) + ".md"
+		files.Sources[i].Doc = docs[name]
+		delete(docs, name)
+	}
+	for name, data := range docs {
+		if hasFrontMatter(data) {
+			return nil, fmt.Errorf("%s: a check doc without a check of that name (NAME.md next to NAME.ts)", path.Join(prefix, name))
+		}
 	}
 	sort.Slice(files.Sources, func(i, j int) bool { return files.Sources[i].Path < files.Sources[j].Path })
 	return files, nil

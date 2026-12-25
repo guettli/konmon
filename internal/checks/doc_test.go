@@ -1,6 +1,7 @@
 package checks
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -111,9 +112,102 @@ func TestCoreDocs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, d := range e.AllChecks() {
-		if d.Name == "csr-pending" && d.Doc == nil {
-			t.Error("csr-pending has no doc")
+	i := slices.IndexFunc(e.AllChecks(), func(d *Definition) bool { return d.Name == "csr-pending" })
+	if i < 0 || e.AllChecks()[i].Doc == nil {
+		t.Fatal("csr-pending has no doc")
+	}
+}
+
+func TestParseDocVariants(t *testing.T) {
+	for name, doc := range map[string]string{
+		"crlf":              "---\r\nsummary: x\r\n---\r\n## Parameters\r\n\r\n- `a`: A.\r\n",
+		"heading spelling":  "---\nsummary: x\n---\n## parameters \n\n- `a`: A.\n",
+		"tab continuation":  "---\nsummary: x\n---\n## Parameters\n\n- `a`: A,\n\tand more.\n",
+		"heading in fence":  "---\nsummary: x\n---\n```md\n## Parameters\nfoo\n```\n\n## Parameters\n\n- `a`: A.\n",
+		"no newline at end": "---\nsummary: x\n---",
+	} {
+		d, err := ParseDoc([]byte(doc))
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if name != "no newline at end" && !strings.HasPrefix(d.Params["a"], "A") {
+			t.Errorf("%s: params %#v", name, d.Params)
+		}
+	}
+	for _, tc := range []struct{ doc, err string }{
+		{"---\nsummary: x\nfrom: Popeye\n---\n", "from is a list"},
+		{"---\nsummary: x\nfrom: [\"\"]\n---\n", "empty entry"},
+		{"---\nsummary: a: b\n---\n", "needs quotes"},
+	} {
+		if _, err := ParseDoc([]byte(tc.doc)); err == nil || !strings.Contains(err.Error(), tc.err) {
+			t.Errorf("%q: want error with %q, got %v", tc.doc, tc.err, err)
+		}
+	}
+}
+
+func TestDocOfJSCheck(t *testing.T) {
+	// docCheck has no types: it is JavaScript, too.
+	e, err := loadDir(t, fstest.MapFS{
+		"doc-check.js": {Data: []byte(docCheck)},
+		"doc-check.md": {Data: []byte("---\nsummary: Pods\n---\n## Parameters\n\n- `a`: A.\n- `b`: B.\n")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.AllChecks()[0].Doc == nil {
+		t.Fatal("no doc")
+	}
+}
+
+func TestDocWithoutCheck(t *testing.T) {
+	files, err := ReadFiles(fstest.MapFS{
+		"doc-check.ts": {Data: []byte(docCheck)},
+		"doc-chek.md":  {Data: []byte("---\nsummary: Pods\n---\n")},
+	}, "own")
+	if err == nil || !strings.Contains(err.Error(), "own/doc-chek.md: a check doc without a check") {
+		t.Fatalf("want error, got %v (%v)", err, files)
+	}
+}
+
+func TestDocNeedsFileNamedLikeTheCheck(t *testing.T) {
+	_, err := loadDir(t, fstest.MapFS{
+		"mine.ts": {Data: []byte(docCheck)},
+		"mine.md": {Data: []byte("---\nsummary: Pods\n---\n## Parameters\n\n- `a`: A.\n- `b`: B.\n")},
+	})
+	if err == nil || !strings.Contains(err.Error(), "named like the check: doc-check.ts") {
+		t.Fatalf("want error, got %v", err)
+	}
+}
+
+func TestUserCheckReplacesCoreDoc(t *testing.T) {
+	own := `import { defineCheck } from "konmon";
+export default defineCheck({ name: "csr-pending", match: { resources: ["pods"] }, check() { return []; } });
+`
+	for name, fsys := range map[string]fstest.MapFS{
+		"without doc": {"csr-pending.ts": {Data: []byte(own)}},
+		"with doc": {
+			"csr-pending.ts": {Data: []byte(own)},
+			"csr-pending.md": {Data: []byte("---\nsummary: Mine\n---\n")},
+		},
+	} {
+		files, err := ReadFiles(fsys, "own")
+		if err != nil {
+			t.Fatal(err)
+		}
+		e, err := Load(CoreFiles().Sources, files.Sources, Options{})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		i := slices.IndexFunc(e.AllChecks(), func(d *Definition) bool { return d.Name == "csr-pending" })
+		d := e.AllChecks()[i]
+		switch {
+		case d.Core:
+			t.Errorf("%s: the core check was not replaced", name)
+		case name == "without doc" && d.Doc != nil:
+			t.Errorf("%s: the doc of the core check stayed", name)
+		case name == "with doc" && (d.Doc == nil || d.Doc.Summary != "Mine"):
+			t.Errorf("%s: doc %#v", name, d.Doc)
 		}
 	}
 }

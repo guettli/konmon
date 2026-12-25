@@ -58,13 +58,17 @@ func ParseDoc(data []byte) (*Doc, error) {
 	if !ok {
 		return nil, errors.New("no front matter: the file must start with ---")
 	}
-	fm, body, ok := strings.Cut("\n"+rest, "\n"+frontMatterDelim+"\n")
+	// The closing --- may be the last line, without a newline.
+	fm, body, ok := strings.Cut("\n"+rest+"\n", "\n"+frontMatterDelim+"\n")
 	if !ok {
 		return nil, errors.New("front matter is not closed with ---")
 	}
 	var meta docFrontMatter
 	if err := yaml.UnmarshalStrict([]byte(fm), &meta); err != nil {
-		return nil, fmt.Errorf("front matter: %w", err)
+		return nil, fmt.Errorf("front matter: %w (a value with \": \" needs quotes; from is a list: [k8sgpt])", err)
+	}
+	if slices.Contains(meta.From, "") {
+		return nil, errors.New("front matter: from has an empty entry")
 	}
 	meta.Summary = strings.TrimSpace(meta.Summary)
 	switch {
@@ -83,20 +87,32 @@ func ParseDoc(data []byte) (*Doc, error) {
 }
 
 // parseParams reads the parameters section: a list of "- `name`: text",
-// an item may continue on indented lines.
+// an item may continue on indented lines. The next heading ends it.
 func (d *Doc) parseParams() error {
 	lines := strings.Split(d.Body, "\n")
-	start := slices.Index(lines, paramsHeading)
+	// Lines in fenced code blocks are no headings.
+	var fenced bool
+	heading := make([]bool, len(lines))
+	start := -1
+	for i, line := range lines {
+		if strings.HasPrefix(strings.TrimSpace(line), "```") {
+			fenced = !fenced
+		}
+		heading[i] = !fenced && strings.HasPrefix(line, "#")
+		if heading[i] && strings.EqualFold(strings.TrimSpace(line), paramsHeading) {
+			if start >= 0 {
+				return errors.New("more than one " + paramsHeading + " section")
+			}
+			start = i
+		}
+	}
 	if start < 0 {
 		return nil
 	}
-	if slices.Contains(lines[start+1:], paramsHeading) {
-		return errors.New("more than one " + paramsHeading + " section")
-	}
 	var last string
-	for _, line := range lines[start+1:] {
+	for i, line := range lines[start+1:] {
 		switch {
-		case strings.HasPrefix(line, "#"):
+		case heading[start+1+i]:
 			return d.paramsFound()
 		case strings.TrimSpace(line) == "":
 			last = ""
@@ -109,7 +125,7 @@ func (d *Doc) parseParams() error {
 				return fmt.Errorf("%s: parameter %s is explained twice", paramsHeading, m[1])
 			}
 			last, d.Params[m[1]] = m[1], m[2]
-		case strings.HasPrefix(line, "  ") && last != "":
+		case (strings.HasPrefix(line, "  ") || strings.HasPrefix(line, "\t")) && last != "":
 			d.Params[last] += " " + strings.TrimSpace(line)
 		default:
 			return fmt.Errorf("%s: unexpected line %q: only a list of \"- `name`: text\"", paramsHeading, line)
@@ -150,4 +166,10 @@ func (d *Doc) checkParams(params map[string]any) error {
 			strings.Join(unknown, ", "), strings.Join(slices.Sorted(maps.Keys(params)), ", ")))
 	}
 	return errors.Join(errs...)
+}
+
+// hasFrontMatter reports whether a Markdown file looks like a check doc,
+// not like a README.
+func hasFrontMatter(data string) bool {
+	return strings.HasPrefix(data, frontMatterDelim+"\n") || strings.HasPrefix(data, frontMatterDelim+"\r\n")
 }

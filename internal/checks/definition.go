@@ -178,6 +178,11 @@ func define(src Source, prg *goja.Program, core bool) (*Definition, error) {
 		}
 	}
 	if src.Doc != "" {
+		// The doc is found by the file name; explain, pages and alerts
+		// find it by the check name.
+		if base := path.Base(src.Path); strings.TrimSuffix(base, path.Ext(base)) != d.Name {
+			return nil, fmt.Errorf("%s: a check with a doc must be in a file named like the check: %s.ts", src.Path, d.Name)
+		}
 		if d.Doc, err = ParseDoc([]byte(src.Doc)); err != nil {
 			return nil, fmt.Errorf("%s: %w", docPath(src.Path), err)
 		}
