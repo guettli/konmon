@@ -18,7 +18,7 @@ A container with a CPU limit above 0 but no request gets the limit as its reques
 
 Only long-running containers are checked: regular containers and native sidecars (init containers with `restartPolicy: Always`).
 
-Pods of a workload are reported via the workload. A LimitRange of type `Container` with a CPU `defaultRequest` (or `default`, or `max`, from which Kubernetes fills it in) in the namespace gives the Pods a request when they are created: then a container of a workload without a CPU request is not reported.
+Pods of a workload are reported via the workload. A LimitRange of type `Container` with a CPU `defaultRequest` (or `default`, `max` or `min`, from which Kubernetes fills it in) in the namespace gives the Pods a request when they are created: then a container of a workload without a CPU request is not reported. Pods created before the LimitRange have no request, but their workload is no longer reported.
 
 The check overlaps with `container-resources-missing` (off by default), which reports containers without any requests or limits.
 

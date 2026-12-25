@@ -32,14 +32,14 @@ function reportedViaOwner(obj: KubeObject, resource: string): boolean {
 }
 
 // Whether a LimitRange of the namespace gives a container without a CPU
-// request one. The API server fills in defaultRequest from default (and
-// that from max); older objects are read the same way.
+// request one. The API server fills in default from max, and
+// defaultRequest from default or min.
 function limitRangeDefault(ctx: Context<unknown>, namespace: string | undefined): boolean {
   if (!ctx.has("limitranges")) return false;
   return ctx.list("limitranges", { namespace }).some((lr) =>
     (lr.spec?.limits ?? []).some((l: any) => {
       if (l.type !== "Container") return false;
-      return (cores(l.defaultRequest?.cpu ?? l.default?.cpu ?? l.max?.cpu) ?? 0) > 0;
+      return (cores(l.defaultRequest?.cpu ?? l.default?.cpu ?? l.max?.cpu ?? l.min?.cpu) ?? 0) > 0;
     }),
   );
 }
