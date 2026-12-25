@@ -13,7 +13,7 @@ Reports Pods selected by more than one PodDisruptionBudget: the eviction API ref
 | Ported from | Popeye |
 | Source | [pod-multiple-pdbs.ts](../../checks/pod-multiple-pdbs.ts), [pod-multiple-pdbs.md](../../checks/pod-multiple-pdbs.md), [pod-multiple-pdbs.test.yaml](../../checks/pod-multiple-pdbs.test.yaml) |
 
-The eviction API does not support a Pod with more than one PodDisruptionBudget: it answers with an error (500), and `kubectl drain` (or anything else which evicts) cannot evict the Pod. This holds only for a Running Pod which is not being deleted: Pending, finished and terminating Pods are evicted without the budget check. The check reports Pods in any phase: a Pending Pod blocks the drain once it runs. Usually two budgets have overlapping selectors. A budget with an empty selector selects every Pod of its namespace.
+The eviction API does not support a Pod with more than one PodDisruptionBudget: it answers with an error (500), and `kubectl drain` (or anything else which evicts) cannot evict the Pod. This holds only for a Running Pod which is not being deleted: Pending, finished and terminating Pods are evicted without the budget check. The check skips finished and terminating Pods, and reports Pending Pods: they block the drain once they run. Usually two budgets have overlapping selectors. A budget with an empty selector selects every Pod of its namespace.
 
 Before draining a node, check only its Pods:
 
@@ -38,18 +38,22 @@ Change them with `--check-param pod-multiple-pdbs.NAME=VALUE`.
 From the test cases in [pod-multiple-pdbs.test.yaml](../../checks/pod-multiple-pdbs.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
 <details>
-<summary>Reported in the tests (3)</summary>
+<summary>Reported in the tests (4)</summary>
 
 - two PDBs: `Pod is selected by 2 PodDisruptionBudgets (a, b): it cannot be evicted`
 - an empty selector selects every pod: `Pod is selected by 2 PodDisruptionBudgets (all, web): it cannot be evicted`
 - node param keeps Pods on that node: `Pod is selected by 2 PodDisruptionBudgets (a, b): it cannot be evicted`
+- a Pending Pod blocks the drain once it runs: `Pod is selected by 2 PodDisruptionBudgets (a, b): it cannot be evicted`
 
 </details>
 
 <details>
-<summary>Not reported in the tests (2)</summary>
+<summary>Not reported in the tests (5)</summary>
 
 - one PDB
 - node param drops Pods on other nodes
+- a finished Pod is evicted without the budget check
+- a failed Pod is evicted without the budget check
+- a terminating Pod is evicted without the budget check
 
 </details>
