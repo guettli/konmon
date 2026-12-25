@@ -43,7 +43,7 @@ function keyedTolerations(ctx: Context<unknown>): Map<string, any[]> {
     }
     // Between two runs a CronJob may have no Pods (ttlSecondsAfterFinished).
     if (ctx.has("cronjobs.batch")) {
-      for (const cj of ctx.list("cronjobs.batch")) add(podSpec(cj, "cronjobs"));
+      for (const cj of ctx.list("cronjobs.batch")) if (!cj.spec?.suspend) add(podSpec(cj, "cronjobs"));
     }
     cache = { at, resources, byKey };
   }
