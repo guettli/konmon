@@ -456,6 +456,7 @@ func run(ctx context.Context) error {
 			ResolveTimeout: 4 * runOpts.evalInterval,
 			Watchdog:       runOpts.alertmanagerWatchdog,
 			HTTP:           &http.Client{Timeout: 15 * time.Second},
+			Docs:           alertDocs(engine),
 		}
 		if runOpts.alertLogLines > 0 {
 			core, err := corev1client.NewForConfig(config)
@@ -856,4 +857,14 @@ func secretsRecipients(keys []string, file string) ([]age.Recipient, error) {
 		result = append(result, rs...)
 	}
 	return result, nil
+}
+
+// alertDocs are the description and runbook_url annotations of the alerts
+// of each check.
+func alertDocs(e *checks.Engine) map[string]alertmanager.CheckDoc {
+	docs := map[string]alertmanager.CheckDoc{}
+	for _, d := range e.AllChecks() {
+		docs[d.Name] = alertmanager.CheckDoc{Description: d.Description(), RunbookURL: d.PageURL(buildVersion())}
+	}
+	return docs
 }

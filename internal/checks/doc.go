@@ -179,3 +179,31 @@ func (d *Doc) checkParams(params map[string]any) error {
 func hasFrontMatter(data string) bool {
 	return strings.HasPrefix(data, frontMatterDelim+"\n") || strings.HasPrefix(data, frontMatterDelim+"\r\n")
 }
+
+// Description is what the check reports, as a sentence from its doc
+// ("Reports Pods which ..."); "" without a doc.
+func (d *Definition) Description() string {
+	if d.Doc == nil {
+		return ""
+	}
+	return "Reports " + d.Doc.Summary + "."
+}
+
+// pagesURL is where the generated pages of the core checks are.
+const pagesURL = "https://github.com/guettli/konmon/blob/%s/docs/checks/%s.md"
+
+// PageURL is the page of a core check in the konmon repository, for the
+// version of konmon (a release tag, else main); "" for other checks.
+func (d *Definition) PageURL(version string) string {
+	if !d.Core {
+		return ""
+	}
+	ref := "main"
+	if semverTag.MatchString(version) {
+		ref = version
+	}
+	return fmt.Sprintf(pagesURL, ref, d.Name)
+}
+
+// semverTag is a release version, not a pseudo-version or a dirty build.
+var semverTag = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)

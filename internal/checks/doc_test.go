@@ -227,3 +227,24 @@ func TestDocText(t *testing.T) {
 		}
 	}
 }
+
+func TestPageURL(t *testing.T) {
+	d := &Definition{Name: "csr-pending", Core: true, Doc: &Doc{Summary: "CSRs"}}
+	for version, want := range map[string]string{
+		"v0.1.2":                               "https://github.com/guettli/konmon/blob/v0.1.2/docs/checks/csr-pending.md",
+		"dev":                                  "https://github.com/guettli/konmon/blob/main/docs/checks/csr-pending.md",
+		"v0.1.3-0.20261224120000-abcdef123456": "https://github.com/guettli/konmon/blob/main/docs/checks/csr-pending.md",
+		"v0.1.2+dirty":                         "https://github.com/guettli/konmon/blob/main/docs/checks/csr-pending.md",
+	} {
+		if got := d.PageURL(version); got != want {
+			t.Errorf("%s: %s, want %s", version, got, want)
+		}
+	}
+	if d.Description() != "Reports CSRs." {
+		t.Errorf("description %q", d.Description())
+	}
+	own := &Definition{Name: "mine"}
+	if own.PageURL("v0.1.2") != "" || own.Description() != "" {
+		t.Error("a user check without doc has no page and no description")
+	}
+}

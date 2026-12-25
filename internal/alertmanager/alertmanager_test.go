@@ -189,3 +189,29 @@ func TestNotifyAddsLogsToFiringAlerts(t *testing.T) {
 		}
 	}
 }
+
+func TestAlertsHaveTheDocOfTheirCheck(t *testing.T) {
+	c := &Client{Docs: map[string]CheckDoc{
+		"conditions": {Description: "Reports unhealthy conditions.", RunbookURL: "https://example.org/conditions"},
+		"mine":       {Description: "Reports mine."},
+	}}
+	now := time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
+	alert := func(check string, details map[string]string) map[string]string {
+		f := checks.Finding{Check: check, Severity: "warning", Name: "web", Message: "m", Details: details}
+		return c.alert(&store.FindingRow{Finding: f, FirstSeen: now}, now, now).Annotations
+	}
+	a := alert("conditions", nil)
+	if a["description"] != "Reports unhealthy conditions." || a["runbook_url"] != "https://example.org/conditions" {
+		t.Errorf("conditions: %v", a)
+	}
+	if a := alert("mine", nil); a["description"] != "Reports mine." || a["runbook_url"] != "" {
+		t.Errorf("mine: %v", a)
+	}
+	if a := alert("unknown", nil); a["description"] != "" || a["runbook_url"] != "" {
+		t.Errorf("unknown: %v", a)
+	}
+	// A detail of the finding wins.
+	if a := alert("conditions", map[string]string{"description": "this one"}); a["description"] != "this one" {
+		t.Errorf("detail: %v", a)
+	}
+}

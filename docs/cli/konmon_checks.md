@@ -27,6 +27,7 @@ List, test and write checks
 ### SEE ALSO
 
 * [konmon](konmon.md)	 - Kubernetes Condition Monitor
+* [konmon checks explain](konmon_checks_explain.md)	 - Show the documentation of a check
 * [konmon checks list](konmon_checks_list.md)	 - List the enabled checks
 * [konmon checks test](konmon_checks_test.md)	 - Run the *.test.yaml files of the core checks and of --checks directories
 * [konmon checks types](konmon_checks_types.md)	 - Print konmon.d.ts, the TypeScript types for writing checks
