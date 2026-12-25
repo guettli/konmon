@@ -5,7 +5,7 @@
 Reports Deployments and StatefulSets with more than one replica which no PodDisruptionBudget covers: a node drain (or a cluster autoscaler) may evict all their Pods at once if they share a Node or several Nodes are drained together.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | info |
 | Default | off (`--enable-check workload-pdb-missing` turns it on) |
 | Runs on | `deployments.apps`, `statefulsets.apps` |

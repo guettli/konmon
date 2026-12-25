@@ -5,7 +5,7 @@
 Reports admission webhooks whose Service does not exist or has no ready endpoints.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | critical |
 | Default | on (`--disable-check webhook-service-unavailable` turns it off) |
 | Runs on | `mutatingwebhookconfigurations.admissionregistration.k8s.io`, `validatingwebhookconfigurations.admissionregistration.k8s.io` |

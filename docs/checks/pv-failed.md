@@ -5,7 +5,7 @@
 Reports PersistentVolumes in phase Failed: automatic reclamation failed.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | warning |
 | Default | on (`--disable-check pv-failed` turns it off) |
 | Runs on | `persistentvolumes` |

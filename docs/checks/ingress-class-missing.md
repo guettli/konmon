@@ -5,7 +5,7 @@
 Reports Ingresses whose ingressClassName names an IngressClass which does not exist, or which name no class at all while there is no default class: no controller serves them.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | warning |
 | Default | on (`--disable-check ingress-class-missing` turns it off) |
 | Runs on | `ingresses.networking.k8s.io` |

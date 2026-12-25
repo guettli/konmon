@@ -5,7 +5,7 @@
 Reports Pods which are not scheduled for lack of CPU or memory ("Insufficient cpu/memory") although a Node has room for them by the real use: the scheduler counts requests, never use.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | warning |
 | Default | on (`--disable-check pod-unschedulable-requests` turns it off) |
 | Runs on | `pods` |
@@ -32,8 +32,8 @@ Lower the requests which are above the use; `konmon suggest-requests` suggests v
 
 Change them with `--check-param pod-unschedulable-requests.NAME=VALUE`.
 
-| Parameter | Default | |
-|---|---|---|
+| Parameter | Default | Meaning |
+| --- | --- | --- |
 | `headroomPercent` | `10` | the Pod fits by use only if this share of the Node stays unused after it. |
 | `topPods` | `3` | how many Pods with requests above their use the finding names. |
 

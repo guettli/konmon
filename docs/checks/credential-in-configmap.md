@@ -5,7 +5,7 @@
 Reports ConfigMaps with credentials in plain text, found by their format.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | warning |
 | Default | off (`--enable-check credential-in-configmap` turns it on) |
 | Runs on | `configmaps` |

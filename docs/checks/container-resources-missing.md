@@ -5,7 +5,7 @@
 Reports containers without any resource requests or limits: the scheduler cannot place them sensibly and they are evicted first.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | info |
 | Default | off (`--enable-check container-resources-missing` turns it on) |
 | Runs on | `pods`, `deployments.apps`, `statefulsets.apps`, `daemonsets.apps`, `replicasets.apps`, `jobs.batch`, `cronjobs.batch` |

@@ -5,7 +5,7 @@
 Reports evicted Pods (node pressure, preemption).
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | info |
 | Default | on (`--disable-check pod-evicted` turns it off) |
 | Runs on | `pods` |

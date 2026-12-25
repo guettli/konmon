@@ -7,6 +7,7 @@ betterleaks = "1.10.1"
 node = "26.13.1"
 prek = "0.5.11"
 shellcheck = "0.11.0"
+typos = "1.52.2"
 
 [env]
 GO_TOOL = "go tool -modfile=tools/go.mod"
@@ -15,7 +16,7 @@ GO_TOOL = "go tool -modfile=tools/go.mod"
 description = "The checks of CI: tests, release builds, lint, TypeScript"
 # One after another, not as depends (parallel): lint regenerates docs/ and
 # tidies go.mod while the tests read them.
-run = ["mise run test", "mise run build-all", "mise run lint", "mise run typescript"]
+run = ["mise run test", "mise run build-all", "mise run lint", "mise run typescript", "mise run markdown"]
 
 [tasks.test]
 description = "Go tests and the tests of the core and example checks"
@@ -76,10 +77,19 @@ run = [
   "npx --no-install prettier --check 'checks/*.ts' 'examples/*.ts' 'internal/web/static/*.{js,css,html}'",
 ]
 
+[tasks.markdown]
+description = "Lint the check docs (checks/*.md) and their generated pages: prettier, markdownlint, typos"
+depends = ["node_modules"]
+run = [
+  "npx --no-install prettier --check 'checks/*.md'",
+  "npx --no-install markdownlint-cli2 'checks/*.md' 'docs/checks/*.md'",
+  "typos checks/*.md",
+]
+
 [tasks.fmt]
 description = "Format Go, TypeScript and the web UI"
 depends = ["node_modules"]
 run = [
   "$GO_TOOL golangci-lint fmt",
-  "npx --no-install prettier --write 'checks/*.ts' 'examples/*.ts' 'internal/web/static/*.{js,css,html}'",
+  "npx --no-install prettier --write 'checks/*.ts' 'checks/*.md' 'examples/*.ts' 'internal/web/static/*.{js,css,html}'",
 ]

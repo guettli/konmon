@@ -5,7 +5,7 @@
 Reports containers whose memory use (working set) stays at a share of their memory limit (default 90%) for 15 minutes: at the limit the kernel OOM-kills them unless it can reclaim page cache.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | warning |
 | Default | on (`--disable-check container-memory-near-limit` turns it off) |
 | Runs on | `pods` |
@@ -28,8 +28,8 @@ Raise the memory limit of the container, or find out why it uses so much memory 
 
 Change them with `--check-param container-memory-near-limit.NAME=VALUE`.
 
-| Parameter | Default | |
-|---|---|---|
+| Parameter | Default | Meaning |
+| --- | --- | --- |
 | `percent` | `90` | report a container whose working set is at least this share (in %) of its memory limit. |
 
 ## Examples

@@ -5,7 +5,7 @@
 Reports objects which have been in deletion for too long: usually a finalizer whose controller is gone or failing.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | warning |
 | Default | on (`--disable-check deletion-timestamp` turns it off) |
 | Runs on | all types, except `bindings`, `configmaps`, `events`, `limitranges`, `persistentvolumes`, `podtemplates`, `resourcequotas`, `serviceaccounts`, `controllerrevisions.apps`, `cronjobs.batch` |
@@ -28,8 +28,8 @@ A Namespace is usually held by `spec.finalizers: [kubernetes]`, which the patch 
 
 Change them with `--check-param deletion-timestamp.NAME=VALUE`.
 
-| Parameter | Default | |
-|---|---|---|
+| Parameter | Default | Meaning |
+| --- | --- | --- |
 | `olderThanSeconds` | `600` | report an object when its `deletionTimestamp` is older than this. 0 disables the check. |
 
 ## Examples

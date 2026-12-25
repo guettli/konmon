@@ -5,7 +5,7 @@
 Reports Services whose Pods exist but none is ready: traffic to them fails.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | warning |
 | Default | on (`--disable-check service-without-endpoints` turns it off) |
 | Runs on | `services` |

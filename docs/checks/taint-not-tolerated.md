@@ -5,7 +5,7 @@
 Reports Node taints (NoSchedule, NoExecute) which no Pod tolerates: only Pods which tolerate all taints (CNI, log and monitoring agents) can be scheduled there, usually a leftover of maintenance or of a removed workload.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | info |
 | Default | off (`--enable-check taint-not-tolerated` turns it on) |
 | Runs on | `nodes` |

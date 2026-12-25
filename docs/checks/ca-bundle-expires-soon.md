@@ -5,7 +5,7 @@
 Reports CA bundles which expire soon: the caBundle of admission webhooks, of aggregated APIs (APIService) and of CRD conversion webhooks.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | warning |
 | Default | on (`--disable-check ca-bundle-expires-soon` turns it off) |
 | Runs on | `validatingwebhookconfigurations.admissionregistration.k8s.io`, `mutatingwebhookconfigurations.admissionregistration.k8s.io`, `apiservices.apiregistration.k8s.io`, `customresourcedefinitions.apiextensions.k8s.io` |
@@ -25,8 +25,8 @@ Renew the CA and update the `caBundle`. Usually a tool writes it, e.g. cert-mana
 
 Change them with `--check-param ca-bundle-expires-soon.NAME=VALUE`.
 
-| Parameter | Default | |
-|---|---|---|
+| Parameter | Default | Meaning |
+| --- | --- | --- |
 | `criticalDays` | `7` | report critical once at most this many days are left (and `criticalPercent` holds). |
 | `criticalPercent` | `85` | report critical once this share of the lifetime has passed (and `criticalDays` holds). |
 | `warningDays` | `30` | report a warning once at most this many days are left (and `warningPercent` holds). |

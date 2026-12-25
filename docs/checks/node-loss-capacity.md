@@ -5,7 +5,7 @@
 Reports Nodes whose loss (a drain, an upgrade, a failure) leaves Pods unscheduled: konmon takes the Node away, places its Pods on the other Nodes like the scheduler would, and names the Pods which fit nowhere and why.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | warning |
 | Default | on (`--disable-check node-loss-capacity` turns it off) |
 | Runs on | `nodes` |
@@ -36,7 +36,7 @@ The simulation is expensive on large clusters, so `konmon run` runs it less ofte
 
 Before draining a Node, check it ad hoc with `konmon drain-check NODE`, or:
 
-```
+```console
 konmon check node-loss-capacity --check-param node-loss-capacity.node=NODE
 ```
 
@@ -48,8 +48,8 @@ It depends on the reason in the message. A lack of CPU, memory or Pod slots: add
 
 Change them with `--check-param node-loss-capacity.NAME=VALUE`.
 
-| Parameter | Default | |
-|---|---|---|
+| Parameter | Default | Meaning |
+| --- | --- | --- |
 | `node` | `""` | check only this Node; "" checks all Nodes. The Node is checked even if it is not Ready, or the only Node for workloads. `konmon drain-check` sets it. |
 | `topPods` | `5` | how many Pods the message names. |
 

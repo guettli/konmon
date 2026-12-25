@@ -5,7 +5,7 @@
 Reports Nodes which reboot again and again: a kernel panic, a watchdog, the out-of-memory killer of the kernel, a failing disk or power supply, or an automatic update which does not finish.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | warning |
 | Default | on (`--disable-check node-reboots` turns it off) |
 | Runs on | `nodes` |
@@ -24,8 +24,8 @@ Look at the logs of the previous boots on the Node (`journalctl --list-boots`, `
 
 Change them with `--check-param node-reboots.NAME=VALUE`.
 
-| Parameter | Default | |
-|---|---|---|
+| Parameter | Default | Meaning |
+| --- | --- | --- |
 | `hours` | `24` | the time window in which the reboots are counted. 0 disables the check. |
 | `reboots` | `3` | report a Node which rebooted at least this often within `hours`. 0 disables the check. |
 

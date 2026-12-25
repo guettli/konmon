@@ -5,7 +5,7 @@
 Reports container images without a tag or with the tag "latest": which version runs depends on when the node pulled it.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | info |
 | Default | on (`--disable-check container-image-tag` turns it off) |
 | Runs on | `pods`, `deployments.apps`, `statefulsets.apps`, `daemonsets.apps`, `replicasets.apps`, `jobs.batch`, `cronjobs.batch` |

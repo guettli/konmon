@@ -5,7 +5,7 @@
 Reports the API server konmon is connected to when it says it is not ready (/readyz?verbose).
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | critical |
 | Default | on (`--disable-check apiserver-not-ready` turns it off) |
 | Runs on | `namespaces` |

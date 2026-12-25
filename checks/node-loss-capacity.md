@@ -24,7 +24,7 @@ The simulation is expensive on large clusters, so `konmon run` runs it less ofte
 
 Before draining a Node, check it ad hoc with `konmon drain-check NODE`, or:
 
-```
+```console
 konmon check node-loss-capacity --check-param node-loss-capacity.node=NODE
 ```
 

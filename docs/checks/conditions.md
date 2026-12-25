@@ -5,7 +5,7 @@
 Reports unhealthy entries of status.conditions; a failed Job of a CronJob (and its Pod) only until a newer run succeeded; a type whose polarity konmon does not know is info with details.polarity=guessed (level GUESS: shown, never alerts).
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | warning |
 | Default | on (`--disable-check conditions` turns it off) |
 | Runs on | all types, except `bindings`, `configmaps`, `events`, `limitranges`, `persistentvolumes`, `podtemplates`, `resourcequotas`, `serviceaccounts`, `controllerrevisions.apps`, `cronjobs.batch` |
@@ -36,8 +36,8 @@ If a condition is reported wrongly (the polarity of a type of a CRD), teach konm
 
 Change them with `--check-param conditions.NAME=VALUE`.
 
-| Parameter | Default | |
-|---|---|---|
+| Parameter | Default | Meaning |
+| --- | --- | --- |
 | `podStartGraceSeconds` | `30` | how long a Pod which has not restarted yet may have `Ready=False`, `ContainersReady=False` and `Initialized=False` while it starts. 0 disables it. |
 | `rules` | `{}` | the polarity of condition types, from the `conditions` section of the config file, keyed by `resource.group` (`resource` for the core group) or `"*"`, e.g. `{"widgets.example.com": {"healthyWhenFalse": ["Stalled"]}}`. Lists: `healthyWhenTrue`, `healthyWhenFalse`, `ignoreTypes`. It wins over the built-in tables; the list of known healthy states still applies. A taught type is still reported with its bad status, or with a status other than `True` and `False` unless it is in `ignoreTypes`. |
 
@@ -54,7 +54,7 @@ From the test cases in [conditions.test.yaml](../../checks/conditions.test.yaml)
 - a taught condition is still reported with its bad status: `Condition Stalled=True Stuck: no progress`
 - a message with a line break is quoted, to stay on one line: `Condition Stalled=True Stuck: "no progress\nsee logs"`
 - rules of another group do not apply: `Condition Broken=True X`
-- taught types are reported with status Unknown, the rule of the resource wins over "*": `Condition Synced=Unknown Pending`
+- taught types are reported with status Unknown, the rule of the resource wins over "\*": `Condition Synced=Unknown Pending`
 - rules which are not lists are ignored: `Condition Ready=False X`
 - Longhorn node with multipathd running: `Condition Multipathd=False MultipathdIsRunning: multipathd is running with a known issue`
 - failed Keycloak realm import: `Condition HasErrors=True: import job failed: 1 error`

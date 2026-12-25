@@ -5,7 +5,7 @@
 Reports RoleBindings and ClusterRoleBindings which reference a Role or ClusterRole that does not exist.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | info |
 | Default | on (`--disable-check rbac-binding-dangling` turns it off) |
 | Runs on | `rolebindings.rbac.authorization.k8s.io`, `clusterrolebindings.rbac.authorization.k8s.io` |

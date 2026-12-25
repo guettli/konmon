@@ -5,7 +5,7 @@
 Reports containers with a CPU limit: the kernel throttles them (CFS quota) as soon as they use the limit within a scheduling period, even while the node has idle CPU.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | info |
 | Default | on (`--disable-check container-cpu-limit` turns it off) |
 | Runs on | `pods`, `deployments.apps`, `statefulsets.apps`, `daemonsets.apps`, `replicasets.apps`, `jobs.batch`, `cronjobs.batch` |
@@ -27,8 +27,8 @@ Drop the CPU limit and set a CPU request (`resources.requests.cpu`) instead.
 
 Change them with `--check-param container-cpu-limit.NAME=VALUE`.
 
-| Parameter | Default | |
-|---|---|---|
+| Parameter | Default | Meaning |
+| --- | --- | --- |
 | `allowGuaranteed` | `false` | skip containers whose CPU request equals the CPU limit (Guaranteed QoS on purpose, e.g. for the static CPU manager). A missing request counts as equal: Kubernetes then sets the request to the limit. |
 
 ## Examples

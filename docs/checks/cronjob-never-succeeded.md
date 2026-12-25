@@ -5,7 +5,7 @@
 Reports CronJobs which have run but never succeeded, while their newest Job failed.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | warning |
 | Default | on (`--disable-check cronjob-never-succeeded` turns it off) |
 | Runs on | `cronjobs.batch` |

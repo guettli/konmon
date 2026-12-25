@@ -5,7 +5,7 @@
 Reports CertificateSigningRequests which wait too long: not approved (nor denied) yet, or approved but without a certificate.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | warning |
 | Default | on (`--disable-check csr-pending` turns it off) |
 | Runs on | `certificatesigningrequests.certificates.k8s.io` |
@@ -27,8 +27,8 @@ Install an approver for kubelet serving certificates (e.g. [kubelet-csr-approver
 
 Change them with `--check-param csr-pending.NAME=VALUE`.
 
-| Parameter | Default | |
-|---|---|---|
+| Parameter | Default | Meaning |
+| --- | --- | --- |
 | `olderThanSeconds` | `300` | report a request when it waits for longer than this. 0 disables the check. |
 
 ## Examples

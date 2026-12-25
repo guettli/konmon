@@ -5,7 +5,7 @@
 Reports PersistentVolumeClaims which are Lost, or Pending for longer than a grace period.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | warning |
 | Default | on (`--disable-check pvc-not-bound` turns it off) |
 | Runs on | `persistentvolumeclaims` |
@@ -27,8 +27,8 @@ Look at the events of the claim: `kubectl describe pvc -n NAMESPACE NAME`. Check
 
 Change them with `--check-param pvc-not-bound.NAME=VALUE`.
 
-| Parameter | Default | |
-|---|---|---|
+| Parameter | Default | Meaning |
+| --- | --- | --- |
 | `pendingGraceSeconds` | `300` | report a Pending claim only when it is older than this. Provisioning a volume takes a while. |
 
 ## Examples

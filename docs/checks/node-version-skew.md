@@ -5,7 +5,7 @@
 Reports Nodes whose kubelet version is outside the version skew policy of Kubernetes (kubernetes.io/releases/version-skew-policy): newer than an API server, or more than three minor versions older than one (two for kubelets before 1.25).
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | warning |
 | Default | on (`--disable-check node-version-skew` turns it off) |
 | Runs on | `nodes` |

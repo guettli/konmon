@@ -5,7 +5,7 @@
 Reports HorizontalPodAutoscalers whose scale target does not exist.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | warning |
 | Default | on (`--disable-check hpa-target-missing` turns it off) |
 | Runs on | `horizontalpodautoscalers.autoscaling` |

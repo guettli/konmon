@@ -5,7 +5,7 @@
 Reports Pod containers which restarted often and are unhealthy right now.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | warning |
 | Default | on (`--disable-check pod-container-restarts` turns it off) |
 | Runs on | `pods` |
@@ -28,8 +28,8 @@ Look at the logs of the previous run of the container: `kubectl logs POD -c CONT
 
 Change them with `--check-param pod-container-restarts.NAME=VALUE`.
 
-| Parameter | Default | |
-|---|---|---|
+| Parameter | Default | Meaning |
+| --- | --- | --- |
 | `restarts` | `5` | report a container after this many restarts. 0 disables the check. |
 
 ## Examples

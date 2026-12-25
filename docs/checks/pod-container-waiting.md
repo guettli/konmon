@@ -5,7 +5,7 @@
 Reports containers which cannot start: image pull errors, bad configuration (a missing ConfigMap key, an invalid image name), failing hooks.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | warning |
 | Default | on (`--disable-check pod-container-waiting` turns it off) |
 | Runs on | `pods` |
