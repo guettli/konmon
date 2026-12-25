@@ -73,3 +73,33 @@ cases:
       spec: {template: {spec: {containers: [{name: a, image: x, resources: {limits: {cpu: "0"}}}]}}}
     expect:
       - {key: a}
+
+  - name: a LimitRange default request covers containers without a request, not an explicit 0
+    resource: deployments.apps
+    object:
+      metadata: {name: web, namespace: default}
+      spec: {template: {spec: {containers: [{name: a, image: x}, {name: b, image: x, resources: {requests: {cpu: "0"}}}]}}}
+    related:
+      - resource: limitranges
+        object:
+          metadata: {name: defaults, namespace: default}
+          spec: {limits: [{type: Container, defaultRequest: {cpu: 100m}, default: {cpu: 500m}}]}
+    expect:
+      - {key: b}
+
+  - name: a LimitRange of another namespace, or without a CPU default, does not count
+    resource: deployments.apps
+    object:
+      metadata: {name: web, namespace: default}
+      spec: {template: {spec: {containers: [{name: a, image: x}]}}}
+    related:
+      - resource: limitranges
+        object:
+          metadata: {name: defaults, namespace: other}
+          spec: {limits: [{type: Container, defaultRequest: {cpu: 100m}}]}
+      - resource: limitranges
+        object:
+          metadata: {name: memory, namespace: default}
+          spec: {limits: [{type: Container, defaultRequest: {memory: 64Mi}}, {type: Pod, max: {cpu: "2"}}]}
+    expect:
+      - {key: a}

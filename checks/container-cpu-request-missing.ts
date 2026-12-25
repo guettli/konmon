@@ -1,5 +1,5 @@
 // Documented in container-cpu-request-missing.md.
-import { defineCheck, podSpec, Finding, KubeObject } from "konmon";
+import { defineCheck, podSpec, Finding, KubeObject, type Context } from "konmon";
 
 const quantity = /^([+-]?(?:\d+\.?\d*|\.\d+))(?:(Ki|Mi|Gi|Ti|Pi|Ei|n|u|m|k|M|G|T|P|E)|([eE][+-]?\d+))?$/;
 
@@ -31,6 +31,19 @@ function reportedViaOwner(obj: KubeObject, resource: string): boolean {
   return (obj.metadata.ownerReferences ?? []).some((r) => r.controller && (kinds[resource] ?? []).includes(r.kind));
 }
 
+// Whether a LimitRange of the namespace gives a container without a CPU
+// request one. The API server fills in defaultRequest from default (and
+// that from max); older objects are read the same way.
+function limitRangeDefault(ctx: Context<unknown>, namespace: string | undefined): boolean {
+  if (!ctx.has("limitranges")) return false;
+  return ctx.list("limitranges", { namespace }).some((lr) =>
+    (lr.spec?.limits ?? []).some((l: any) => {
+      if (l.type !== "Container") return false;
+      return (cores(l.defaultRequest?.cpu ?? l.default?.cpu ?? l.max?.cpu) ?? 0) > 0;
+    }),
+  );
+}
+
 export default defineCheck({
   name: "container-cpu-request-missing",
   severity: "info",
@@ -45,6 +58,7 @@ export default defineCheck({
       "cronjobs.batch",
     ],
   },
+  reads: ["limitranges"],
   check(obj, ctx) {
     if (reportedViaOwner(obj, ctx.resource.resource)) return [];
     const spec = podSpec(obj, ctx.resource.resource);
@@ -53,11 +67,18 @@ export default defineCheck({
       ...(spec?.initContainers ?? []).filter((c: { restartPolicy?: string }) => c.restartPolicy === "Always"),
     ];
     const findings: Finding[] = [];
+    let defaulted: boolean | undefined;
     for (const c of containers) {
       const r = c.resources ?? {};
       if ((cores(r.requests?.cpu) ?? 0) > 0) continue;
       // Without a request, a limit above 0 becomes the request.
       if (r.requests?.cpu == null && (cores(r.limits?.cpu) ?? 0) > 0) continue;
+      // Without a request, a LimitRange may give the Pods one. A Pod is
+      // checked as admitted: the default is already in it.
+      if (r.requests?.cpu == null && ctx.resource.resource !== "pods") {
+        defaulted ??= limitRangeDefault(ctx, obj.metadata.namespace);
+        if (defaulted) continue;
+      }
       findings.push({
         key: c.name,
         container: c.name,
