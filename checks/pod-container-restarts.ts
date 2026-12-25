@@ -1,12 +1,6 @@
-// Reports Pod containers which restarted often and are unhealthy right now.
-// A container which starts again and again does not show up in
-// status.conditions. Once it is ready again the finding resolves:
-// restartCount only grows, so without that gate a recovered Pod would be
-// reported forever. A finished Pod (a Job Pod which succeeded after
-// retries) is not reported: it is not ready because it is done. If the
-// last restart came from a reboot of the Node (the container was ended
-// with reason Unknown when konmon saw the Node boot again), the message
-// says so: the restarts are not (all) the container's fault.
+// Documented in pod-container-restarts.md. Only while the container is
+// unhealthy: restartCount only grows, so without that gate a recovered Pod
+// would be reported forever.
 //
 // Ported from check-conditions (github.com/guettli/check-conditions).
 import { defineCheck, parseTime } from "konmon";
@@ -40,7 +34,6 @@ export default defineCheck({
   reads: ["nodes"],
   uses: ["node-boots"],
   params: {
-    // Report a container after this many restarts. 0 disables the check.
     restarts: 5,
   },
   check(pod, ctx) {

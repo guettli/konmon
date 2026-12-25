@@ -1,26 +1,7 @@
-// Reports certificates and tokens in Secrets which expire soon: TLS
-// Secrets, CA bundles, kubeconfigs (client certificates, tokens and CAs:
-// Cluster API, tools which deploy to another cluster), the credentials of
-// Argo CD clusters, and JWTs with an expiry time. A token without an issue
-// time (iat, nbf) is reported only when it has expired: its lifetime is
-// not known. In a chain (a leaf first) the leaf counts; of a bundle (a CA
-// first) its private CAs, grouped by subject so that a rotation is quiet
-// (relevantCertificate). The same certificate in several keys is reported
-// once. Secrets which cert-manager manages are left to
-// certificate-expires-soon.
-//
-// konmon reads the data of Secrets only to find these (in Go, every
-// --credentials-interval); the check sees the expiry times, subjects and
-// issuers, never the data. Helm release Secrets and service account token
-// Secrets are not read.
-//
-// The thresholds are the same in all *-expires-soon checks
-// (expirySeverity): warning once 75% of the lifetime (notBefore to
-// notAfter) has passed and at most 30 days are left, critical once 85% has
-// passed and at most 7 days are left, or when expired. The percentage keeps
-// short-lived credentials which are renewed on time quiet, the days keep a
-// 10-year CA quiet for years. Set them for all these checks at once with
-// --check-param '*-expires-soon.warningPercent=80'.
+// Documented in secret-credential-expires-soon.md. konmon reads the data of
+// Secrets in Go (every --credentials-interval); the check sees only the
+// expiry times, subjects and issuers. Thresholds: expirySeverity, shared by
+// all *-expires-soon checks; private CAs of a bundle: relevantCertificate.
 import { defineCheck, expirySeverity, relevantCertificate, type Credential, type Finding } from "konmon";
 
 // utc formats a time stably: the message must not change from one

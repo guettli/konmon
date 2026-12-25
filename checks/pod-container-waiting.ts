@@ -1,9 +1,5 @@
-// Reports containers which cannot start: image pull errors, bad
-// configuration (a missing ConfigMap key, an invalid image name), failing
-// hooks. CrashLoopBackOff is left to pod-container-restarts.
-//
-// Ported from k8sgpt (github.com/k8sgpt-ai/k8sgpt, Apache-2.0),
-// pkg/analyzer/pod.go.
+// Documented in pod-container-waiting.md. Ported from k8sgpt
+// (github.com/k8sgpt-ai/k8sgpt, Apache-2.0), pkg/analyzer/pod.go.
 import { defineCheck } from "konmon";
 
 const errorReasons = [

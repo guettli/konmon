@@ -1,13 +1,7 @@
-// Reports PodDisruptionBudgets and NetworkPolicies whose pod selector
-// matches no Pod, and NetworkPolicy rules whose namespaceSelector matches no
-// Namespace (the peer allows nothing): usually a typo or a leftover. An
-// empty selector (all Pods, e.g. default-deny; all Namespaces) is fine. Peer pod selectors are not checked: allowing
-// traffic from Pods which run only now and then (Jobs) is normal.
-//
-// Ported from k8sgpt (github.com/k8sgpt-ai/k8sgpt, Apache-2.0),
-// pkg/analyzer/netpol.go, and Popeye (github.com/derailed/popeye,
-// Apache-2.0), internal/lint/pdb.go (code 900) and np.go (codes 1200,
-// 1201).
+// Documented in selector-matches-no-pods.md. Ported from k8sgpt
+// (github.com/k8sgpt-ai/k8sgpt, Apache-2.0), pkg/analyzer/netpol.go, and
+// Popeye (github.com/derailed/popeye, Apache-2.0), internal/lint/pdb.go
+// (code 900) and np.go (codes 1200, 1201).
 import { defineCheck, matchesSelector, isEmptySelector, Finding, KubeObject, LabelSelector } from "konmon";
 
 function selectorString(s: LabelSelector): string {

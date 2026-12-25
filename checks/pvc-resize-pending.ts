@@ -1,11 +1,5 @@
-// Reports PersistentVolumeClaims whose resize does not finish: more
-// storage is requested (spec.resources.requests.storage) than the volume
-// has (status.capacity.storage) for 15 minutes, and no resize condition
-// says why. The conditions check reports the resize conditions (Resizing,
-// FileSystemResizePending, ControllerResizeError, NodeResizeError, also
-// with an infeasible resize); this one finds the resize which shows none,
-// when the CSI driver has no resizer, and a volume created from a snapshot
-// or clone smaller than requested.
+// Documented in pvc-resize-pending.md. The conditions check reports the
+// resize conditions; this one only the resize which shows none.
 import { defineCheck } from "konmon";
 
 // The grammar of resource.Quantity: a number, then a binary suffix (group

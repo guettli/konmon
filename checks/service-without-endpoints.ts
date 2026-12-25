@@ -1,12 +1,6 @@
-// Reports Services whose Pods exist but none is ready: traffic to them
-// fails. A Service without any matching (running) Pod is not reported:
-// scale-to-zero, a suspended app or a Service for Job Pods is normal.
-// Services without selector (endpoints managed by hand or by an operator)
-// and ExternalName Services are skipped.
-//
-// Ported from k8sgpt (github.com/k8sgpt-ai/k8sgpt, Apache-2.0),
-// pkg/analyzer/service.go, using EndpointSlices instead of the deprecated
-// Endpoints.
+// Documented in service-without-endpoints.md. Ported from k8sgpt
+// (github.com/k8sgpt-ai/k8sgpt, Apache-2.0), pkg/analyzer/service.go, using
+// EndpointSlices instead of the deprecated Endpoints.
 import { defineCheck, matchesSelector } from "konmon";
 
 export default defineCheck({

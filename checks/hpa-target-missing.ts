@@ -1,5 +1,4 @@
-// Reports HorizontalPodAutoscalers whose scale target does not exist.
-// Targets of other kinds (e.g. Argo Rollouts) are not checked.
+// Documented in hpa-target-missing.md.
 //
 // Ported from k8sgpt (github.com/k8sgpt-ai/k8sgpt, Apache-2.0),
 // pkg/analyzer/hpa.go, and Popeye (github.com/derailed/popeye,

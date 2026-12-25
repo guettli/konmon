@@ -1,31 +1,5 @@
-// Reports credentials in plain text in the containers of Pods and
-// workloads: env values and command line flags with a credential name, and
-// credentials with an unmistakable format in env, args and command.
-//
-// Credential names: API_TOKEN, DB_PASSWORD, dbPassword, API_KEY, and
-// flags like --password=... or --password VALUE. A name ends in TOKEN,
-// PASSWORD, PASSWD, PASS, SECRET, APIKEY, PASSPHRASE, or API_KEY,
-// ACCESS_KEY, PRIVATE_KEY, SECRET_KEY, AUTH_KEY, MASTER_KEY,
-// ENCRYPTION_KEY, SIGNING_KEY. Names which only refer to a credential
-// (TOKEN_FILE, SECRET_NAME, PASSWORD_MIN_LENGTH) are not reported, and
-// neither are values which are references ($VAR, $(VAR), ${VAR}),
-// placeholders ({{ ... }}, <...>, ****), paths, numbers, booleans, or names
-// (lowercase words with hyphens, dots or digits: a Secret's name, a mode
-// like "experimental"; but known default passwords like "admin" are). A
-// credential name whose value comes from a ConfigMap (configMapKeyRef) is
-// reported too.
-//
-// Formats: private keys (PEM, PGP, base64-encoded PEM), JSON Web Tokens,
-// GitHub, GitLab and Slack tokens, Slack webhooks, AWS access key IDs,
-// Rancher tokens and passwords in URLs. credential-in-configmap checks
-// ConfigMaps for them.
-//
-// Everyone who may read the object (a read-only role, a dump, a backup,
-// konmon's database) gets the credential. Move it into a Secret
-// (valueFrom.secretKeyRef, envFrom, a volume) and rotate it. Findings never
-// contain the value. The rules of `kubenorm norm --redact-secrets`, a bit
-// stricter. Pods of a workload, ReplicaSets of a Deployment and Jobs of a
-// CronJob are reported via the workload. The detection is the same in
+// Documented in credential-in-plain-text.md. The rules of `kubenorm norm
+// --redact-secrets`, a bit stricter. The detection is the same in
 // credential-in-configmap.ts: change both.
 import { defineCheck, podSpec, Finding, KubeObject } from "konmon";
 

@@ -177,6 +177,9 @@ func define(src Source, prg *goja.Program, core bool) (*Definition, error) {
 			return nil, fmt.Errorf("%s: unknown entry %q in uses (known: history, volume-stats, container-usage, usage-history, credentials, server-version, node-boots, apiserver-readyz)", src.Path, u)
 		}
 	}
+	if core && src.Doc == "" {
+		return nil, fmt.Errorf("%s: a core check needs a doc: %s", src.Path, docPath(src.Path))
+	}
 	if src.Doc != "" {
 		// The doc is found by the file name; explain, pages and alerts
 		// find it by the check name.

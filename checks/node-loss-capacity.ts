@@ -1,51 +1,4 @@
-// Reports Nodes whose loss (a drain, an upgrade, a failure) leaves Pods
-// unscheduled: konmon takes the Node away, places its Pods on the other
-// Nodes like the scheduler would, and names the Pods which fit nowhere and
-// why. Every Node is tried, not only the largest: the worst one to lose is
-// often the one with the most requests or the only one some Pods may run on.
-//
-// The Pods which move are those a controller recreates: not DaemonSet Pods,
-// mirror (static) Pods, finished Pods, Pods being deleted, nor Pods without
-// a controller (pod-unmanaged reports them; drain deletes them for good).
-// They are placed one by one, the largest memory request first, on the
-// first candidate Node in the order of their room before (most free share
-// of CPU and memory first), as one at a time is what counts: a Pod which
-// requests 4 CPUs does not fit if no single Node has 4 free, however much
-// is free in total. Pods which fit nowhere are tried again while others
-// could be placed (Pod affinity to a Pod placed later). Pods being deleted
-// do not count: they are gone soon. A Node is a candidate if the scheduler
-// would take the Pod there:
-//
-//   - it is Ready, not cordoned, the Pod tolerates its NoSchedule and
-//     NoExecute taints and matches its nodeSelector and required node
-//     affinity;
-//   - the node affinity of its bound PersistentVolumes (a local PV, a
-//     local-path volume, a disk of one zone) allows the Node;
-//   - required Pod anti-affinity (both ways) and Pod affinity hold;
-//   - topology spread constraints with whenUnsatisfiable DoNotSchedule hold.
-//     The lost Node keeps counting as a domain with no Pods unless the
-//     constraint has nodeTaintsPolicy Honor: a drained Node is cordoned, a
-//     failed one tainted, and with the default (Ignore) the scheduler
-//     counts it, so maxSkew 1 per hostname blocks the moved Pod;
-//   - the requests (CPU, memory, extended resources, ephemeral storage) fit
-//     into what other Pods leave unrequested, and a Pod slot is free
-//     (allocatable pods).
-//
-// Not considered: host ports, preemption (priorities), the scoring of the
-// scheduler, volume limits per Node, and Pending Pods which compete for the
-// room. A finding is a likely outcome, not a sure one.
-//
-// With a cluster autoscaler (a Pod named cluster-autoscaler*, or Karpenter's
-// NodePools) what a new Node fixes is not reported: a lack of CPU, memory
-// or Pod slots, anti-affinity and topology spread per hostname. Nodes which are not Ready are not reported (other checks report
-// their Pods), nor is a cluster without another Node for workloads (Ready,
-// not cordoned, without NoSchedule and NoExecute taints): with one such
-// Node its loss stops everything, by design. With the param node (as
-// drain-check sets it) that Node is checked in any case.
-//
-// Ad hoc, before draining a node (or use konmon drain-check NODE):
-//
-//   konmon check node-loss-capacity --check-param node-loss-capacity.node=NODE
+// Documented in node-loss-capacity.md.
 import {
   defineCheck,
   matchesNodeAffinity,
@@ -679,9 +632,7 @@ export default defineCheck({
   // fires when the next run, 10 minutes later, still sees it.
   forSeconds: 600,
   params: {
-    // Only check this Node. "": all Nodes.
     node: "",
-    // How many Pods to name in the message.
     topPods: 5,
   },
   check(node, ctx) {

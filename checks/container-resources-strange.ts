@@ -1,8 +1,4 @@
-// Reports resource requests and limits whose value is almost certainly a
-// mistake: 1000 CPU cores, or 1m memory (a thousandth of a byte, instead of
-// 1Mi). Only cpu and memory are looked at; an explicit 0 means "no request"
-// and is legal, and a missing value is the business of
-// container-resources-missing.
+// Documented in container-resources-strange.md.
 import { defineCheck, podSpec, Finding, KubeObject } from "konmon";
 
 // Pods of a workload, ReplicaSets of a Deployment and Jobs of a CronJob
@@ -98,14 +94,11 @@ export default defineCheck({
     ],
   },
   // Quantities, not numbers, so that --check-param
-  // container-resources-strange.maxMemory=256Gi works. 0 disables a rule.
+  // container-resources-strange.maxMemory=256Gi works.
   params: {
-    // More CPU than this many cores: "cpu: 1000" asks for 1000 cores.
     maxCpu: "64",
-    // Less CPU than this, but more than nothing.
     minCpu: "1m",
     maxMemory: "1Ti",
-    // Less memory than this: usually a missing Mi or Gi suffix.
     minMemory: "4Mi",
   },
   check(obj, ctx) {

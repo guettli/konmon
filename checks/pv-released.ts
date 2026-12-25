@@ -1,6 +1,4 @@
-// Reports PersistentVolumes which are Released (their claim was deleted,
-// reclaim policy Retain) or Available (no claim): storage which is paid for
-// and probably forgotten.
+// Documented in pv-released.md.
 //
 // Ported from k8sgpt (github.com/k8sgpt-ai/k8sgpt, Apache-2.0),
 // pkg/analyzer/storage.go, and Popeye (github.com/derailed/popeye,

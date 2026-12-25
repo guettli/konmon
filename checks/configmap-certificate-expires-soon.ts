@@ -1,26 +1,6 @@
-// Reports certificates in ConfigMaps which expire soon: CA bundles
-// (kube-root-ca.crt, trust-manager Bundles, istio-ca-root-cert, the CAs of
-// an application), certificate chains, in data (PEM) and binaryData (PEM
-// or DER). Which certificate counts is relevantCertificate: of a chain (a
-// leaf first) the leaf; of a bundle (a CA first) its private CAs, grouped
-// by subject so that a rotation is quiet, the group which expires first.
-// Publicly trusted CAs (the Mozilla trust store) count only in a bundle of
-// nothing else, so a trust store with hundreds of public CAs is quiet
-// while one of them expires, but a private CA mixed into it (trust-manager
-// with useDefaultCAs) is reported. The same
-// certificate in several keys is reported once. A ConfigMap which is
-// copied into many namespaces (kube-root-ca.crt, trust-manager targets) is
-// reported once: in kube-system if it is there, else in the first
-// namespace by name. ConfigMaps are checked from memory and not stored in
-// konmon's database (store: false).
-//
-// The thresholds are the same in all *-expires-soon checks
-// (expirySeverity): warning once 75% of the lifetime (notBefore to
-// notAfter) has passed and at most 30 days are left, critical once 85% has
-// passed and at most 7 days are left, or when expired. The percentage keeps
-// short-lived credentials which are renewed on time quiet, the days keep a
-// 10-year CA quiet for years. Set them for all these checks at once with
-// --check-param '*-expires-soon.warningPercent=80'.
+// Documented in configmap-certificate-expires-soon.md. Which certificate
+// counts is relevantCertificate; the thresholds are those of all
+// *-expires-soon checks (expirySeverity).
 import { defineCheck, expirySeverity, relevantCertificate, type Finding, type KubeObject } from "konmon";
 
 // utc formats a time stably: the message must not change from one

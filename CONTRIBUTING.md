@@ -39,8 +39,6 @@ Layout:
 3. Code ported from another project: name it in `from` of `NAME.md` and in [NOTICE](NOTICE), and check that its license allows it.
 4. `mise run docs`, `mise run check`, then try it on a real cluster: `go run . check --context <ctx> NAME`.
 
-Core checks without `NAME.md` still have their description in the header comment (`// Reports …`, the first sentence); they are being moved to `NAME.md`.
-
 ## Tests against real data
 
 The core `conditions` check is a port of check-conditions. `internal/checks/corpus_test.go` compares both on the same objects; with `KONMON_CORPUS_DB=konmon.db` it uses the objects of a real database. On three clusters (about 2,000 objects) the results are identical. A full evaluation of 900 objects takes about 8 ms (`BenchmarkEvaluate`).

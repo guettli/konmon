@@ -1,13 +1,6 @@
-// Reports PersistentVolumeClaims whose volume will be full soon at the
-// growth of the last days: warning within 7 days, critical within 2 days.
-// pvc-almost-full says "it is at 90%"; this one says "it will be full on
-// Tuesday", for a large volume which fills fast and a small one which
-// fills slowly alike. The growth is a straight line through the hourly
-// samples konmon run stores (the last 3 days, at least one day of them),
-// and only steady growth counts: not a one-off copy, not a volume which
-// stopped growing in the last day (konmon check has no samples). Volumes of provisioners which make a directory on
-// the node's filesystem (local-path, OpenEBS LocalPV hostpath) are skipped,
-// as by pvc-almost-full: their numbers are the node's.
+// Documented in pvc-full-soon.md. The growth (st.fullAt,
+// st.growthBytesPerDay) comes from the hourly samples of konmon run;
+// without samples (konmon check) it is undefined.
 import { defineCheck, type KubeObject } from "konmon";
 
 const day = 24 * 3600 * 1000;
