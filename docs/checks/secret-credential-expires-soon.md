@@ -5,7 +5,7 @@
 Reports certificates and tokens in Secrets which expire soon: TLS Secrets, CA bundles, kubeconfigs (client certificates, tokens and CAs: Cluster API, tools which deploy to another cluster), the credentials of Argo CD clusters, and JWTs with an expiry time.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | warning |
 | Default | on (`--disable-check secret-credential-expires-soon` turns it off) |
 | Runs on | `secrets` |
@@ -28,8 +28,8 @@ Renew the credential where it comes from and update the Secret, or let a tool su
 
 Change them with `--check-param secret-credential-expires-soon.NAME=VALUE`.
 
-| Parameter | Default | |
-|---|---|---|
+| Parameter | Default | Meaning |
+| --- | --- | --- |
 | `criticalDays` | `7` | critical once at most this many days are left (and `criticalPercent` has passed). |
 | `criticalPercent` | `85` | critical once this share of the lifetime has passed (and at most `criticalDays` are left). |
 | `warningDays` | `30` | warning once at most this many days are left (and `warningPercent` has passed). |

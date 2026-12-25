@@ -5,7 +5,7 @@
 Reports workloads whose Pods use a ServiceAccount which does not exist: the Pods cannot be created.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | warning |
 | Default | on (`--disable-check serviceaccount-missing` turns it off) |
 | Runs on | `deployments.apps`, `statefulsets.apps`, `daemonsets.apps`, `jobs.batch`, `cronjobs.batch` |

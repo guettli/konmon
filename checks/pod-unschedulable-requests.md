@@ -1,5 +1,5 @@
 ---
-summary: "Pods which are not scheduled for lack of CPU or memory (\"Insufficient cpu/memory\") although a Node has room for them by the real use: the scheduler counts requests, never use"
+summary: 'Pods which are not scheduled for lack of CPU or memory ("Insufficient cpu/memory") although a Node has room for them by the real use: the scheduler counts requests, never use'
 ---
 
 The scheduler places a Pod by the requests of the Pods on a Node, never by their use. When the Pods on a Node request much more than they use, a new Pod does not fit although the Node is mostly idle. A finding is reported only after a few minutes, as the cluster autoscaler may add a Node meanwhile.

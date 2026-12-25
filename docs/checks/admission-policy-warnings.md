@@ -5,7 +5,7 @@
 Reports CEL type-check warnings of ValidatingAdmissionPolicies: usually an expression which refers to a field that does not exist.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | info |
 | Default | on (`--disable-check admission-policy-warnings` turns it off) |
 | Runs on | `validatingadmissionpolicies.admissionregistration.k8s.io` |

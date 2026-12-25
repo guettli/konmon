@@ -5,7 +5,7 @@
 Reports certificates in ConfigMaps which expire soon: CA bundles (kube-root-ca.crt, trust-manager Bundles, istio-ca-root-cert, the CAs of an application), certificate chains, in data (PEM) and binaryData (PEM or DER).
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | warning |
 | Default | on (`--disable-check configmap-certificate-expires-soon` turns it off) |
 | Runs on | `configmaps` |
@@ -36,8 +36,8 @@ Renew the certificate or rotate the CA at its source, and put the new one into t
 
 Change them with `--check-param configmap-certificate-expires-soon.NAME=VALUE`.
 
-| Parameter | Default | |
-|---|---|---|
+| Parameter | Default | Meaning |
+| --- | --- | --- |
 | `criticalDays` | `7` | critical once at most this many days are left and `criticalPercent` of the lifetime has passed. An expired certificate is always critical. |
 | `criticalPercent` | `85` | critical once this percentage of the lifetime has passed and at most `criticalDays` are left. |
 | `warningDays` | `30` | warning once at most this many days are left and `warningPercent` of the lifetime has passed. |

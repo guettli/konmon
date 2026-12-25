@@ -5,7 +5,7 @@
 Reports Pods which no controller manages: they are not recreated when they or their node die.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | info |
 | Default | on (`--disable-check pod-unmanaged` turns it off) |
 | Runs on | `pods` |

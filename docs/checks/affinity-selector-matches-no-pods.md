@@ -5,7 +5,7 @@
 Reports Pod affinity, Pod anti-affinity and topology spread selectors of a workload which match no Pod in the namespaces they select.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | warning |
 | Default | on (`--disable-check affinity-selector-matches-no-pods` turns it off) |
 | Runs on | `pods`, `deployments.apps`, `statefulsets.apps`, `daemonsets.apps`, `replicasets.apps`, `jobs.batch`, `cronjobs.batch`, `replicationcontrollers`, `rollouts.argoproj.io` |

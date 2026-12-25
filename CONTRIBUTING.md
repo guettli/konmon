@@ -10,8 +10,9 @@ Needs Go and [mise](https://mise.jdx.dev) (it installs node, shellcheck, prek an
 mise install         # once, and after a change of mise.toml
 prek install         # optional: the git hooks of prek.toml (secrets)
 mise run check       # the same as CI: tests, release builds, golangci-lint, actionlint,
-                     # govulncheck, shellcheck, generated docs, tsc and prettier
-mise run fmt         # format Go, TypeScript and the web UI (internal/web/static)
+                     # govulncheck, shellcheck, generated docs, tsc, prettier and the docs lint
+mise run fmt         # format Go, TypeScript, the web UI (internal/web/static) and the check docs
+mise run markdown    # lint the check docs: prettier, markdownlint, typos
 mise run docs        # regenerate docs/cli, the table of core checks in docs/checks.md and their pages in docs/checks/
 mise run e2e         # deploy/ on a kind cluster (needs kind and docker)
 mise tasks           # all tasks
@@ -45,6 +46,6 @@ The core `conditions` check is a port of check-conditions. `internal/checks/corp
 
 ## CI and releases
 
-CI runs on pull requests and on main: tests with the race detector and coverage, the check tests, a build of every release target, lint (golangci-lint, actionlint, govulncheck, `go mod tidy`, shellcheck, generated docs up to date), a type check and formatting check of the TypeScript checks, an image build, and the end-to-end test on kind. Actions are pinned by commit; Renovate updates them, the Go modules and the npm tools weekly (`renovate.json5`).
+CI runs on pull requests and on main: tests with the race detector and coverage, the check tests, a build of every release target, lint (golangci-lint, actionlint, govulncheck, `go mod tidy`, shellcheck, generated docs up to date), a type check and formatting check of the TypeScript checks, a lint of the check docs (prettier, markdownlint, typos), an image build, and the end-to-end test on kind. Actions are pinned by commit; Renovate updates them, the Go modules and the npm tools weekly (`renovate.json5`).
 
 After CI succeeds on `main`, the release workflow bumps the patch version, creates a GitHub release with binaries and pushes the image `ghcr.io/guettli/konmon:<version>` (and `:latest`).

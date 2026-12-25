@@ -5,7 +5,7 @@
 Reports PersistentVolumeClaims whose volume is almost full: the used space or the used inodes reach a threshold (default 90%).
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | warning |
 | Default | on (`--disable-check pvc-almost-full` turns it off) |
 | Runs on | `persistentvolumeclaims` |
@@ -29,8 +29,8 @@ Delete data which is no longer needed, or expand the volume: raise `spec.resourc
 
 Change them with `--check-param pvc-almost-full.NAME=VALUE`.
 
-| Parameter | Default | |
-|---|---|---|
+| Parameter | Default | Meaning |
+| --- | --- | --- |
 | `percent` | `90` | report a volume once its used space or its used inodes reach this share (in %). |
 | `sharedFilesystems` | `false` | true checks volumes of local-path and OpenEBS LocalPV hostpath too, although their numbers are those of the node's filesystem. |
 

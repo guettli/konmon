@@ -5,7 +5,7 @@
 Reports Pods selected by more than one PodDisruptionBudget: the eviction API refuses to evict them (500), so a node drain fails.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | warning |
 | Default | on (`--disable-check pod-multiple-pdbs` turns it off) |
 | Runs on | `pods` |
@@ -17,7 +17,7 @@ The eviction API does not support a Pod with more than one PodDisruptionBudget: 
 
 Before draining a node, check only its Pods:
 
-```
+```console
 konmon check pod-multiple-pdbs --check-param pod-multiple-pdbs.node=NODE
 ```
 
@@ -29,8 +29,8 @@ Change the selectors so that each Pod is selected by one budget at most, or dele
 
 Change them with `--check-param pod-multiple-pdbs.NAME=VALUE`.
 
-| Parameter | Default | |
-|---|---|---|
+| Parameter | Default | Meaning |
+| --- | --- | --- |
 | `node` | `""` | report only Pods on this node; "" reports all. |
 
 ## Examples

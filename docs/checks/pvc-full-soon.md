@@ -5,7 +5,7 @@
 Reports PersistentVolumeClaims whose volume will be full soon at the growth of the last days: warning within 7 days, critical within 2 days.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | warning |
 | Default | on (`--disable-check pvc-full-soon` turns it off) |
 | Runs on | `persistentvolumeclaims` |
@@ -27,8 +27,8 @@ Find out what grows (logs, old data, a backlog), and delete or limit it, or expa
 
 Change them with `--check-param pvc-full-soon.NAME=VALUE`.
 
-| Parameter | Default | |
-|---|---|---|
+| Parameter | Default | Meaning |
+| --- | --- | --- |
 | `criticalDays` | `2` | critical when the volume will be full within this many days. |
 | `warningDays` | `7` | warning when the volume will be full within this many days. |
 

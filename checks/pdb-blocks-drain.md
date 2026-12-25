@@ -15,7 +15,7 @@ The finding fires at the next evaluation, not after konmon's `--for`: a drain ha
 
 Before draining a node, check it ad hoc with `konmon drain-check NODE` (which also checks the room for its Pods), or:
 
-```
+```console
 konmon check pdb-blocks-drain --check-param pdb-blocks-drain.node=NODE
 ```
 

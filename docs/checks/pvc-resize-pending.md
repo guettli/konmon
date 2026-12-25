@@ -5,7 +5,7 @@
 Reports PersistentVolumeClaims whose resize does not finish: more storage is requested (spec.resources.requests.storage) than the volume has (status.capacity.storage) for 15 minutes, and no resize condition says why.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | warning |
 | Default | on (`--disable-check pvc-resize-pending` turns it off) |
 | Runs on | `persistentvolumeclaims` |

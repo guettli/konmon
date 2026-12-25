@@ -5,7 +5,7 @@
 Reports Gateway API objects which reference something that does not exist: a Gateway's GatewayClass, an HTTPRoute's parent Gateway, or an HTTPRoute backend Service (or its port).
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | warning |
 | Default | on (`--disable-check gateway-references-missing` turns it off) |
 | Runs on | `gateways.gateway.networking.k8s.io`, `httproutes.gateway.networking.k8s.io` |

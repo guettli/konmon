@@ -5,7 +5,7 @@
 Reports containers of Deployments, StatefulSets and DaemonSets which request far more CPU or memory than they used in the last 7 days (from the database of konmon run), but only while a Node they run on is tight: its Pods request at least tightPercent of its allocatable CPU or memory.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | warning |
 | Default | on (`--disable-check workload-requests-unused` turns it off) |
 | Runs on | `deployments.apps`, `statefulsets.apps`, `daemonsets.apps` |
@@ -28,8 +28,8 @@ Lower the request of the container in the workload's template. `konmon suggest-r
 
 Change them with `--check-param workload-requests-unused.NAME=VALUE`.
 
-| Parameter | Default | |
-|---|---|---|
+| Parameter | Default | Meaning |
+| --- | --- | --- |
 | `factor` | `2` | report a request of at least this many times the use. |
 | `minCPUMillis` | `100` | report a CPU request only if it is at least this many millicores above the use. |
 | `minHours` | `72` | judge only containers with at least this many hours of samples. |

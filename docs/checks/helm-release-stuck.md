@@ -5,7 +5,7 @@
 Reports Helm releases whose newest revision is pending or failed.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | warning |
 | Default | on (`--disable-check helm-release-stuck` turns it off) |
 | Runs on | `secrets` |
@@ -30,8 +30,8 @@ The message says what helps. For `pending-upgrade` or `pending-rollback`: `helm 
 
 Change them with `--check-param helm-release-stuck.NAME=VALUE`.
 
-| Parameter | Default | |
-|---|---|---|
+| Parameter | Default | Meaning |
+| --- | --- | --- |
 | `pendingSeconds` | `3600` | report a pending or uninstalling revision only after this long. An upgrade with `--wait` and migration hooks may take long, so the default is generous. 0 disables pending and uninstalling revisions. |
 
 ## Examples
@@ -59,7 +59,7 @@ From the test cases in [helm-release-stuck.test.yaml](../../checks/helm-release-
 
 - pending, still within the hour
 - a pending revision with a newer one is history
-- a failed revision fixed by a later upgrade (10 > 9, not as text)
+- a failed revision fixed by a later upgrade (10 \> 9, not as text)
 - a release of a Flux HelmRelease is left to the conditions check
 - deployed, superseded and uninstalled (--keep-history) are fine
 - a deletion in progress

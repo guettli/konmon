@@ -5,7 +5,7 @@
 Reports Ingress backends which point to a Service (or a Service port) which does not exist, and load balancer errors in the Ingress status.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | warning |
 | Default | on (`--disable-check ingress-backend-missing` turns it off) |
 | Runs on | `ingresses.networking.k8s.io` |

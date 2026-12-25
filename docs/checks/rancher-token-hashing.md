@@ -5,7 +5,7 @@
 Reports a Rancher whose feature token-hashing is off.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | warning |
 | Default | on (`--disable-check rancher-token-hashing` turns it off) |
 | Runs on | `features.management.cattle.io` |

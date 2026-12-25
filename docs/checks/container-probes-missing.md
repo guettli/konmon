@@ -5,7 +5,7 @@
 Reports workloads whose Pods a Service sends traffic to, while the container serving it has no readiness probe: the Service sends traffic as soon as the process starts, before it can answer, and keeps sending it to a process which hangs.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | info |
 | Default | off (`--enable-check container-probes-missing` turns it on) |
 | Runs on | `deployments.apps`, `statefulsets.apps`, `daemonsets.apps` |

@@ -5,7 +5,7 @@
 Reports resources which neither a controller nor a GitOps tool manages: created by hand (kubectl apply, a plain helm install, the Rancher UI) and not in git.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | info |
 | Default | off (`--enable-check orphaned` turns it on) |
 | Runs on | all types, also `secrets`, except `events`, `events.events.k8s.io`, `bindings` |
@@ -40,8 +40,8 @@ Put the object into git (and let the GitOps tool apply it), or delete it if it i
 
 Change them with `--check-param orphaned.NAME=VALUE`.
 
-| Parameter | Default | |
-|---|---|---|
+| Parameter | Default | Meaning |
+| --- | --- | --- |
 | `fieldManagers` | `[]` | field managers (`metadata.managedFields`) which mark an object as managed, for tools konmon does not know. |
 | `ignoreNames` | `[]` | globs of object names which are never reported (`*` and `?` do not match `/`). |
 | `managerAnnotations` | `[]` | annotation keys whose presence marks an object as managed, for tools konmon does not know. `["meta.helm.sh/release-name"]` accepts plain helm installs. |
@@ -167,7 +167,7 @@ From the test cases in [orphaned.test.yaml](../../checks/orphaned.test.yaml), wh
 - managed-by cert-manager-webhook
 - liqo telemetry ConfigMap (key=value)
 - Rancher downstream (cluster.cattle.io), globalrole label
-- Rancher prtb-owner-<name>=true
+- Rancher prtb-owner-\<name\>=true
 - Rancher owner-user under a user id
 - Fleet label while Fleet runs in another cluster
 - Flux helm-controller label

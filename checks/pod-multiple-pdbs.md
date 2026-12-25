@@ -7,7 +7,7 @@ The eviction API does not support a Pod with more than one PodDisruptionBudget: 
 
 Before draining a node, check only its Pods:
 
-```
+```console
 konmon check pod-multiple-pdbs --check-param pod-multiple-pdbs.node=NODE
 ```
 

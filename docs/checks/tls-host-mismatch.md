@@ -5,7 +5,7 @@
 Reports hosts of an Ingress, a Gateway listener or a Traefik IngressRoute which the certificate in their TLS Secret does not cover: the server falls back to another (its default) certificate, which clients usually reject.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | warning |
 | Default | on (`--disable-check tls-host-mismatch` turns it off) |
 | Runs on | `ingresses.networking.k8s.io`, `gateways.gateway.networking.k8s.io`, `ingressroutes.traefik.io`, `ingressroutes.traefik.containo.us` |

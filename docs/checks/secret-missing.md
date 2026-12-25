@@ -5,7 +5,7 @@
 Reports Pods which reference a Secret which does not exist (and is not optional): a container which starts (again) cannot get it, or the volume cannot be mounted.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | warning |
 | Default | on (`--disable-check secret-missing` turns it off) |
 | Runs on | `pods` |

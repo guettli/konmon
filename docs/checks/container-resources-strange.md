@@ -5,7 +5,7 @@
 Reports resource requests and limits whose value is almost certainly a mistake: 1000 CPU cores, or 1m memory (a thousandth of a byte, instead of 1Mi).
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | info |
 | Default | on (`--disable-check container-resources-strange` turns it off) |
 | Runs on | `pods`, `deployments.apps`, `statefulsets.apps`, `daemonsets.apps`, `replicasets.apps`, `jobs.batch`, `cronjobs.batch` |
@@ -25,8 +25,8 @@ Correct the value in the workload, e.g. `memory: 1Mi` instead of `1m`, `cpu: 100
 
 Change them with `--check-param container-resources-strange.NAME=VALUE`.
 
-| Parameter | Default | |
-|---|---|---|
+| Parameter | Default | Meaning |
+| --- | --- | --- |
 | `maxCpu` | `"64"` | report more CPU than this many cores. Like all parameters of this check, a Kubernetes quantity ("64", "1m", "1Ti"); 0 disables the rule. |
 | `maxMemory` | `"1Ti"` | report more memory than this. 0 disables the rule. |
 | `minCpu` | `"1m"` | report less CPU than this, but more than nothing. 0 disables the rule. |

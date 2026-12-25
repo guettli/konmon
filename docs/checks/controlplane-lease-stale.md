@@ -5,7 +5,7 @@
 Reports control-plane components whose leader-election Lease in kube-system is not renewed: critical for kube-controller-manager and kube-scheduler, warning for the cloud controller manager and for Leases left behind (not renewed for leftoverHours).
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | warning |
 | Default | on (`--disable-check controlplane-lease-stale` turns it off) |
 | Runs on | `namespaces` |
@@ -30,8 +30,8 @@ Check the component's Pods (or the service on the control-plane nodes) and their
 
 Change them with `--check-param controlplane-lease-stale.NAME=VALUE`.
 
-| Parameter | Default | |
-|---|---|---|
+| Parameter | Default | Meaning |
+| --- | --- | --- |
 | `leftoverHours` | `24` | a Lease not renewed for this long is probably left behind: the finding is a warning which says to delete it. 0 turns this off. |
 | `staleSeconds` | `300` | report a Lease which was not renewed for this long (at least its `leaseDurationSeconds`). 0 disables the check. |
 

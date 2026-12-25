@@ -5,7 +5,7 @@
 Reports StatefulSets whose governing Service or the StorageClass of a volumeClaimTemplate does not exist.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | info |
 | Default | on (`--disable-check statefulset-references-missing` turns it off) |
 | Runs on | `statefulsets.apps` |

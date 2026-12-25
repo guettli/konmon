@@ -5,7 +5,7 @@
 Reports credentials in plain text in the containers of Pods and workloads: env values and command line flags with a credential name, and credentials with an unmistakable format in env, args and command.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | warning |
 | Default | on (`--disable-check credential-in-plain-text` turns it off) |
 | Runs on | `pods`, `deployments.apps`, `statefulsets.apps`, `daemonsets.apps`, `replicasets.apps`, `jobs.batch`, `cronjobs.batch` |

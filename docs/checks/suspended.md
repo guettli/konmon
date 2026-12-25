@@ -5,7 +5,7 @@
 Reports suspended CronJobs and Jobs, and cordoned Nodes: often a manual action which was not undone.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | info |
 | Default | on (`--disable-check suspended` turns it off) |
 | Runs on | `cronjobs.batch`, `jobs.batch`, `nodes` |

@@ -5,7 +5,7 @@
 Reports cert-manager Certificates which expire soon (status.notAfter) but should have been renewed.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | warning |
 | Default | on (`--disable-check certificate-expires-soon` turns it off) |
 | Runs on | `certificates.cert-manager.io` |
@@ -23,8 +23,8 @@ Look at why the renewal fails: the `Ready` condition in the message, `kubectl de
 
 Change them with `--check-param certificate-expires-soon.NAME=VALUE`.
 
-| Parameter | Default | |
-|---|---|---|
+| Parameter | Default | Meaning |
+| --- | --- | --- |
 | `criticalDays` | `7` | critical once at most this many days are left (and `criticalPercent` has passed). |
 | `criticalPercent` | `85` | critical once this share of the lifetime has passed (and at most `criticalDays` are left). |
 | `warningDays` | `30` | warning once at most this many days are left (and `warningPercent` has passed). |

@@ -5,7 +5,7 @@
 Reports PodDisruptionBudgets and NetworkPolicies whose pod selector matches no Pod, and NetworkPolicy rules whose namespaceSelector matches no Namespace (the peer allows nothing): usually a typo or a leftover.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | info |
 | Default | on (`--disable-check selector-matches-no-pods` turns it off) |
 | Runs on | `poddisruptionbudgets.policy`, `networkpolicies.networking.k8s.io` |

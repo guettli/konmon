@@ -5,7 +5,7 @@
 Reports PersistentVolumes which are Released (their claim was deleted, reclaim policy Retain) or Available (no claim): storage which is paid for and probably forgotten.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | info |
 | Default | on (`--disable-check pv-released` turns it off) |
 | Runs on | `persistentvolumes` |

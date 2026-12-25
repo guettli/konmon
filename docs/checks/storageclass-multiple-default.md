@@ -5,7 +5,7 @@
 Reports StorageClasses marked as default when there is more than one: which one a new claim gets is surprising.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | info |
 | Default | on (`--disable-check storageclass-multiple-default` turns it off) |
 | Runs on | `storageclasses.storage.k8s.io` |

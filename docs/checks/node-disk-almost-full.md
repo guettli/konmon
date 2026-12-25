@@ -5,7 +5,7 @@
 Reports Nodes whose disk stays almost full: the kubelet's filesystem (nodefs) or the one of the container images (imagefs, if separate) has used 85% of its space or inodes for 15 minutes, counted like the kubelet does (capacity minus available).
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | warning |
 | Default | on (`--disable-check node-disk-almost-full` turns it off) |
 | Runs on | `nodes` |
@@ -29,8 +29,8 @@ Find what uses the space on the node: large `emptyDir` or local-path volumes, co
 
 Change them with `--check-param node-disk-almost-full.NAME=VALUE`.
 
-| Parameter | Default | |
-|---|---|---|
+| Parameter | Default | Meaning |
+| --- | --- | --- |
 | `percent` | `85` | report a filesystem when this share of its space or inodes is used. The default matches the kubelet's image garbage collection threshold. |
 
 ## Examples

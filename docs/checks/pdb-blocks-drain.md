@@ -5,7 +5,7 @@
 Reports PodDisruptionBudgets which make `kubectl drain` hang right now: the eviction API refuses (429) to evict one of their Pods, and drain retries forever.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | warning |
 | Default | on (`--disable-check pdb-blocks-drain` turns it off) |
 | Runs on | `poddisruptionbudgets.policy` |
@@ -26,7 +26,7 @@ The finding fires at the next evaluation, not after konmon's `--for`: a drain ha
 
 Before draining a node, check it ad hoc with `konmon drain-check NODE` (which also checks the room for its Pods), or:
 
-```
+```console
 konmon check pdb-blocks-drain --check-param pdb-blocks-drain.node=NODE
 ```
 
@@ -38,8 +38,8 @@ For a budget which never allows an eviction: run more replicas, or allow one dis
 
 Change them with `--check-param pdb-blocks-drain.NAME=VALUE`.
 
-| Parameter | Default | |
-|---|---|---|
+| Parameter | Default | Meaning |
+| --- | --- | --- |
 | `node` | `""` | report only budgets with a blocking Pod on this node; "" reports all. |
 
 ## Examples

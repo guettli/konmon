@@ -5,7 +5,7 @@
 Reports Pods which reference a ConfigMap, or a key of it, which does not exist (and is not optional): the container cannot start.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | warning |
 | Default | on (`--disable-check configmap-key-missing` turns it off) |
 | Runs on | `pods` |

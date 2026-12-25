@@ -1,5 +1,5 @@
 ---
-summary: "container images without a tag or with the tag \"latest\": which version runs depends on when the node pulled it"
+summary: 'container images without a tag or with the tag "latest": which version runs depends on when the node pulled it'
 from: [Popeye]
 ---
 

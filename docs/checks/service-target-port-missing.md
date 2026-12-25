@@ -5,7 +5,7 @@
 Reports Service ports whose named targetPort is not a port of any Pod the Service selects: the EndpointSlices list those Pods without that port, so traffic to it fails although the Pods are ready.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | warning |
 | Default | on (`--disable-check service-target-port-missing` turns it off) |
 | Runs on | `services` |

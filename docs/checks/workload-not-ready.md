@@ -5,7 +5,7 @@
 Reports StatefulSets and DaemonSets with fewer ready Pods than wanted.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | warning |
 | Default | on (`--disable-check workload-not-ready` turns it off) |
 | Runs on | `statefulsets.apps`, `daemonsets.apps` |

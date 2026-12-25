@@ -5,7 +5,7 @@
 Reports ValidatingAdmissionPolicyBindings whose policy does not exist.
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | warning |
 | Default | on (`--disable-check admission-policy-missing` turns it off) |
 | Runs on | `validatingadmissionpolicybindings.admissionregistration.k8s.io` |

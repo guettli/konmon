@@ -5,7 +5,7 @@
 Reports containers without a CPU request: the scheduler counts them as using no CPU, so a node can be packed with them, and under contention they get the smallest CPU share (2 of 1024).
 
 | | |
-|---|---|
+| --- | --- |
 | Severity | info |
 | Default | on (`--disable-check container-cpu-request-missing` turns it off) |
 | Runs on | `pods`, `deployments.apps`, `statefulsets.apps`, `daemonsets.apps`, `replicasets.apps`, `jobs.batch`, `cronjobs.batch` |
