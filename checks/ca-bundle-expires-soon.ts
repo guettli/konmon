@@ -3,7 +3,7 @@
 // grouped by subject, so that a rotation (old and new CA in the bundle) is
 // quiet. The thresholds are those of expirySeverity, the same in all
 // *-expires-soon checks.
-import { defineCheck, formatUTC, expirySeverity, relevantCertificate, type Finding } from "konmon";
+import { defineCheck, expirySeverity, type Finding, formatUTC, relevantCertificate } from "konmon";
 
 export default defineCheck({
   name: "ca-bundle-expires-soon",

@@ -1,5 +1,5 @@
 // Documented in workload-requests-unused.md.
-import { defineCheck, parseQuantity, podRequests, podSpec, KubeObject } from "konmon";
+import { defineCheck, KubeObject, parseQuantity, podRequests, podSpec } from "konmon";
 
 type Res = "cpu" | "memory";
 

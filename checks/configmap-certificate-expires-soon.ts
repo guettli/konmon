@@ -1,7 +1,7 @@
 // Documented in configmap-certificate-expires-soon.md. Which certificate
 // counts is relevantCertificate; the thresholds are those of all
 // *-expires-soon checks (expirySeverity).
-import { defineCheck, formatUTC, expirySeverity, relevantCertificate, type Finding, type KubeObject } from "konmon";
+import { defineCheck, expirySeverity, type Finding, formatUTC, type KubeObject, relevantCertificate } from "konmon";
 
 // mayHoldCertificate is a cheap test before parsing: ConfigMaps hold
 // dashboards and configs of megabytes.

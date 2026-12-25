@@ -2,7 +2,7 @@
 // Secrets in Go (every --credentials-interval); the check sees only the
 // expiry times, subjects and issuers. Thresholds: expirySeverity, shared by
 // all *-expires-soon checks; private CAs of a bundle: relevantCertificate.
-import { defineCheck, formatUTC, expirySeverity, relevantCertificate, type Credential, type Finding } from "konmon";
+import { defineCheck, type Credential, expirySeverity, type Finding, formatUTC, relevantCertificate } from "konmon";
 
 export default defineCheck({
   name: "secret-credential-expires-soon",

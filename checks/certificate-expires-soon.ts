@@ -1,6 +1,6 @@
 // Documented in certificate-expires-soon.md. The thresholds are the same
 // in all *-expires-soon checks (expirySeverity).
-import { defineCheck, formatUTC, expirySeverity, parseTime } from "konmon";
+import { defineCheck, expirySeverity, formatUTC, parseTime } from "konmon";
 
 export default defineCheck({
   name: "certificate-expires-soon",
