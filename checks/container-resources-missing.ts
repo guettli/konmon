@@ -1,20 +1,7 @@
 // Documented in container-resources-missing.md. Ported from Popeye
 // (github.com/derailed/popeye, Apache-2.0), internal/lint/container.go (code
 // 106). Missing limits alone (code 107) are not reported.
-import { defineCheck, podSpec, type Context, type Finding, type KubeObject } from "konmon";
-
-// Pods of a workload, ReplicaSets of a Deployment and Jobs of a CronJob
-// are reported via the workload. Objects of other owners (an operator's
-// custom resource, an Argo Rollout, a static Pod's Node) are reported
-// themselves.
-function reportedViaOwner(obj: KubeObject, resource: string): boolean {
-  const kinds: Record<string, string[]> = {
-    pods: ["ReplicaSet", "StatefulSet", "DaemonSet", "Job"],
-    replicasets: ["Deployment"],
-    jobs: ["CronJob"],
-  };
-  return (obj.metadata.ownerReferences ?? []).some((r) => r.controller && (kinds[resource] ?? []).includes(r.kind));
-}
+import { defineCheck, checkedViaWorkload, podSpec, type Context, type Finding } from "konmon";
 
 // Whether a LimitRange of the namespace gives a container without requests
 // and limits some: any default, max or min of type Container (the API
@@ -49,7 +36,7 @@ export default defineCheck({
   },
   reads: ["limitranges"],
   check(obj, ctx) {
-    if (reportedViaOwner(obj, ctx.resource.resource)) return [];
+    if (checkedViaWorkload(obj, ctx.resource.resource)) return [];
     const spec = podSpec(obj, ctx.resource.resource);
     const findings: Finding[] = [];
     // A Pod is checked as admitted: a LimitRange default is already in it.

@@ -573,6 +573,16 @@ declare module "konmon" {
    */
   export function schedulableOn(spec: any, node: KubeObject): boolean;
 
+  /**
+   * Whether the object is made from the pod template of a workload which a
+   * check sees too, so a check of pod templates reports it there: Pods of a
+   * ReplicaSet, StatefulSet, DaemonSet or Job, ReplicaSets of a Deployment,
+   * Jobs of a CronJob (by the controller ownerReference). Objects of other
+   * owners (an operator's custom resource, an Argo Rollout, a static Pod's
+   * Node) are not.
+   */
+  export function checkedViaWorkload(obj: KubeObject, resource: string): boolean;
+
   /** The labels of a Pod or of the pod template of a workload. */
   export function podLabels(obj: KubeObject, resource: string): Readonly<Record<string, string>>;
 }

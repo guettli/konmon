@@ -1,7 +1,7 @@
 // Documented in credential-in-plain-text.md. The rules of `kubenorm norm
 // --redact-secrets`, a bit stricter. The detection is the same in
 // credential-in-configmap.ts: change both.
-import { defineCheck, podSpec, Finding, KubeObject } from "konmon";
+import { defineCheck, checkedViaWorkload, podSpec, Finding, KubeObject } from "konmon";
 
 const credentialWords = new Set(["TOKEN", "PASSWORD", "PASSWD", "PASS", "SECRET", "APIKEY", "PASSPHRASE"]);
 const credentialWordPairs = new Set([
@@ -116,15 +116,6 @@ function credentialFormat(s: string): string | undefined {
   return undefined;
 }
 
-function reportedViaOwner(obj: KubeObject, resource: string): boolean {
-  const kinds: Record<string, string[]> = {
-    pods: ["ReplicaSet", "StatefulSet", "DaemonSet", "Job"],
-    replicasets: ["Deployment"],
-    jobs: ["CronJob"],
-  };
-  return (obj.metadata.ownerReferences ?? []).some((r) => r.controller && (kinds[resource] ?? []).includes(r.kind));
-}
-
 function containerFindings(obj: KubeObject, resource: string): Finding[] {
   const spec = podSpec(obj, resource);
   const findings: Finding[] = [];
@@ -199,7 +190,7 @@ export default defineCheck({
     ],
   },
   check(obj, ctx) {
-    if (reportedViaOwner(obj, ctx.resource.resource)) return [];
+    if (checkedViaWorkload(obj, ctx.resource.resource)) return [];
     return containerFindings(obj, ctx.resource.resource);
   },
 });

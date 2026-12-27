@@ -1,18 +1,5 @@
 // Documented in container-resources-strange.md.
-import { defineCheck, parseQuantity, podSpec, Finding, KubeObject } from "konmon";
-
-// Pods of a workload, ReplicaSets of a Deployment and Jobs of a CronJob
-// are reported via the workload. Objects of other owners (an operator's
-// custom resource, an Argo Rollout, a static Pod's Node) are reported
-// themselves.
-function reportedViaOwner(obj: KubeObject, resource: string): boolean {
-  const kinds: Record<string, string[]> = {
-    pods: ["ReplicaSet", "StatefulSet", "DaemonSet", "Job"],
-    replicasets: ["Deployment"],
-    jobs: ["CronJob"],
-  };
-  return (obj.metadata.ownerReferences ?? []).some((r) => r.controller && (kinds[resource] ?? []).includes(r.kind));
-}
+import { defineCheck, checkedViaWorkload, parseQuantity, podSpec, Finding } from "konmon";
 
 // The grammar of resource.Quantity: a number, then a binary suffix (group
 // 2), a decimal SI suffix (group 2) or a decimal exponent (group 3).
@@ -63,7 +50,7 @@ export default defineCheck({
     minMemory: "4Mi",
   },
   check(obj, ctx) {
-    if (reportedViaOwner(obj, ctx.resource.resource)) return [];
+    if (checkedViaWorkload(obj, ctx.resource.resource)) return [];
     const spec = podSpec(obj, ctx.resource.resource);
     const maxCpu = threshold("maxCpu", ctx.params.maxCpu);
     const minCpu = threshold("minCpu", ctx.params.minCpu);

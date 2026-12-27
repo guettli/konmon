@@ -47,6 +47,37 @@ export default defineCheck({
 	}
 }
 
+// checkedViaWorkload of the konmon module.
+func TestModuleCheckedViaWorkload(t *testing.T) {
+	e := load(t, `
+import { checkedViaWorkload, defineCheck } from "konmon";
+export default defineCheck({
+  name: "via-workload",
+  match: { resources: ["pods"] },
+  check() {
+    const o = (kind, controller) => ({ metadata: { name: "x", ownerReferences: [{ kind, name: "o", uid: "u", controller }] } });
+    const got = {
+      podOfRS: checkedViaWorkload(o("ReplicaSet", true), "pods"),
+      podOfJob: checkedViaWorkload(o("Job", true), "pods"),
+      notController: checkedViaWorkload(o("ReplicaSet", false), "pods"),
+      podOfNode: checkedViaWorkload(o("Node", true), "pods"),
+      rsOfDeployment: checkedViaWorkload(o("Deployment", true), "replicasets"),
+      rsOfRollout: checkedViaWorkload(o("Rollout", true), "replicasets"),
+      jobOfCronJob: checkedViaWorkload(o("CronJob", true), "jobs"),
+      deployment: checkedViaWorkload(o("Deployment", true), "deployments"),
+      noOwner: checkedViaWorkload({ metadata: { name: "x" } }, "pods"),
+    };
+    return [{ message: JSON.stringify(got) }];
+  },
+});`)
+	res := evaluate(t, e, []Item{pod("p")})
+	const want = `{"podOfRS":true,"podOfJob":true,"notController":false,"podOfNode":false,"rsOfDeployment":true,` +
+		`"rsOfRollout":false,"jobOfCronJob":true,"deployment":false,"noOwner":false}`
+	if len(res.Findings) != 1 || res.Findings[0].Message != want {
+		t.Fatalf("got %+v\nwant %s", res.Findings, want)
+	}
+}
+
 // The node helpers of the konmon module.
 func TestModuleNodes(t *testing.T) {
 	e := load(t, `
