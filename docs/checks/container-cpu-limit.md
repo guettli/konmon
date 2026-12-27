@@ -15,7 +15,7 @@ A CPU limit becomes a CFS quota: once a container has used its limit within a sc
 
 A limit of `0` is no limit (no CFS quota) and is not reported. Only long-running containers are checked: regular containers and native sidecars (init containers with `restartPolicy: Always`).
 
-Pods of a workload are reported via the workload (Deployment, StatefulSet, DaemonSet, Job, CronJob). A LimitRange of type `Container` with a CPU `default` (or `max`, from which Kubernetes fills in the default) gives every container without a CPU limit one when its Pod is created: it is reported once, at the LimitRange, not at each workload of the namespace.
+Pods of a workload are reported via the workload (Deployment, StatefulSet, DaemonSet, Job, CronJob). A LimitRange of type `Container` with a CPU `default` (or `max`, from which Kubernetes fills in the default) gives every container without a CPU limit one when its Pod is created: it is reported once, at the LimitRange, not at each workload of the namespace. `allowGuaranteed` does not apply to it: a container with its own CPU request gets the default limit above that request.
 
 A limit can be on purpose: a container whose CPU request equals its limit (Guaranteed QoS) for the static CPU manager. See `allowGuaranteed`.
 
@@ -29,7 +29,7 @@ Change them with `--check-param container-cpu-limit.NAME=VALUE`.
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
-| `allowGuaranteed` | `false` | skip containers whose CPU request equals the CPU limit (Guaranteed QoS on purpose, e.g. for the static CPU manager), and LimitRanges whose default request equals their default limit. A missing request counts as equal: Kubernetes then sets the request to the limit. |
+| `allowGuaranteed` | `false` | skip containers whose CPU request equals the CPU limit (Guaranteed QoS on purpose, e.g. for the static CPU manager). A missing request counts as equal: Kubernetes then sets the request to the limit. |
 
 ## Examples
 
@@ -44,14 +44,13 @@ From the test cases in [container-cpu-limit.test.yaml](../../checks/container-cp
 </details>
 
 <details>
-<summary>Not reported in the tests (5)</summary>
+<summary>Not reported in the tests (4)</summary>
 
 - allowGuaranteed skips request equal to limit
 - a Pod of a ReplicaSet is reported via the workload
 - a limit of 0 is no limit
 - a LimitRange with only a default request is fine
-- allowGuaranteed skips a LimitRange whose default request equals the limit
 
 </details>
 
-7 more cases test details of findings.
+8 more cases test details of findings.
