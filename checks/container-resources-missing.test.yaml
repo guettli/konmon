@@ -46,3 +46,42 @@ cases:
       spec: {template: {spec: {containers: [{name: a, image: "nginx:1.27"}]}}}
     expect:
       - {container: a}
+  - name: a LimitRange default covers the containers of a workload
+    resource: deployments.apps
+    object:
+      metadata: {name: web, namespace: default}
+      spec: {template: {spec: {containers: [{name: a, image: x}]}}}
+    related:
+      - resource: limitranges
+        object:
+          metadata: {name: defaults, namespace: default}
+          spec: {limits: [{type: Container, defaultRequest: {memory: 64Mi}}]}
+    expect: []
+  - name: a LimitRange of another namespace, or of type Pod, does not count
+    resource: deployments.apps
+    object:
+      metadata: {name: web, namespace: default}
+      spec: {template: {spec: {containers: [{name: a, image: x}]}}}
+    related:
+      - resource: limitranges
+        object:
+          metadata: {name: defaults, namespace: other}
+          spec: {limits: [{type: Container, defaultRequest: {memory: 64Mi}}]}
+      - resource: limitranges
+        object:
+          metadata: {name: pod, namespace: default}
+          spec: {limits: [{type: Pod, max: {cpu: "2"}}]}
+    expect:
+      - {key: a}
+  - name: a Pod is checked as admitted
+    resource: pods
+    object:
+      metadata: {name: p, namespace: default}
+      spec: {containers: [{name: a, image: x}]}
+    related:
+      - resource: limitranges
+        object:
+          metadata: {name: defaults, namespace: default}
+          spec: {limits: [{type: Container, defaultRequest: {memory: 64Mi}}]}
+    expect:
+      - {key: a}
