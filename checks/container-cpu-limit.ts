@@ -1,5 +1,5 @@
 // Documented in container-cpu-limit.md.
-import { defineCheck, checkedViaWorkload, podSpec, Finding, KubeObject } from "konmon";
+import { defineCheck, checkedViaWorkload, limitRangeDefaults, podSpec, Finding, KubeObject } from "konmon";
 
 const quantity = /^([+-]?(?:\d+\.?\d*|\.\d+))(?:(Ki|Mi|Gi|Ti|Pi|Ei|n|u|m|k|M|G|T|P|E)|([eE][+-]?\d+))?$/;
 
@@ -20,25 +20,20 @@ function cores(v: unknown): number | undefined {
   return Number(`${m[1]}e${decimal[suffix]}`);
 }
 
-// A LimitRange which gives containers without a CPU limit one: its
-// default, which the API server fills in from max. Reported once, at the
-// LimitRange, not at every workload of the namespace. allowGuaranteed does
-// not apply: a container with an own CPU request gets the default limit,
-// not a limit equal to its request.
+// A LimitRange which gives containers without a CPU limit one. Reported
+// once, at the LimitRange, not at every workload of the namespace.
+// allowGuaranteed does not apply: a container with an own CPU request gets
+// the default limit, not a limit equal to its request.
 function limitRange(lr: KubeObject): Finding[] {
-  const findings: Finding[] = [];
-  (lr.spec?.limits ?? []).forEach((l: any, i: number) => {
-    if (l.type !== "Container") return;
-    const limit = l.default?.cpu ?? l.max?.cpu;
-    const limitCores = cores(limit);
-    if (limitCores === undefined || limitCores <= 0) return;
-    findings.push({
-      key: `limits[${i}]`,
+  const limit = limitRangeDefaults(lr).limits.cpu;
+  if ((cores(limit) ?? 0) <= 0) return [];
+  return [
+    {
+      key: "cpu",
       message: `LimitRange gives containers without a CPU limit one (${limit}): they are throttled even while the node has idle CPU; drop default.cpu and max.cpu`,
       details: { limit: String(limit) },
-    });
-  });
-  return findings;
+    },
+  ];
 }
 
 export default defineCheck({

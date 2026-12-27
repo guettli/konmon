@@ -1,5 +1,5 @@
 // Documented in container-cpu-request-missing.md.
-import { defineCheck, checkedViaWorkload, podSpec, type Context, Finding } from "konmon";
+import { defineCheck, checkedViaWorkload, limitRangeDefaults, podSpec, type Context, Finding } from "konmon";
 
 const quantity = /^([+-]?(?:\d+\.?\d*|\.\d+))(?:(Ki|Mi|Gi|Ti|Pi|Ei|n|u|m|k|M|G|T|P|E)|([eE][+-]?\d+))?$/;
 
@@ -21,16 +21,10 @@ function cores(v: unknown): number | undefined {
 }
 
 // Whether a LimitRange of the namespace gives a container without a CPU
-// request one. The API server fills in default from max, and
-// defaultRequest from default or min.
+// request one.
 function limitRangeDefault(ctx: Context<unknown>, namespace: string | undefined): boolean {
   if (!ctx.has("limitranges")) return false;
-  return ctx.list("limitranges", { namespace }).some((lr) =>
-    (lr.spec?.limits ?? []).some((l: any) => {
-      if (l.type !== "Container") return false;
-      return (cores(l.defaultRequest?.cpu ?? l.default?.cpu ?? l.max?.cpu ?? l.min?.cpu) ?? 0) > 0;
-    }),
-  );
+  return ctx.list("limitranges", { namespace }).some((lr) => (cores(limitRangeDefaults(lr).requests.cpu) ?? 0) > 0);
 }
 
 export default defineCheck({
