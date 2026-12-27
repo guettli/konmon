@@ -19,7 +19,7 @@ The check is off by default: in most clusters most containers have no requests, 
 
 Pods of a workload, ReplicaSets of a Deployment and Jobs of a CronJob are reported via the workload. Objects of other owners (the custom resource of an operator, an Argo Rollout, the Node of a static Pod) are reported themselves.
 
-A LimitRange of type `Container` in the namespace with a `defaultRequest`, `default`, `max` or `min` gives the Pods requests or limits when they are created: then the containers of a workload are not reported. Pods created before the LimitRange have none, but their workload is no longer reported.
+A LimitRange of type `Container` in the namespace with a `defaultRequest`, `default`, `max` or `min` of any resource (also only `ephemeral-storage`) gives the Pods requests or limits when they are created: then the containers of a workload are not reported. Pods created before the LimitRange have none, but their workload is no longer reported.
 
 ## Fix
 
@@ -37,12 +37,14 @@ From the test cases in [container-resources-missing.test.yaml](../../checks/cont
 </details>
 
 <details>
-<summary>Not reported in the tests (3)</summary>
+<summary>Not reported in the tests (5)</summary>
 
 - a Job of a CronJob is reported via the CronJob
 - a ReplicaSet of a Deployment is reported via the Deployment
 - a LimitRange default covers the containers of a workload
+- a LimitRange max gives a default limit
+- a LimitRange min gives a default request
 
 </details>
 
-5 more cases test details of findings.
+7 more cases test details of findings.

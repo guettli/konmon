@@ -57,7 +57,7 @@ cases:
           metadata: {name: defaults, namespace: default}
           spec: {limits: [{type: Container, defaultRequest: {memory: 64Mi}}]}
     expect: []
-  - name: a LimitRange of another namespace, or of type Pod, does not count
+  - name: a LimitRange of another namespace does not count
     resource: deployments.apps
     object:
       metadata: {name: web, namespace: default}
@@ -65,12 +65,54 @@ cases:
     related:
       - resource: limitranges
         object:
-          metadata: {name: defaults, namespace: other}
+          metadata: {name: lr, namespace: other}
           spec: {limits: [{type: Container, defaultRequest: {memory: 64Mi}}]}
+    expect:
+      - {key: a}
+  - name: a LimitRange of type Pod does not count
+    resource: deployments.apps
+    object:
+      metadata: {name: web, namespace: default}
+      spec: {template: {spec: {containers: [{name: a, image: x}]}}}
+    related:
       - resource: limitranges
         object:
-          metadata: {name: pod, namespace: default}
+          metadata: {name: lr, namespace: default}
           spec: {limits: [{type: Pod, max: {cpu: "2"}}]}
+    expect:
+      - {key: a}
+  - name: a LimitRange max gives a default limit
+    resource: deployments.apps
+    object:
+      metadata: {name: web, namespace: default}
+      spec: {template: {spec: {containers: [{name: a, image: x}]}}}
+    related:
+      - resource: limitranges
+        object:
+          metadata: {name: lr, namespace: default}
+          spec: {limits: [{type: Container, max: {cpu: "2"}}]}
+    expect: []
+  - name: a LimitRange min gives a default request
+    resource: deployments.apps
+    object:
+      metadata: {name: web, namespace: default}
+      spec: {template: {spec: {containers: [{name: a, image: x}]}}}
+    related:
+      - resource: limitranges
+        object:
+          metadata: {name: lr, namespace: default}
+          spec: {limits: [{type: Container, min: {memory: 16Mi}}]}
+    expect: []
+  - name: a LimitRange with only maxLimitRequestRatio gives nothing
+    resource: deployments.apps
+    object:
+      metadata: {name: web, namespace: default}
+      spec: {template: {spec: {containers: [{name: a, image: x}]}}}
+    related:
+      - resource: limitranges
+        object:
+          metadata: {name: lr, namespace: default}
+          spec: {limits: [{type: Container, maxLimitRequestRatio: {cpu: "4"}}]}
     expect:
       - {key: a}
   - name: a Pod is checked as admitted
