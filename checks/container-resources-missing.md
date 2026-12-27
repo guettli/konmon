@@ -9,6 +9,8 @@ The check is off by default: in most clusters most containers have no requests, 
 
 Pods of a workload, ReplicaSets of a Deployment and Jobs of a CronJob are reported via the workload. Objects of other owners (the custom resource of an operator, an Argo Rollout, the Node of a static Pod) are reported themselves.
 
+A LimitRange of type `Container` in the namespace with a `defaultRequest`, `default`, `max` or `min` of any resource (also only `ephemeral-storage`) gives the Pods requests or limits when they are created: then the containers of a workload are not reported. Pods created before the LimitRange have none, but their workload is no longer reported.
+
 ## Fix
 
 Set `resources.requests` (at least `cpu` and `memory`) in the container, based on what it uses (`kubectl top pod`).
