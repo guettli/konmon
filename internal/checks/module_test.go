@@ -78,6 +78,35 @@ export default defineCheck({
 	}
 }
 
+// limitRangeDefaults of the konmon module.
+func TestModuleLimitRangeDefaults(t *testing.T) {
+	e := load(t, `
+import { defineCheck, limitRangeDefaults } from "konmon";
+export default defineCheck({
+  name: "limitranges",
+  match: { resources: ["pods"] },
+  check() {
+    const lr = (...limits) => ({ metadata: { name: "x" }, spec: { limits } });
+    const got = {
+      filled: limitRangeDefaults([lr({ type: "Container", max: { cpu: "2", memory: "1Gi" }, default: { memory: "512Mi" }, min: { "ephemeral-storage": "1Gi" } })]),
+      request: limitRangeDefaults([lr({ type: "Container", default: { cpu: "1" }, defaultRequest: { cpu: "100m" } })]),
+      firstWins: limitRangeDefaults([lr({ type: "Container", default: { cpu: "1" } }), lr({ type: "Container", default: { cpu: "3", memory: "1Gi" } })]),
+      other: limitRangeDefaults([lr({ type: "Pod", max: { cpu: "4" } }, { type: "Container", maxLimitRequestRatio: { cpu: "2" } })]),
+      none: limitRangeDefaults([]),
+    };
+    return [{ message: JSON.stringify(got) }];
+  },
+});`)
+	res := evaluate(t, e, []Item{pod("p")})
+	const want = `{"filled":{"requests":{"ephemeral-storage":"1Gi","cpu":"2","memory":"512Mi"},"limits":{"cpu":"2","memory":"512Mi"}},` +
+		`"request":{"requests":{"cpu":"100m"},"limits":{"cpu":"1"}},` +
+		`"firstWins":{"requests":{"cpu":"1","memory":"1Gi"},"limits":{"cpu":"1","memory":"1Gi"}},` +
+		`"other":{"requests":{},"limits":{}},"none":{"requests":{},"limits":{}}}`
+	if len(res.Findings) != 1 || res.Findings[0].Message != want {
+		t.Fatalf("got %+v\nwant %s", res.Findings, want)
+	}
+}
+
 // The node helpers of the konmon module.
 func TestModuleNodes(t *testing.T) {
 	e := load(t, `

@@ -583,6 +583,20 @@ declare module "konmon" {
    */
   export function checkedViaWorkload(obj: KubeObject, resource: string): boolean;
 
+  /**
+   * The requests and limits which LimitRanges give a container without them
+   * when its Pod is created (admission plugin LimitRanger): of the items of
+   * type Container, `default` as limits and `defaultRequest` as requests,
+   * filled in like the API server does (default from max, defaultRequest
+   * from default, then min). With several LimitRanges the first which has a
+   * resource wins. A Pod read from the API has them already: use this for
+   * the pod templates of workloads.
+   */
+  export function limitRangeDefaults(limitRanges: readonly KubeObject[]): {
+    requests: Readonly<Record<string, string | number>>;
+    limits: Readonly<Record<string, string | number>>;
+  };
+
   /** The labels of a Pod or of the pod template of a workload. */
   export function podLabels(obj: KubeObject, resource: string): Readonly<Record<string, string>>;
 }

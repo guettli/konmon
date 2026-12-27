@@ -206,6 +206,21 @@ export function checkedViaWorkload(obj, resource) {
   const kinds = workloadOwners[resource] || [];
   return ((obj.metadata || {}).ownerReferences || []).some((r) => r.controller && kinds.includes(r.kind));
 }
+export function limitRangeDefaults(limitRanges) {
+  const requests = {}, limits = {};
+  const add = (to, from) => { for (const k of Object.keys(from || {})) if (!(k in to)) to[k] = from[k]; };
+  for (const lr of limitRanges || []) {
+    for (const l of (lr.spec || {}).limits || []) {
+      if (l.type !== "Container") continue;
+      // The API server fills these in when it stores the LimitRange.
+      const def = Object.assign({}, l.max || {}, l.default || {});
+      const req = Object.assign({}, l.min || {}, def, l.defaultRequest || {});
+      add(limits, def);
+      add(requests, req);
+    }
+  }
+  return { requests, limits };
+}
 export function podLabels(obj, resource) {
   if (resource === "pods") return (obj.metadata && obj.metadata.labels) || {};
   if (resource === "cronjobs") return (((obj.spec || {}).jobTemplate || {}).spec || {}).template?.metadata?.labels || {};

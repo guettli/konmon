@@ -1,22 +1,14 @@
 // Documented in container-resources-missing.md. Ported from Popeye
 // (github.com/derailed/popeye, Apache-2.0), internal/lint/container.go (code
 // 106). Missing limits alone (code 107) are not reported.
-import { defineCheck, checkedViaWorkload, podSpec, type Context, type Finding } from "konmon";
+import { defineCheck, checkedViaWorkload, limitRangeDefaults, podSpec, type Context, type Finding } from "konmon";
 
 // Whether a LimitRange of the namespace gives a container without requests
-// and limits some: any default, max or min of type Container (the API
-// server makes a default limit of max and a default request of min).
-function limitRangeDefaults(ctx: Context<unknown>, namespace: string | undefined): boolean {
+// and limits some.
+function limitRangeGivesSome(ctx: Context<unknown>, namespace: string | undefined): boolean {
   if (!ctx.has("limitranges")) return false;
-  return ctx
-    .list("limitranges", { namespace })
-    .some((lr) =>
-      (lr.spec?.limits ?? []).some(
-        (l: any) =>
-          l.type === "Container" &&
-          [l.defaultRequest, l.default, l.max, l.min].some((m) => Object.keys(m ?? {}).length > 0),
-      ),
-    );
+  const d = limitRangeDefaults(ctx.list("limitranges", { namespace }));
+  return Object.keys(d.requests).length > 0 || Object.keys(d.limits).length > 0;
 }
 
 export default defineCheck({
@@ -45,7 +37,7 @@ export default defineCheck({
       const r = c.resources ?? {};
       if (Object.keys(r.requests ?? {}).length === 0 && Object.keys(r.limits ?? {}).length === 0) {
         if (ctx.resource.resource !== "pods") {
-          defaulted ??= limitRangeDefaults(ctx, obj.metadata.namespace);
+          defaulted ??= limitRangeGivesSome(ctx, obj.metadata.namespace);
           if (defaulted) continue;
         }
         findings.push({
