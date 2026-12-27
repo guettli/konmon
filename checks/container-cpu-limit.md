@@ -6,7 +6,7 @@ A CPU limit becomes a CFS quota: once a container has used its limit within a sc
 
 A limit of `0` is no limit (no CFS quota) and is not reported. Only long-running containers are checked: regular containers and native sidecars (init containers with `restartPolicy: Always`).
 
-Pods of a workload are reported via the workload (Deployment, StatefulSet, DaemonSet, Job, CronJob). A LimitRange of type `Container` with a CPU `default` (or `max`, from which Kubernetes fills in the default) gives every container without a CPU limit one when its Pod is created: it is reported once, at the LimitRange, not at each workload of the namespace. `allowGuaranteed` does not apply to it: a container with its own CPU request gets the default limit above that request.
+Pods of a workload are reported via the workload (Deployment, StatefulSet, DaemonSet, Job, CronJob). A LimitRange of type `Container` with a CPU `default` (or `max`, from which Kubernetes fills in the default) gives every container without a CPU limit one when its Pod is created: it is reported once, at the LimitRange, not at each workload of the namespace. `allowGuaranteed` does not apply to it: a container with its own CPU request gets the default limit, not a limit equal to its request.
 
 A limit can be on purpose: a container whose CPU request equals its limit (Guaranteed QoS) for the static CPU manager. See `allowGuaranteed`.
 

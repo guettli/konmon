@@ -34,8 +34,8 @@ function reportedViaOwner(obj: KubeObject, resource: string): boolean {
 // A LimitRange which gives containers without a CPU limit one: its
 // default, which the API server fills in from max. Reported once, at the
 // LimitRange, not at every workload of the namespace. allowGuaranteed does
-// not apply: a container with an own CPU request gets the default limit
-// above it.
+// not apply: a container with an own CPU request gets the default limit,
+// not a limit equal to its request.
 function limitRange(lr: KubeObject): Finding[] {
   const findings: Finding[] = [];
   (lr.spec?.limits ?? []).forEach((l: any, i: number) => {
