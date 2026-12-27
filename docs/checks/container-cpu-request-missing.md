@@ -38,10 +38,11 @@ From the test cases in [container-cpu-request-missing.test.yaml](../../checks/co
 </details>
 
 <details>
-<summary>Not reported in the tests (2)</summary>
+<summary>Not reported in the tests (3)</summary>
 
 - a CPU limit implies the request (reported by container-cpu-limit)
 - a Job of a CronJob is reported via the CronJob
+- the later item of a LimitRange wins, any LimitRange of the namespace counts
 
 </details>
 

@@ -88,11 +88,11 @@ export default defineCheck({
   check() {
     const lr = (...limits) => ({ metadata: { name: "x" }, spec: { limits } });
     const got = {
-      filled: limitRangeDefaults([lr({ type: "Container", max: { cpu: "2", memory: "1Gi" }, default: { memory: "512Mi" }, min: { "ephemeral-storage": "1Gi" } })]),
-      request: limitRangeDefaults([lr({ type: "Container", default: { cpu: "1" }, defaultRequest: { cpu: "100m" } })]),
-      firstWins: limitRangeDefaults([lr({ type: "Container", default: { cpu: "1" } }), lr({ type: "Container", default: { cpu: "3", memory: "1Gi" } })]),
-      other: limitRangeDefaults([lr({ type: "Pod", max: { cpu: "4" } }, { type: "Container", maxLimitRequestRatio: { cpu: "2" } })]),
-      none: limitRangeDefaults([]),
+      filled: limitRangeDefaults(lr({ type: "Container", max: { cpu: "2", memory: "1Gi" }, default: { memory: "512Mi" }, min: { "ephemeral-storage": "1Gi" } })),
+      request: limitRangeDefaults(lr({ type: "Container", default: { cpu: "1" }, defaultRequest: { cpu: "100m" } })),
+      lastWins: limitRangeDefaults(lr({ type: "Container", defaultRequest: { cpu: "0" }, default: { cpu: "0" } }, { type: "Container", max: { cpu: "2" }, defaultRequest: { cpu: "100m" } })),
+      other: limitRangeDefaults(lr({ type: "Pod", max: { cpu: "4" } }, { type: "Container", maxLimitRequestRatio: { cpu: "2" } })),
+      none: limitRangeDefaults({ metadata: { name: "x" } }),
     };
     return [{ message: JSON.stringify(got) }];
   },
@@ -100,7 +100,7 @@ export default defineCheck({
 	res := evaluate(t, e, []Item{pod("p")})
 	const want = `{"filled":{"requests":{"ephemeral-storage":"1Gi","cpu":"2","memory":"512Mi"},"limits":{"cpu":"2","memory":"512Mi"}},` +
 		`"request":{"requests":{"cpu":"100m"},"limits":{"cpu":"1"}},` +
-		`"firstWins":{"requests":{"cpu":"1","memory":"1Gi"},"limits":{"cpu":"1","memory":"1Gi"}},` +
+		`"lastWins":{"requests":{"cpu":"100m"},"limits":{"cpu":"2"}},` +
 		`"other":{"requests":{},"limits":{}},"none":{"requests":{},"limits":{}}}`
 	if len(res.Findings) != 1 || res.Findings[0].Message != want {
 		t.Fatalf("got %+v\nwant %s", res.Findings, want)

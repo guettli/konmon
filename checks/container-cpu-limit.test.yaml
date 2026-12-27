@@ -122,11 +122,11 @@ cases:
       metadata: {name: requests, namespace: default}
       spec: {limits: [{type: Container, defaultRequest: {cpu: 100m}, default: {memory: 512Mi}}]}
     expect: []
-  - name: two Container items are one finding, allowGuaranteed does not apply to a LimitRange
+  - name: two Container items are one finding (the later wins), allowGuaranteed does not apply to a LimitRange
     resource: limitranges
     params: {allowGuaranteed: true}
     object:
       metadata: {name: two, namespace: default}
       spec: {limits: [{type: Container, default: {cpu: "1"}, defaultRequest: {cpu: "1"}}, {type: Pod, max: {cpu: "4"}}, {type: Container, max: {cpu: "2"}}]}
     expect:
-      - {key: cpu}
+      - {key: cpu, details: {limit: "2"}}

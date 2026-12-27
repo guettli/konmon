@@ -206,18 +206,16 @@ export function checkedViaWorkload(obj, resource) {
   const kinds = workloadOwners[resource] || [];
   return ((obj.metadata || {}).ownerReferences || []).some((r) => r.controller && kinds.includes(r.kind));
 }
-export function limitRangeDefaults(limitRanges) {
+export function limitRangeDefaults(limitRange) {
   const requests = {}, limits = {};
-  const add = (to, from) => { for (const k of Object.keys(from || {})) if (!(k in to)) to[k] = from[k]; };
-  for (const lr of limitRanges || []) {
-    for (const l of (lr.spec || {}).limits || []) {
-      if (l.type !== "Container") continue;
-      // The API server fills these in when it stores the LimitRange.
-      const def = Object.assign({}, l.max || {}, l.default || {});
-      const req = Object.assign({}, l.min || {}, def, l.defaultRequest || {});
-      add(limits, def);
-      add(requests, req);
-    }
+  // A later item of type Container overwrites an earlier one, like in
+  // LimitRanger. The API server fills in default from max and
+  // defaultRequest from default, then min, when it stores the LimitRange.
+  for (const l of ((limitRange || {}).spec || {}).limits || []) {
+    if (l.type !== "Container") continue;
+    const def = Object.assign({}, l.max || {}, l.default || {});
+    Object.assign(limits, def);
+    Object.assign(requests, l.min || {}, def, l.defaultRequest || {});
   }
   return { requests, limits };
 }

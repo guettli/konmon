@@ -103,3 +103,19 @@ cases:
           spec: {limits: [{type: Container, defaultRequest: {memory: 64Mi}}, {type: Pod, max: {cpu: "2"}}]}
     expect:
       - {key: a}
+
+  - name: the later item of a LimitRange wins, any LimitRange of the namespace counts
+    resource: deployments.apps
+    object:
+      metadata: {name: web, namespace: default}
+      spec: {template: {spec: {containers: [{name: a, image: x}]}}}
+    related:
+      - resource: limitranges
+        object:
+          metadata: {name: a-zero, namespace: default}
+          spec: {limits: [{type: Container, defaultRequest: {cpu: "0"}}]}
+      - resource: limitranges
+        object:
+          metadata: {name: b-items, namespace: default}
+          spec: {limits: [{type: Container, defaultRequest: {cpu: "0"}}, {type: Container, defaultRequest: {cpu: 100m}}]}
+    expect: []

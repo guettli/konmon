@@ -24,7 +24,7 @@ function cores(v: unknown): number | undefined {
 // request one.
 function limitRangeDefault(ctx: Context<unknown>, namespace: string | undefined): boolean {
   if (!ctx.has("limitranges")) return false;
-  return (cores(limitRangeDefaults(ctx.list("limitranges", { namespace })).requests.cpu) ?? 0) > 0;
+  return ctx.list("limitranges", { namespace }).some((lr) => (cores(limitRangeDefaults(lr).requests.cpu) ?? 0) > 0);
 }
 
 export default defineCheck({

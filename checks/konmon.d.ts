@@ -584,15 +584,17 @@ declare module "konmon" {
   export function checkedViaWorkload(obj: KubeObject, resource: string): boolean;
 
   /**
-   * The requests and limits which LimitRanges give a container without them
-   * when its Pod is created (admission plugin LimitRanger): of the items of
-   * type Container, `default` as limits and `defaultRequest` as requests,
+   * The requests and limits which a LimitRange gives a container without
+   * them when its Pod is created (admission plugin LimitRanger): of its items
+   * of type Container, `default` as limits and `defaultRequest` as requests,
    * filled in like the API server does (default from max, defaultRequest
-   * from default, then min). With several LimitRanges the first which has a
-   * resource wins. A Pod read from the API has them already: use this for
-   * the pod templates of workloads.
+   * from default, then min); a later item overwrites an earlier one. With
+   * several LimitRanges in a namespace Kubernetes applies them in no fixed
+   * order, each only for what is still missing: look at each. A Pod read
+   * from the API has them already: use this for the pod templates of
+   * workloads.
    */
-  export function limitRangeDefaults(limitRanges: readonly KubeObject[]): {
+  export function limitRangeDefaults(limitRange: KubeObject): {
     requests: Readonly<Record<string, string | number>>;
     limits: Readonly<Record<string, string | number>>;
   };

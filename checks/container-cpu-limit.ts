@@ -25,7 +25,7 @@ function cores(v: unknown): number | undefined {
 // allowGuaranteed does not apply: a container with an own CPU request gets
 // the default limit, not a limit equal to its request.
 function limitRange(lr: KubeObject): Finding[] {
-  const limit = limitRangeDefaults([lr]).limits.cpu;
+  const limit = limitRangeDefaults(lr).limits.cpu;
   if ((cores(limit) ?? 0) <= 0) return [];
   return [
     {

@@ -7,8 +7,10 @@ import { defineCheck, checkedViaWorkload, limitRangeDefaults, podSpec, type Cont
 // and limits some.
 function limitRangeGivesSome(ctx: Context<unknown>, namespace: string | undefined): boolean {
   if (!ctx.has("limitranges")) return false;
-  const d = limitRangeDefaults(ctx.list("limitranges", { namespace }));
-  return Object.keys(d.requests).length > 0 || Object.keys(d.limits).length > 0;
+  return ctx.list("limitranges", { namespace }).some((lr) => {
+    const d = limitRangeDefaults(lr);
+    return Object.keys(d.requests).length > 0 || Object.keys(d.limits).length > 0;
+  });
 }
 
 export default defineCheck({
