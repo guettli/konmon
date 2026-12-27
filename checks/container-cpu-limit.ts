@@ -31,6 +31,27 @@ function reportedViaOwner(obj: KubeObject, resource: string): boolean {
   return (obj.metadata.ownerReferences ?? []).some((r) => r.controller && (kinds[resource] ?? []).includes(r.kind));
 }
 
+// A LimitRange which gives containers without a CPU limit one: its
+// default, which the API server fills in from max. Reported once, at the
+// LimitRange, not at every workload of the namespace.
+function limitRange(lr: KubeObject, allowGuaranteed: boolean): Finding[] {
+  const findings: Finding[] = [];
+  for (const l of lr.spec?.limits ?? []) {
+    if (l.type !== "Container") continue;
+    const limit = l.default?.cpu ?? l.max?.cpu;
+    const limitCores = cores(limit);
+    if (limitCores === undefined || limitCores <= 0) continue;
+    const request = l.defaultRequest?.cpu ?? limit;
+    if (allowGuaranteed && cores(request) === limitCores) continue;
+    findings.push({
+      key: "Container",
+      message: `LimitRange gives containers without a CPU limit one (${limit}): they are throttled even while the node has idle CPU; drop default.cpu and max.cpu`,
+      details: { limit: String(limit) },
+    });
+  }
+  return findings;
+}
+
 export default defineCheck({
   name: "container-cpu-limit",
   severity: "info",
@@ -43,12 +64,14 @@ export default defineCheck({
       "replicasets.apps",
       "jobs.batch",
       "cronjobs.batch",
+      "limitranges",
     ],
   },
   params: {
     allowGuaranteed: false,
   },
   check(obj, ctx) {
+    if (ctx.resource.resource === "limitranges") return limitRange(obj, ctx.params.allowGuaranteed);
     if (reportedViaOwner(obj, ctx.resource.resource)) return [];
     const spec = podSpec(obj, ctx.resource.resource);
     const containers = [
