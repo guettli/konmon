@@ -201,6 +201,11 @@ export function relevantCertificate(certs, now) {
   if (alive.length === 0) return longestLiving(heads, now);
   return alive.reduce((a, b) => (b.notAfter.getTime() < a.notAfter.getTime() ? b : a));
 }
+const workloadOwners = { pods: ["ReplicaSet", "StatefulSet", "DaemonSet", "Job"], replicasets: ["Deployment"], jobs: ["CronJob"] };
+export function checkedViaWorkload(obj, resource) {
+  const kinds = workloadOwners[resource] || [];
+  return ((obj.metadata || {}).ownerReferences || []).some((r) => r.controller && kinds.includes(r.kind));
+}
 export function podLabels(obj, resource) {
   if (resource === "pods") return (obj.metadata && obj.metadata.labels) || {};
   if (resource === "cronjobs") return (((obj.spec || {}).jobTemplate || {}).spec || {}).template?.metadata?.labels || {};

@@ -1,5 +1,5 @@
 // Documented in container-cpu-request-missing.md.
-import { defineCheck, podSpec, Finding, KubeObject, type Context } from "konmon";
+import { defineCheck, checkedViaWorkload, podSpec, type Context, Finding } from "konmon";
 
 const quantity = /^([+-]?(?:\d+\.?\d*|\.\d+))(?:(Ki|Mi|Gi|Ti|Pi|Ei|n|u|m|k|M|G|T|P|E)|([eE][+-]?\d+))?$/;
 
@@ -18,17 +18,6 @@ function cores(v: unknown): number | undefined {
   if (!suffix) return Number(m[1]);
   if (!(suffix in decimal)) return undefined;
   return Number(`${m[1]}e${decimal[suffix]}`);
-}
-
-// Pods of a workload, ReplicaSets of a Deployment and Jobs of a CronJob
-// are reported via the workload.
-function reportedViaOwner(obj: KubeObject, resource: string): boolean {
-  const kinds: Record<string, string[]> = {
-    pods: ["ReplicaSet", "StatefulSet", "DaemonSet", "Job"],
-    replicasets: ["Deployment"],
-    jobs: ["CronJob"],
-  };
-  return (obj.metadata.ownerReferences ?? []).some((r) => r.controller && (kinds[resource] ?? []).includes(r.kind));
 }
 
 // Whether a LimitRange of the namespace gives a container without a CPU
@@ -60,7 +49,7 @@ export default defineCheck({
   },
   reads: ["limitranges"],
   check(obj, ctx) {
-    if (reportedViaOwner(obj, ctx.resource.resource)) return [];
+    if (checkedViaWorkload(obj, ctx.resource.resource)) return [];
     const spec = podSpec(obj, ctx.resource.resource);
     const containers = [
       ...(spec?.containers ?? []),
