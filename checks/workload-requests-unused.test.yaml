@@ -216,7 +216,7 @@ cases:
     expect:
       - key: agent cpu
         message: "container agent requests 900m cpu per Pod, but used 50m (95th percentile of the hourly averages) over 168 sampled hours, while Nodes it runs on have most of their cpu requested (w1 90%): the unused requests keep other Pods off them; lower the request (konmon suggest-requests)"
-  - name: "params: with factor 6, the CPU peak of api (0.4 x 6 = 2.4 cores) keeps its request of 2"
+  - name: "params: with factor 6, the CPU peak of api (0.4 x 6 = 2.4 cores) is above its request of 2: api cpu is not reported"
     resource: deployments.apps
     params: {factor: 6}
     object: *deploy

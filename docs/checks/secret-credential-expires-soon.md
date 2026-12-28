@@ -52,13 +52,14 @@ From the test cases in [secret-credential-expires-soon.test.yaml](../../checks/s
 </details>
 
 <details>
-<summary>Not reported in the tests (6)</summary>
+<summary>Not reported in the tests (7)</summary>
 
 - cert-manager checks its own Secrets, also tls-combined.pem
 - a short-lived token which is renewed on time
 - no credentials
 - a CA bundle being rotated, the old CA expired
 - a token without an issue time which is not expired yet
+- params: with warningDays 8, the leaf with 9 days left is fine
 - params: with warningPercent 10, the token at 8% is fine
 
 </details>
@@ -73,4 +74,4 @@ From the test cases in [secret-credential-expires-soon.test.yaml](../../checks/s
 
 </details>
 
-1 more cases test details of findings.
+2 more cases test details of findings.

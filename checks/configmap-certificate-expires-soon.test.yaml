@@ -657,7 +657,7 @@ cases:
     resource: configmaps
     params: {criticalDays: 10, criticalPercent: 97}
     object: *appca
-    related:
+    related: &defaultnamespace
       - {resource: namespaces, object: {metadata: {name: default}}}
     expect:
       - {key: data/ca-bundle.pem, severity: critical}
@@ -665,8 +665,7 @@ cases:
     resource: configmaps
     params: {criticalDays: 10, criticalPercent: 98}
     object: *appca
-    related:
-      - {resource: namespaces, object: {metadata: {name: default}}}
+    related: *defaultnamespace
     expect:
       - {key: data/ca-bundle.pem, severity: warning}
   - name: "params: with warningDays 365 and warningPercent 89, a 10-year CA at 90% is a warning"

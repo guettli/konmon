@@ -155,7 +155,7 @@ cases:
       metadata: {name: p, namespace: default}
       spec: {containers: [{name: a, image: x, resources: {limits: {memory: 1Gi}}}]}
     expectError: "param maxMemory: 1Gib is not a Kubernetes quantity"
-  - name: "params: a higher minCpu"
+  - name: "params: with minCpu 1, a 500m request is reported, a limit of 1 is not"
     resource: pods
     params: {minCpu: "1"}
     object:

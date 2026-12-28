@@ -51,6 +51,6 @@ From the test cases in [pvc-not-bound.test.yaml](../../checks/pvc-not-bound.test
 
 - pending within the grace period
 - WaitForFirstConsumer and unused
-- params: pending for an hour within a pendingGraceSeconds of 3601
+- params: an hour pending is still within a pendingGraceSeconds of 3601
 
 </details>

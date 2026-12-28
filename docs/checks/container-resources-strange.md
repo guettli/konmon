@@ -46,7 +46,7 @@ From the test cases in [container-resources-strange.test.yaml](../../checks/cont
 - too many CPU cores: `container a: limits.cpu 1000 is 1000 CPU cores, more than maxCpu 64`
 - micro CPU: `container a: requests.cpu 100u is 0.0001 CPU cores, less than minCpu 1m`
 - one bad cpu and one bad memory value: `container a: requests.cpu 500 is 500 CPU cores, more than maxCpu 64`, `container a: requests.memory 1k is 1000 bytes`
-- params: a higher minCpu: `container a: requests.cpu 500m is 0.5 CPU cores, less than minCpu 1`
+- params: with minCpu 1, a 500m request is reported, a limit of 1 is not: `container a: requests.cpu 500m is 0.5 CPU cores, less than minCpu 1`
 
 </details>
 
