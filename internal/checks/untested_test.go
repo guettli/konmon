@@ -16,10 +16,16 @@ func TestUntested(t *testing.T) {
 		want  []string
 	}{
 		{"all params set", "check: doc-check\ncases:\n  - {name: x, resource: pods, params: {a: 2}, object: {}}\n  - {name: y, resource: pods, params: {b: y}, object: {}}\n", Options{}, nil},
-		{"a param not set", "check: doc-check\ncases:\n  - {name: x, resource: pods, params: {a: 2}, object: {}}\n", Options{},
-			[]string{"core/doc-check.test.yaml: no case sets the parameter b: add a case which shows its effect"}},
-		{"two params not set", "check: doc-check\ncases:\n  - {name: x, resource: pods, object: {}}\n", Options{},
-			[]string{"core/doc-check.test.yaml: no case sets the parameters a, b: add a case which shows the effect of each"}},
+		{
+			"a param not set", "check: doc-check\ncases:\n  - {name: x, resource: pods, params: {a: 2}, object: {}}\n",
+			Options{},
+			[]string{"core/doc-check.test.yaml: no case sets the parameter b: add a case which shows its effect"},
+		},
+		{
+			"two params not set", "check: doc-check\ncases:\n  - {name: x, resource: pods, object: {}}\n",
+			Options{},
+			[]string{"core/doc-check.test.yaml: no case sets the parameters a, b: add a case which shows the effect of each"},
+		},
 		{"no test file", "", Options{}, []string{"core/doc-check.ts: a core check needs test cases: core/doc-check.test.yaml"}},
 		{"turned off by a flag", "", Options{Disabled: []string{"doc-check"}}, nil},
 	} {
