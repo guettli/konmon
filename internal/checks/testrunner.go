@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path"
 	"reflect"
 	"slices"
 	"sort"
@@ -195,6 +196,55 @@ func (e *Engine) Tested(tf *TestFile, core bool) bool {
 		}
 	}
 	return !core
+}
+
+// Untested lists what the tests of the core checks leave out: a core check
+// without a test file, and parameters which no case sets (a parameter read
+// under a wrong name or unit would pass). Like a doc, they are required of
+// core checks only. A check turned off by a flag or replaced by a user check
+// is left out.
+func (e *Engine) Untested(core *Files) []string {
+	set := map[string]map[string]bool{} // params set by the cases, by check
+	paths := map[string]string{}
+	for _, p := range core.TestPaths() {
+		tf := core.Tests[p]
+		if set[tf.Check] == nil {
+			set[tf.Check] = map[string]bool{}
+		}
+		paths[tf.Check] = p
+		for _, tc := range tf.Cases {
+			for name := range tc.Params {
+				set[tf.Check][name] = true
+			}
+		}
+	}
+	var problems []string
+	for _, d := range e.all {
+		if !d.Core || e.flagOff[d.Name] {
+			continue
+		}
+		p, ok := paths[d.Name]
+		if !ok {
+			problems = append(problems, fmt.Sprintf("%s: a core check needs test cases: %s",
+				d.Path, strings.TrimSuffix(d.Path, path.Ext(d.Path))+".test.yaml"))
+			continue
+		}
+		var missing []string
+		for name := range d.Params {
+			if !set[d.Name][name] {
+				missing = append(missing, name)
+			}
+		}
+		if len(missing) > 0 {
+			slices.Sort(missing)
+			what := "parameter " + missing[0] + ": add a case which shows its effect"
+			if len(missing) > 1 {
+				what = "parameters " + strings.Join(missing, ", ") + ": add a case which shows the effect of each"
+			}
+			problems = append(problems, fmt.Sprintf("%s: no case sets the %s", p, what))
+		}
+	}
+	return problems
 }
 
 // RunTests runs the cases of a test file against the check of that name.
