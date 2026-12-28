@@ -36,7 +36,7 @@ Layout:
 ## A new core check
 
 1. Write `checks/NAME.ts` and its documentation `checks/NAME.md` (see [Docs](docs/checks.md#docs); [csr-pending.md](checks/csr-pending.md) is an example). The `summary` becomes the description in [docs/checks.md](docs/checks.md). See [Writing checks](docs/checks.md#writing-checks).
-2. Add `checks/NAME.test.yaml` with healthy and unhealthy cases. Think of states which look broken but are normal (scale to zero, rollouts, completed Jobs): core checks alert, they must not cry wolf.
+2. Add `checks/NAME.test.yaml` with healthy and unhealthy cases. Think of states which look broken but are normal (scale to zero, rollouts, completed Jobs): core checks alert, they must not cry wolf. Each parameter needs a case which sets it and shows its effect: `konmon checks test` fails without.
 3. Code ported from another project: name it in `from` of `NAME.md` and in [NOTICE](NOTICE), and check that its license allows it.
 4. `mise run docs`, `mise run check`, then try it on a real cluster: `go run . check --context <ctx> NAME`.
 
