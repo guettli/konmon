@@ -40,11 +40,12 @@ Change them with `--check-param controlplane-lease-stale.NAME=VALUE`.
 From the test cases in [controlplane-lease-stale.test.yaml](../../checks/controlplane-lease-stale.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
 <details>
-<summary>Reported in the tests (3)</summary>
+<summary>Reported in the tests (4)</summary>
 
 - controller manager and scheduler not renewed: `Lease kube-controller-manager was not renewed (last holder cp1_abc): kube-controller-manager runs in no replica or cannot reach the API server; nothing is reconciled (Pods of Deployments, Jobs and DaemonSets, Node lifecycle, garbage collection)`, `Lease kube-scheduler was not renewed (released): kube-scheduler runs in no replica or cannot reach the API server; new Pods are not scheduled`
 - k3s cloud controller manager: `Lease k3s-cloud-controller-manager was not renewed (last holder n1_x): k3s-cloud-controller-manager runs in no replica or cannot reach the API server; new Nodes are not set up`
 - left behind for days, cloud-controller-manager: `Lease kube-scheduler was not renewed for over 24h (last holder cp1_old): if kube-scheduler was turned off or replaced, delete the Lease; else new Pods are not scheduled`, `Lease cloud-controller-manager was not renewed (released): cloud-controller-manager runs in no replica or cannot reach the API server; new Nodes and LoadBalancer Services are not set up`
+- params: with leftoverHours 120, a Lease not renewed for 96h is not a leftover: `Lease kube-scheduler was not renewed (last holder cp1_old): kube-scheduler runs in no replica or cannot reach the API server; new Pods are not scheduled`
 
 </details>
 
@@ -62,3 +63,5 @@ From the test cases in [controlplane-lease-stale.test.yaml](../../checks/control
 - only other Leases (the named ones are absent)
 
 </details>
+
+1 more cases test details of findings.

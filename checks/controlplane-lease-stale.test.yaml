@@ -121,7 +121,7 @@ cases:
     now: 2026-01-05T00:00:00Z
     object:
       metadata: { name: kube-system }
-    related:
+    related: &leftbehind
       - resource: leases.coordination.k8s.io
         object:
           metadata: { name: kube-scheduler, namespace: kube-system }
@@ -187,3 +187,26 @@ cases:
           metadata: { name: apiserver-abc, namespace: kube-system }
           spec: { leaseDurationSeconds: 3600, renewTime: "2026-01-01T00:00:00Z" }
     expect: []
+  - name: "params: with leftoverHours 120, a Lease not renewed for 96h is not a leftover"
+    resource: namespaces
+    now: 2026-01-05T00:00:00Z
+    params: { leftoverHours: 120 }
+    object:
+      metadata: { name: kube-system }
+    related: *leftbehind
+    expect:
+      - key: kube-scheduler
+        message: "Lease kube-scheduler was not renewed (last holder cp1_old): kube-scheduler runs in no replica or cannot reach the API server; new Pods are not scheduled"
+        severity: critical
+      - key: cloud-controller-manager
+        severity: warning
+  - name: "params: leftoverHours 0 turns the leftover message off"
+    resource: namespaces
+    now: 2026-01-05T00:00:00Z
+    params: { leftoverHours: 0 }
+    object:
+      metadata: { name: kube-system }
+    related: *leftbehind
+    expect:
+      - { key: kube-scheduler, severity: critical }
+      - { key: cloud-controller-manager, severity: warning }

@@ -37,7 +37,7 @@ Change them with `--check-param container-resources-strange.NAME=VALUE`.
 From the test cases in [container-resources-strange.test.yaml](../../checks/container-resources-strange.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
 <details>
-<summary>Reported in the tests (7)</summary>
+<summary>Reported in the tests (8)</summary>
 
 - milli memory: `container app: limits.memory 1m is 0.001 bytes (did you mean 1Mi?)`
 - memory without a suffix: `container a: requests.memory 512 is 512 bytes (did you mean 512Mi?)`
@@ -46,11 +46,12 @@ From the test cases in [container-resources-strange.test.yaml](../../checks/cont
 - too many CPU cores: `container a: limits.cpu 1000 is 1000 CPU cores, more than maxCpu 64`
 - micro CPU: `container a: requests.cpu 100u is 0.0001 CPU cores, less than minCpu 1m`
 - one bad cpu and one bad memory value: `container a: requests.cpu 500 is 500 CPU cores, more than maxCpu 64`, `container a: requests.memory 1k is 1000 bytes`
+- params: with minCpu 1, a 500m request is reported, a limit of 1 is not: `container a: requests.cpu 500m is 0.5 CPU cores, less than minCpu 1`
 
 </details>
 
 <details>
-<summary>Not reported in the tests (9)</summary>
+<summary>Not reported in the tests (10)</summary>
 
 - normal values
 - a container without resources
@@ -61,6 +62,7 @@ From the test cases in [container-resources-strange.test.yaml](../../checks/cont
 - a higher maxCpu
 - minMemory 0 disables the rule
 - a plain byte count with a lowered minMemory
+- params: minCpu 0 turns the rule off
 
 </details>
 

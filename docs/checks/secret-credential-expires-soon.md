@@ -40,24 +40,27 @@ Change them with `--check-param secret-credential-expires-soon.NAME=VALUE`.
 From the test cases in [secret-credential-expires-soon.test.yaml](../../checks/secret-credential-expires-soon.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
 <details>
-<summary>Reported in the tests (5)</summary>
+<summary>Reported in the tests (6)</summary>
 
 - TLS Secret, the leaf of the chain expires in 9 days: `certificate (key tls.crt) expires 2026-01-10 00:00 UTC: CN=web.example`
 - Cluster API kubeconfig, the client certificate expires in 2 days: `client certificate of user workload-admin in the kubeconfig (key value) expires 2026-01-03 00:00 UTC: CN=kubernetes-admin`
 - Argo CD cluster, the bearer token expires in 10 days: `bearer token of Argo CD cluster prod (key config) expires 2026-01-11 00:00 UTC: system:serviceaccount:kube-system:argocd-manager`
 - an expired token: `token (key token) expired 2025-12-01 00:00 UTC: old`
 - the same certificate in two keys is reported once: `certificate (key fullchain.pem) expires 2026-01-10 00:00 UTC: CN=web.example`
+- params: with warningDays 1 and warningPercent 5, a 12h token with 11 hours left is a warning: `token (key token) expires 2026-01-01 11:00 UTC: robot`
 
 </details>
 
 <details>
-<summary>Not reported in the tests (5)</summary>
+<summary>Not reported in the tests (7)</summary>
 
 - cert-manager checks its own Secrets, also tls-combined.pem
 - a short-lived token which is renewed on time
 - no credentials
 - a CA bundle being rotated, the old CA expired
 - a token without an issue time which is not expired yet
+- params: with warningDays 8, the leaf with 9 days left is fine
+- params: with warningPercent 10, the token at 8% is fine
 
 </details>
 
@@ -70,3 +73,5 @@ From the test cases in [secret-credential-expires-soon.test.yaml](../../checks/s
 - the Secret changed since its data was read: `changed since its data was read`
 
 </details>
+
+2 more cases test details of findings.
