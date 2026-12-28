@@ -268,7 +268,7 @@ cases:
   - name: required Pod affinity to a Pod on the lost Node only; the first Pod of a group may go anywhere
     resource: nodes
     object: *w1
-    related:
+    related: &affinity
       - resource: nodes
         object: *w2
       - resource: pods
@@ -708,3 +708,11 @@ cases:
           spec: {nodeName: w1, containers: [{name: api, resources: {requests: {cpu: "8"}}}]}
           status: {phase: Running}
     expect: []
+  - name: "params: topPods 1 names one Pod and counts the others"
+    resource: nodes
+    params: {topPods: 1}
+    object: *w1
+    related: *affinity
+    expect:
+      - message: "losing this Node (drain, upgrade, failure) leaves 2 Pods unscheduled: app/db (no other Node matches its nodeSelector, node affinity and tolerations), and 1 more"
+        details: {pods: "app/db,app/sidekick"}

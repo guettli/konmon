@@ -58,7 +58,7 @@ Change them with `--check-param node-loss-capacity.NAME=VALUE`.
 From the test cases in [node-loss-capacity.test.yaml](../../checks/node-loss-capacity.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
 <details>
-<summary>Reported in the tests (12)</summary>
+<summary>Reported in the tests (13)</summary>
 
 - not enough CPU left on the other Node: `losing this Node (drain, upgrade, failure) leaves 1 Pod unscheduled: app/api-1 (needs 3 CPU, at most 1.5 CPU free on a Node it may run on)`
 - the free CPU is split over two Nodes; Pods are placed one by one: `losing this Node (drain, upgrade, failure) leaves 1 Pod unscheduled: app/big (needs 3 CPU, at most 2 CPU free on a Node it may run on)`
@@ -72,6 +72,7 @@ From the test cases in [node-loss-capacity.test.yaml](../../checks/node-loss-cap
 - with a cluster autoscaler a lack of CPU is not reported, a pinned volume is: `losing this Node (drain, upgrade, failure) leaves 1 Pod unscheduled: data/db-0 (the PersistentVolume of its claim data-db-0 (bound to this Node) allows no other Node)`
 - with Karpenter anti-affinity per hostname is not reported, per zone it is: `losing this Node (drain, upgrade, failure) leaves 1 Pod unscheduled: db/zk-1 (required Pod anti-affinity rules out every other Node)`
 - with the param node set, also without another Node for workloads: `losing this Node (drain, upgrade, failure) leaves 1 Pod unscheduled: app/web-1 (no other Node matches its nodeSelector, node affinity and tolerations)`
+- params: topPods 1 names one Pod and counts the others: `losing this Node (drain, upgrade, failure) leaves 2 Pods unscheduled: app/db (no other Node matches its nodeSelector, node affinity and tolerations), and 1 more`
 
 </details>
 

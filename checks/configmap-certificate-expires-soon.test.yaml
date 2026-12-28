@@ -2,7 +2,7 @@ check: configmap-certificate-expires-soon
 cases:
   - name: the CA of an application expires in 9 days, in two keys, reported once
     resource: configmaps
-    object:
+    object: &appca
       metadata: {name: app-ca, namespace: default}
       data:
         ca.crt: |
@@ -88,7 +88,7 @@ cases:
       - {key: data/tls.crt, severity: critical}
   - name: a 10-year cluster CA with a year left is fine
     resource: configmaps
-    object:
+    object: &rootca
       metadata: {name: kube-root-ca.crt, namespace: kube-system}
       data:
         ca.crt: |
@@ -101,7 +101,7 @@ cases:
           5lUuAg013c0wCgYIKoZIzj0EAwIDSAAwRQIhANuwbz1ME7XhYYwdQ9j9+dmj1Btl
           5C8jKLZXkSQurfr6AiA+f8oumt9Xt9/FDBSSmqTjxDoVwf+HtCmcANpaV+mrPg==
           -----END CERTIFICATE-----
-    related:
+    related: &rootnamespaces
       - {resource: namespaces, object: {metadata: {name: default}}}
       - {resource: namespaces, object: {metadata: {name: kube-system}}}
     expect: []
@@ -652,4 +652,35 @@ cases:
     object:
       metadata: {name: settings, namespace: default}
       data: {LOG_LEVEL: debug, "app.json": "{\"a\": 1}"}
+    expect: []
+  - name: "params: with criticalDays 10 and criticalPercent 97, 9 days left at 97.5% is critical"
+    resource: configmaps
+    params: {criticalDays: 10, criticalPercent: 97}
+    object: *appca
+    related:
+      - {resource: namespaces, object: {metadata: {name: default}}}
+    expect:
+      - {key: data/ca-bundle.pem, severity: critical}
+  - name: "params: with criticalPercent 98, 97.5% of the lifetime stays a warning"
+    resource: configmaps
+    params: {criticalDays: 10, criticalPercent: 98}
+    object: *appca
+    related:
+      - {resource: namespaces, object: {metadata: {name: default}}}
+    expect:
+      - {key: data/ca-bundle.pem, severity: warning}
+  - name: "params: with warningDays 365 and warningPercent 89, a 10-year CA at 90% is a warning"
+    resource: configmaps
+    params: {warningDays: 365, warningPercent: 89}
+    object: *rootca
+    related: *rootnamespaces
+    expect:
+      - key: data/ca.crt
+        message: "certificate (key ca.crt) expires 2027-01-01 00:00 UTC: CN=kubernetes"
+        severity: warning
+  - name: "params: with warningPercent 91, a 10-year CA at 90% is fine"
+    resource: configmaps
+    params: {warningDays: 365, warningPercent: 91}
+    object: *rootca
+    related: *rootnamespaces
     expect: []

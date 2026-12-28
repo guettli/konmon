@@ -36,19 +36,21 @@ Change them with `--check-param pvc-not-bound.NAME=VALUE`.
 From the test cases in [pvc-not-bound.test.yaml](../../checks/pvc-not-bound.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
 <details>
-<summary>Reported in the tests (4)</summary>
+<summary>Reported in the tests (5)</summary>
 
 - pending for long: `PersistentVolumeClaim is Pending: StorageClass fast does not exist`
 - WaitForFirstConsumer and used by a Pod: `PersistentVolumeClaim is Pending`
 - lost: `PersistentVolumeClaim is Lost: its PersistentVolume is gone`
 - generic ephemeral volume used by its pod: `PersistentVolumeClaim is Pending`
+- params: pending for exactly pendingGraceSeconds is reported: `PersistentVolumeClaim is Pending: StorageClass fast does not exist`
 
 </details>
 
 <details>
-<summary>Not reported in the tests (2)</summary>
+<summary>Not reported in the tests (3)</summary>
 
 - pending within the grace period
 - WaitForFirstConsumer and unused
+- params: pending for an hour within a pendingGraceSeconds of 3601
 
 </details>

@@ -4,7 +4,7 @@ cases:
     resource: persistentvolumeclaims
     now: 2026-01-01T01:00:00Z
     available: [storageclasses.storage.k8s.io, pods]
-    object:
+    object: &pending
       metadata: {name: data, namespace: default, creationTimestamp: "2026-01-01T00:00:00Z"}
       spec: {storageClassName: fast}
       status: {phase: Pending}
@@ -68,3 +68,18 @@ cases:
           spec: {volumes: [{name: scratch, ephemeral: {volumeClaimTemplate: {spec: {}}}}]}
     expect:
       - {message: PersistentVolumeClaim is Pending}
+  - name: "params: pending for exactly pendingGraceSeconds is reported"
+    resource: persistentvolumeclaims
+    now: 2026-01-01T01:00:00Z
+    params: {pendingGraceSeconds: 3600}
+    available: [storageclasses.storage.k8s.io, pods]
+    object: *pending
+    expect:
+      - {message: "PersistentVolumeClaim is Pending: StorageClass fast does not exist", since: "2026-01-01T00:00:00Z"}
+  - name: "params: pending for an hour within a pendingGraceSeconds of 3601"
+    resource: persistentvolumeclaims
+    now: 2026-01-01T01:00:00Z
+    params: {pendingGraceSeconds: 3601}
+    available: [storageclasses.storage.k8s.io, pods]
+    object: *pending
+    expect: []

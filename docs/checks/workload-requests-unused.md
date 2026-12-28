@@ -50,12 +50,13 @@ From the test cases in [workload-requests-unused.test.yaml](../../checks/workloa
 </details>
 
 <details>
-<summary>Not reported in the tests (4)</summary>
+<summary>Not reported in the tests (5)</summary>
 
 - no tight Node
 - too few hours
 - no database
 - a busy Pod among idle replicas keeps its CPU request
+- params: higher minCPUMillis and minMemoryMiB leave out gaps below 2 cores and 200 MiB
 
 </details>
 
@@ -65,3 +66,5 @@ From the test cases in [workload-requests-unused.test.yaml](../../checks/workloa
 - database fails: `could not be read`
 
 </details>
+
+2 more cases test details of findings.

@@ -68,3 +68,5 @@ From the test cases in [certificate-expires-soon.test.yaml](../../checks/certifi
 - not issued yet
 
 </details>
+
+2 more cases test details of findings.

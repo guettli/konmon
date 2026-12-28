@@ -48,7 +48,7 @@ Change them with `--check-param configmap-certificate-expires-soon.NAME=VALUE`.
 From the test cases in [configmap-certificate-expires-soon.test.yaml](../../checks/configmap-certificate-expires-soon.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
 <details>
-<summary>Reported in the tests (7)</summary>
+<summary>Reported in the tests (8)</summary>
 
 - the CA of an application expires in 9 days, in two keys, reported once: `certificate (key ca-bundle.pem) expires 2026-01-10 00:00 UTC: CN=app-ca`
 - expired: `certificate (key ca.crt) expired 2025-12-20 00:00 UTC: CN=old-ca`
@@ -57,11 +57,12 @@ From the test cases in [configmap-certificate-expires-soon.test.yaml](../../chec
 - PEM in binaryData: `certificate (key ca.pem) expires 2026-01-10 00:00 UTC: CN=app-ca`
 - a private CA mixed into public roots (trust-manager useDefaultCAs) is reported: `certificate (key ca-certificates.crt) expires 2026-01-10 00:00 UTC: CN=app-ca`
 - a long-living root which only a distribution ships does not hide a private CA: `certificate (key ca-certificates.crt) expires 2026-01-10 00:00 UTC: CN=app-ca`
+- params: with warningDays 365 and warningPercent 89, a 10-year CA at 90% is a warning: `certificate (key ca.crt) expires 2027-01-01 00:00 UTC: CN=kubernetes`
 
 </details>
 
 <details>
-<summary>Not reported in the tests (11)</summary>
+<summary>Not reported in the tests (12)</summary>
 
 - a 10-year cluster CA with a year left is fine
 - a 24h CA renewed on time is fine
@@ -74,7 +75,8 @@ From the test cases in [configmap-certificate-expires-soon.test.yaml](../../chec
 - thresholds are params
 - being deleted
 - no certificates
+- params: with warningPercent 91, a 10-year CA at 90% is fine
 
 </details>
 
-6 more cases test details of findings.
+8 more cases test details of findings.

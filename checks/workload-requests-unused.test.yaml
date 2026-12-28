@@ -13,7 +13,7 @@ cases:
             containers:
               - {name: api, resources: {requests: {cpu: "2", memory: 4Gi}}}
               - {name: small, resources: {requests: {cpu: 150m, memory: 200Mi}}}
-    usageHistory:
+    usageHistory: &usage
       app/Deployment/api:
         since: "2025-12-25T00:00:00Z"
         containers:
@@ -216,3 +216,31 @@ cases:
     expect:
       - key: agent cpu
         message: "container agent requests 900m cpu per Pod, but used 50m (95th percentile of the hourly averages) over 168 sampled hours, while Nodes it runs on have most of their cpu requested (w1 90%): the unused requests keep other Pods off them; lower the request (konmon suggest-requests)"
+  - name: "params: with factor 6, the CPU peak of api (0.4 x 6 = 2.4 cores) keeps its request of 2"
+    resource: deployments.apps
+    params: {factor: 6}
+    object: *deploy
+    usageHistory: *usage
+    related: *cluster
+    expect:
+      - {key: small cpu}
+      - {key: small memory}
+  - name: "params: lower minCPUMillis and minMemoryMiB report the small gaps of proxy too"
+    resource: deployments.apps
+    params: {minCPUMillis: 40, minMemoryMiB: 50}
+    object: *deploy
+    usageHistory: *usage
+    related: *cluster
+    expect:
+      - {key: proxy cpu}
+      - {key: proxy memory}
+      - {key: api cpu}
+      - {key: small cpu}
+      - {key: small memory}
+  - name: "params: higher minCPUMillis and minMemoryMiB leave out gaps below 2 cores and 200 MiB"
+    resource: deployments.apps
+    params: {minCPUMillis: 2000, minMemoryMiB: 200}
+    object: *deploy
+    usageHistory: *usage
+    related: *cluster
+    expect: []
