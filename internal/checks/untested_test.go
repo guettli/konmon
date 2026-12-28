@@ -19,12 +19,17 @@ func TestUntested(t *testing.T) {
 		{
 			"a param not set", "check: doc-check\ncases:\n  - {name: x, resource: pods, params: {a: 2}, object: {}}\n",
 			Options{},
-			[]string{"core/doc-check.test.yaml: no case sets the parameter b: add a case which shows its effect"},
+			[]string{"core/doc-check.test.yaml: no case sets the parameter b to a value other than its default: add a case which shows its effect"},
 		},
 		{
 			"two params not set", "check: doc-check\ncases:\n  - {name: x, resource: pods, object: {}}\n",
 			Options{},
-			[]string{"core/doc-check.test.yaml: no case sets the parameters a, b: add a case which shows the effect of each"},
+			[]string{"core/doc-check.test.yaml: no case sets the parameters a, b to values other than their defaults: add a case which shows the effect of each"},
+		},
+		{
+			"a param set to its default only", "check: doc-check\ncases:\n  - {name: x, resource: pods, params: {a: 1, b: y}, object: {}}\n",
+			Options{},
+			[]string{"core/doc-check.test.yaml: no case sets the parameter a to a value other than its default: add a case which shows its effect"},
 		},
 		{"no test file", "", Options{}, []string{"core/doc-check.ts: a core check needs test cases: core/doc-check.test.yaml"}},
 		{"turned off by a flag", "", Options{Disabled: []string{"doc-check"}}, nil},
@@ -44,6 +49,29 @@ func TestUntested(t *testing.T) {
 		if got := e.Untested(files); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestUntestedUnknownCheck(t *testing.T) {
+	fsys := fstest.MapFS{
+		"doc-check.ts":        {Data: []byte(docCheck)},
+		"doc-check.md":        {Data: []byte("---\nsummary: Pods\n---\n## Parameters\n\n- `a`: A.\n- `b`: B.\n")},
+		"doc-check.test.yaml": {Data: []byte("check: doc-chek\ncases: []\n")},
+	}
+	files, err := ReadFiles(fsys, "core")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := Load(files.Sources, nil, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		`core/doc-check.test.yaml: no check named "doc-chek"`,
+		"core/doc-check.ts: a core check needs test cases: core/doc-check.test.yaml",
+	}
+	if got := e.Untested(files); !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }
 

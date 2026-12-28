@@ -245,7 +245,7 @@ var checksTestCmd = &cobra.Command{
 NAME.test.yaml holds cases for one check: an object, related objects, the
 time and the expected findings. See the files in the checks directory of the
 konmon repository. It also fails if a core check has no test file, or a
-parameter which no case sets.`,
+parameter which no case sets to a value other than its default.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		e, user, err := checksFlags.engine(slog.New(slog.DiscardHandler), nil)
@@ -271,16 +271,20 @@ parameter which no case sets.`,
 		core := checks.CoreFiles()
 		run(core, true)
 		run(user, false)
-		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%d of %d test cases passed\n", total-failed, total)
 		untested := e.Untested(core)
 		for _, u := range untested {
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "FAIL %s\n", u)
 		}
-		switch {
-		case failed > 0:
-			return fmt.Errorf("%d test cases failed", failed)
-		case len(untested) > 0:
-			return errors.New("the tests of core checks are incomplete")
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%d of %d test cases passed\n", total-failed, total)
+		var errs []string
+		if failed > 0 {
+			errs = append(errs, fmt.Sprintf("%d test cases failed", failed))
+		}
+		if len(untested) > 0 {
+			errs = append(errs, "the tests of core checks are incomplete")
+		}
+		if len(errs) > 0 {
+			return errors.New(strings.Join(errs, "; "))
 		}
 		return nil
 	},

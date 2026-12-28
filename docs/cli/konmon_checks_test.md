@@ -8,7 +8,7 @@ Run the test cases next to the checks, without a cluster. Each
 NAME.test.yaml holds cases for one check: an object, related objects, the
 time and the expected findings. See the files in the checks directory of the
 konmon repository. It also fails if a core check has no test file, or a
-parameter which no case sets.
+parameter which no case sets to a value other than its default.
 
 ```
 konmon checks test [flags]

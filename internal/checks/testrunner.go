@@ -199,12 +199,20 @@ func (e *Engine) Tested(tf *TestFile, core bool) bool {
 }
 
 // Untested lists what the tests of the core checks leave out: a core check
-// without a test file, and parameters which no case sets (a parameter read
+// without a test file, and parameters which no case sets to a value other
+// than the default (a parameter read
 // under a wrong name or unit would pass). Like a doc, they are required of
 // core checks only. A check turned off by a flag or replaced by a user check
-// is left out.
+// is left out. A core test file for a check which does not exist (a typo in
+// check:) is reported too.
 func (e *Engine) Untested(core *Files) []string {
-	set := map[string]map[string]bool{} // params set by the cases, by check
+	defaults := map[string]map[string]any{}
+	for _, d := range e.all {
+		defaults[d.Name] = d.defaults
+	}
+	// The params set by the cases, by check. A value equal to the default
+	// shows nothing.
+	set := map[string]map[string]bool{}
 	paths := map[string]string{}
 	for _, p := range core.TestPaths() {
 		tf := core.Tests[p]
@@ -213,12 +221,20 @@ func (e *Engine) Untested(core *Files) []string {
 		}
 		paths[tf.Check] = p
 		for _, tc := range tf.Cases {
-			for name := range tc.Params {
-				set[tf.Check][name] = true
+			for name, v := range tc.Params {
+				if !sameJSON(v, defaults[tf.Check][name]) {
+					set[tf.Check][name] = true
+				}
 			}
 		}
 	}
 	var problems []string
+	for _, p := range core.TestPaths() {
+		name := core.Tests[p].Check
+		if !slices.ContainsFunc(e.all, func(d *Definition) bool { return d.Name == name }) {
+			problems = append(problems, fmt.Sprintf("%s: no check named %q", p, name))
+		}
+	}
 	for _, d := range e.all {
 		if !d.Core || e.flagOff[d.Name] {
 			continue
@@ -230,21 +246,29 @@ func (e *Engine) Untested(core *Files) []string {
 			continue
 		}
 		var missing []string
-		for name := range d.Params {
+		for name := range d.defaults {
 			if !set[d.Name][name] {
 				missing = append(missing, name)
 			}
 		}
 		if len(missing) > 0 {
 			slices.Sort(missing)
-			what := "parameter " + missing[0] + ": add a case which shows its effect"
+			what := "parameter " + missing[0] + " to a value other than its default: add a case which shows its effect"
 			if len(missing) > 1 {
-				what = "parameters " + strings.Join(missing, ", ") + ": add a case which shows the effect of each"
+				what = "parameters " + strings.Join(missing, ", ") + " to values other than their defaults: add a case which shows the effect of each"
 			}
 			problems = append(problems, fmt.Sprintf("%s: no case sets the %s", p, what))
 		}
 	}
 	return problems
+}
+
+// sameJSON compares values by their JSON: a number from YAML and one from
+// the check are equal.
+func sameJSON(a, b any) bool {
+	ja, errA := json.Marshal(a)
+	jb, errB := json.Marshal(b)
+	return errA == nil && errB == nil && string(ja) == string(jb)
 }
 
 // RunTests runs the cases of a test file against the check of that name.
