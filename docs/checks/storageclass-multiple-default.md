@@ -22,14 +22,14 @@ Keep the annotation on one StorageClass and remove it, or set it to `"false"`, o
 
 From the test cases in [storageclass-multiple-default.test.yaml](../../checks/storageclass-multiple-default.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (1)</summary>
 
 - two defaults: `2 StorageClasses are marked as default: a, b`
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (1)</summary>
 
 - one default

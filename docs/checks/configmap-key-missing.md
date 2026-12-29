@@ -29,7 +29,7 @@ Create the ConfigMap or add the missing key (in the Pod's namespace), correct th
 
 From the test cases in [configmap-key-missing.test.yaml](../../checks/configmap-key-missing.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (3)</summary>
 
 - missing map and key, optional ones are fine: `ConfigMap cfg has no key b`, `ConfigMap gone does not exist`
@@ -38,7 +38,7 @@ From the test cases in [configmap-key-missing.test.yaml](../../checks/configmap-
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (2)</summary>
 
 - finished pod

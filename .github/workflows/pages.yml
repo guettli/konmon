@@ -1,0 +1,68 @@
+# Build the site (mkdocs.yml, docs/, README.md for its snippets) and publish
+# it to GitHub Pages: https://guettli.github.io/konmon/
+name: Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - "overrides/**"
+      - mkdocs.yml
+      - README.md
+      - hack/mkdocs_hooks.py
+      - mise.toml
+      - .github/workflows/pages.yml
+  pull_request:
+    paths:
+      - "docs/**"
+      - "overrides/**"
+      - mkdocs.yml
+      - README.md
+      - hack/mkdocs_hooks.py
+      - mise.toml
+      - .github/workflows/pages.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
+        with:
+          install_args: uv
+      # --strict: a warning (for example a broken link) fails the build.
+      # Without auto install, mise run would install all tools of mise.toml.
+      - run: mise run site
+        env:
+          MISE_TASK_RUN_AUTO_INSTALL: "false"
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        if: github.event_name != 'pull_request'
+        with:
+          path: site
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: build
+    # Only deploys share a group: a PR build must not cancel a queued deploy.
+    concurrency:
+      group: pages-deploy
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        id: deployment

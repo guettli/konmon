@@ -57,7 +57,7 @@ Change them with `--check-param node-loss-capacity.NAME=VALUE`.
 
 From the test cases in [node-loss-capacity.test.yaml](../../checks/node-loss-capacity.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (13)</summary>
 
 - not enough CPU left on the other Node: `losing this Node (drain, upgrade, failure) leaves 1 Pod unscheduled: app/api-1 (needs 3 CPU, at most 1.5 CPU free on a Node it may run on)`
@@ -76,7 +76,7 @@ From the test cases in [node-loss-capacity.test.yaml](../../checks/node-loss-cap
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (9)</summary>
 
 - the Pods fit on the other Node

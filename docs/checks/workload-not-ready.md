@@ -27,7 +27,7 @@ Find the Pods which are not ready (`kubectl get pods -n NAMESPACE -o wide`) and 
 
 From the test cases in [workload-not-ready.test.yaml](../../checks/workload-not-ready.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (4)</summary>
 
 - statefulset not ready: `StatefulSet has 1/3 ready replicas`
@@ -37,7 +37,7 @@ From the test cases in [workload-not-ready.test.yaml](../../checks/workload-not-
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (3)</summary>
 
 - statefulset rolling out

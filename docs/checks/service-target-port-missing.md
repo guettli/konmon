@@ -25,7 +25,7 @@ Use the name of a container port (`ports[].name`) as `targetPort`, or add a port
 
 From the test cases in [service-target-port-missing.test.yaml](../../checks/service-target-port-missing.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (2)</summary>
 
 - named port missing, numeric and matching ports are fine: `Service port dns (53) targets the port dns/UDP, which none of the 2 selected Pods has`
@@ -33,7 +33,7 @@ From the test cases in [service-target-port-missing.test.yaml](../../checks/serv
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (4)</summary>
 
 - no running pods

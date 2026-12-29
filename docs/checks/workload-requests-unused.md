@@ -40,7 +40,7 @@ Change them with `--check-param workload-requests-unused.NAME=VALUE`.
 
 From the test cases in [workload-requests-unused.test.yaml](../../checks/workload-requests-unused.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (3)</summary>
 
 - requests far above use on a tight Node: `container api requests 2000m cpu per Pod, but used 120m (95th percentile of the hourly averages) over 168 sampled hours, while Nodes it runs on have most of their cpu requested (w1 93%): the unused requests keep other Pods off them; lower the request (konmon suggest-requests)`, `container small requests 150m cpu per Pod, but used 10m (95th percentile of the hourly averages) over 168 sampled hours, while Nodes it runs on have most of their cpu requested (w1 93%): the unused requests keep other Pods off them; lower the request (konmon suggest-requests)`, `container small requests 200.0 MiB memory per Pod, but its working set peaked at 10.0 MiB over 168 sampled hours, while Nodes it runs on have most of their memory requested (w1 91%): the unused requests keep other Pods off them; lower the request (konmon suggest-requests)`
@@ -49,7 +49,7 @@ From the test cases in [workload-requests-unused.test.yaml](../../checks/workloa
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (5)</summary>
 
 - no tight Node
@@ -60,7 +60,7 @@ From the test cases in [workload-requests-unused.test.yaml](../../checks/workloa
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>The check fails (its findings stay as they are) (1)</summary>
 
 - database fails: `could not be read`

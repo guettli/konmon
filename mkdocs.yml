@@ -1,0 +1,165 @@
+# The site https://guettli.github.io/konmon/ (.github/workflows/pages.yml):
+# mise run site builds it into site/. The pages are the Markdown in docs/,
+# which also works on GitHub, except index.md and quickstart.md (they
+# include sections of README.md). Links out of docs/ go to GitHub
+# (hack/mkdocs_hooks.py). The check pages, the CLI reference and the nav of
+# both are generated: mise run docs.
+site_name: konmon
+site_description: "Kubernetes Condition Monitor: what is wrong in your cluster, now and at 03:00. Checks in TypeScript, history in SQLite, alerts to Alertmanager."
+site_url: https://guettli.github.io/konmon/
+repo_url: https://github.com/guettli/konmon
+repo_name: guettli/konmon
+edit_uri: edit/main/docs/
+
+validation:
+  anchors: warn
+
+hooks:
+  - hack/mkdocs_hooks.py
+
+theme:
+  name: material
+  custom_dir: overrides
+  icon:
+    logo: material/stethoscope
+  features:
+    - navigation.instant
+    - navigation.footer
+    - navigation.top
+    - content.code.copy
+    - content.action.edit
+    - search.highlight
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/weather-night
+        name: Dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/weather-sunny
+        name: Light mode
+
+extra_css:
+  - stylesheets/konmon.css
+
+plugins:
+  - search
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - pymdownx.details
+  - pymdownx.highlight
+  - pymdownx.superfences
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+  - pymdownx.snippets:
+      check_paths: true
+  - toc:
+      permalink: true
+
+nav:
+  - Start: index.md
+  - Quick start: quickstart.md
+  - Using konmon: usage.md
+  - Running in a cluster: deploy.md
+  - Ignoring findings: config.md
+  # BEGIN generated nav: mise run docs
+  - Checks:
+      - Overview: checks.md
+      - admission-policy-missing: checks/admission-policy-missing.md
+      - admission-policy-warnings: checks/admission-policy-warnings.md
+      - affinity-selector-matches-no-pods: checks/affinity-selector-matches-no-pods.md
+      - apiserver-not-ready: checks/apiserver-not-ready.md
+      - ca-bundle-expires-soon: checks/ca-bundle-expires-soon.md
+      - certificate-expires-soon: checks/certificate-expires-soon.md
+      - conditions: checks/conditions.md
+      - configmap-certificate-expires-soon: checks/configmap-certificate-expires-soon.md
+      - configmap-key-missing: checks/configmap-key-missing.md
+      - container-cpu-limit: checks/container-cpu-limit.md
+      - container-cpu-request-missing: checks/container-cpu-request-missing.md
+      - container-image-tag: checks/container-image-tag.md
+      - container-memory-near-limit: checks/container-memory-near-limit.md
+      - container-probes-missing: checks/container-probes-missing.md
+      - container-resources-missing: checks/container-resources-missing.md
+      - container-resources-strange: checks/container-resources-strange.md
+      - controlplane-lease-stale: checks/controlplane-lease-stale.md
+      - credential-in-configmap: checks/credential-in-configmap.md
+      - credential-in-plain-text: checks/credential-in-plain-text.md
+      - cronjob-never-succeeded: checks/cronjob-never-succeeded.md
+      - csr-pending: checks/csr-pending.md
+      - deletion-timestamp: checks/deletion-timestamp.md
+      - gateway-references-missing: checks/gateway-references-missing.md
+      - helm-release-stuck: checks/helm-release-stuck.md
+      - hpa-target-missing: checks/hpa-target-missing.md
+      - ingress-backend-missing: checks/ingress-backend-missing.md
+      - ingress-class-missing: checks/ingress-class-missing.md
+      - node-disk-almost-full: checks/node-disk-almost-full.md
+      - node-loss-capacity: checks/node-loss-capacity.md
+      - node-reboots: checks/node-reboots.md
+      - node-version-skew: checks/node-version-skew.md
+      - orphaned: checks/orphaned.md
+      - pdb-blocks-drain: checks/pdb-blocks-drain.md
+      - pod-container-restarts: checks/pod-container-restarts.md
+      - pod-container-waiting: checks/pod-container-waiting.md
+      - pod-evicted: checks/pod-evicted.md
+      - pod-multiple-pdbs: checks/pod-multiple-pdbs.md
+      - pod-unmanaged: checks/pod-unmanaged.md
+      - pod-unschedulable-requests: checks/pod-unschedulable-requests.md
+      - pv-failed: checks/pv-failed.md
+      - pv-released: checks/pv-released.md
+      - pvc-almost-full: checks/pvc-almost-full.md
+      - pvc-full-soon: checks/pvc-full-soon.md
+      - pvc-not-bound: checks/pvc-not-bound.md
+      - pvc-resize-pending: checks/pvc-resize-pending.md
+      - rancher-token-hashing: checks/rancher-token-hashing.md
+      - rbac-binding-dangling: checks/rbac-binding-dangling.md
+      - secret-credential-expires-soon: checks/secret-credential-expires-soon.md
+      - secret-missing: checks/secret-missing.md
+      - selector-matches-no-pods: checks/selector-matches-no-pods.md
+      - service-target-port-missing: checks/service-target-port-missing.md
+      - service-without-endpoints: checks/service-without-endpoints.md
+      - serviceaccount-missing: checks/serviceaccount-missing.md
+      - statefulset-references-missing: checks/statefulset-references-missing.md
+      - storageclass-multiple-default: checks/storageclass-multiple-default.md
+      - suspended: checks/suspended.md
+      - taint-not-tolerated: checks/taint-not-tolerated.md
+      - tls-host-mismatch: checks/tls-host-mismatch.md
+      - webhook-service-unavailable: checks/webhook-service-unavailable.md
+      - workload-not-ready: checks/workload-not-ready.md
+      - workload-pdb-missing: checks/workload-pdb-missing.md
+      - workload-requests-unused: checks/workload-requests-unused.md
+  - CLI reference:
+      - konmon: cli/konmon.md
+      - konmon certs: cli/konmon_certs.md
+      - konmon check: cli/konmon_check.md
+      - konmon checks: cli/konmon_checks.md
+      - konmon checks explain: cli/konmon_checks_explain.md
+      - konmon checks list: cli/konmon_checks_list.md
+      - konmon checks test: cli/konmon_checks_test.md
+      - konmon checks types: cli/konmon_checks_types.md
+      - konmon drain-check: cli/konmon_drain-check.md
+      - konmon findings: cli/konmon_findings.md
+      - konmon history: cli/konmon_history.md
+      - konmon orphaned: cli/konmon_orphaned.md
+      - konmon report: cli/konmon_report.md
+      - konmon report bug: cli/konmon_report_bug.md
+      - konmon report check-idea: cli/konmon_report_check-idea.md
+      - konmon report false-positive: cli/konmon_report_false-positive.md
+      - konmon run: cli/konmon_run.md
+      - konmon secrets-keygen: cli/konmon_secrets-keygen.md
+      - konmon suggest-requests: cli/konmon_suggest-requests.md
+      - konmon triage: cli/konmon_triage.md
+      - konmon version: cli/konmon_version.md
+      - konmon volumes: cli/konmon_volumes.md
+      - konmon web: cli/konmon_web.md
+  # END generated nav
+  - Contributing: https://github.com/guettli/konmon/blob/main/CONTRIBUTING.md

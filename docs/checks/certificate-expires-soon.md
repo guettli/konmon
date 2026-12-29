@@ -34,7 +34,7 @@ Change them with `--check-param certificate-expires-soon.NAME=VALUE`.
 
 From the test cases in [certificate-expires-soon.test.yaml](../../checks/certificate-expires-soon.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (15)</summary>
 
 - not renewed, expires in 9 days: `certificate expires 2026-01-10 00:00 UTC, renewal was due 2025-12-11 00:00 UTC; Ready=False DoesNotExist: Issuing certificate as Secret does not exist`
@@ -55,7 +55,7 @@ From the test cases in [certificate-expires-soon.test.yaml](../../checks/certifi
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (8)</summary>
 
 - a minute more than 30 days is fine

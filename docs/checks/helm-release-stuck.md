@@ -38,7 +38,7 @@ Change them with `--check-param helm-release-stuck.NAME=VALUE`.
 
 From the test cases in [helm-release-stuck.test.yaml](../../checks/helm-release-stuck.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (10)</summary>
 
 - upgrade interrupted: `Helm release web: revision 3 is pending-upgrade: the upgrade did not finish (helm was interrupted?); further upgrades fail until helm rollback`
@@ -54,7 +54,7 @@ From the test cases in [helm-release-stuck.test.yaml](../../checks/helm-release-
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (9)</summary>
 
 - pending, still within the hour

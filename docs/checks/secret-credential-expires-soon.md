@@ -39,7 +39,7 @@ Change them with `--check-param secret-credential-expires-soon.NAME=VALUE`.
 
 From the test cases in [secret-credential-expires-soon.test.yaml](../../checks/secret-credential-expires-soon.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (6)</summary>
 
 - TLS Secret, the leaf of the chain expires in 9 days: `certificate (key tls.crt) expires 2026-01-10 00:00 UTC: CN=web.example`
@@ -51,7 +51,7 @@ From the test cases in [secret-credential-expires-soon.test.yaml](../../checks/s
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (7)</summary>
 
 - cert-manager checks its own Secrets, also tls-combined.pem
@@ -64,7 +64,7 @@ From the test cases in [secret-credential-expires-soon.test.yaml](../../checks/s
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>The check fails (its findings stay as they are) (4)</summary>
 
 - the Secrets are not read yet: `not read yet`

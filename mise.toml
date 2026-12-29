@@ -8,9 +8,12 @@ node = "26.13.1"
 prek = "0.5.11"
 shellcheck = "0.11.0"
 typos = "1.52.2"
+uv = "0.13.17"
 
 [env]
 GO_TOOL = "go tool -modfile=tools/go.mod"
+MKDOCS = "uvx --from mkdocs-material==9.8.2 mkdocs"
+NO_MKDOCS_2_WARNING = "1"
 
 [tasks.check]
 description = "The checks of CI: tests, release builds, lint, TypeScript"
@@ -45,16 +48,24 @@ $GO_TOOL govulncheck ./...
 (cd tools/actionlint && go mod tidy && git diff --exit-code go.mod go.sum)
 shellcheck hack/*.sh
 go run ./internal/docgen
-if [ -n "$(git status --porcelain -- docs)" ]; then
-  git status --short -- docs
+if [ -n "$(git status --porcelain -- docs mkdocs.yml)" ]; then
+  git status --short -- docs mkdocs.yml
   echo 'docs are out of date: run mise run docs'
   exit 1
 fi
 '''
 
 [tasks.docs]
-description = "Generate docs/cli, the table of core checks in docs/checks.md and their pages in docs/checks/"
+description = "Generate docs/cli, the table of core checks in docs/checks.md, their pages in docs/checks/ and the nav of the site in mkdocs.yml"
 run = "go run ./internal/docgen"
+
+[tasks.site]
+description = "Build the site https://guettli.github.io/konmon/ (mkdocs.yml, docs/) into site/; a broken link fails"
+run = "$MKDOCS build --strict"
+
+[tasks.site-serve]
+description = "Preview the site on http://127.0.0.1:8000, reloaded on changes"
+run = "$MKDOCS serve"
 
 [tasks.e2e]
 description = "deploy/ on a kind cluster (needs kind and docker)"

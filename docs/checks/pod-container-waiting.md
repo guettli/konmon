@@ -24,7 +24,7 @@ Read the message, or the events of `kubectl describe pod NAME`. For image pull e
 
 From the test cases in [pod-container-waiting.test.yaml](../../checks/pod-container-waiting.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (2)</summary>
 
 - image pull back-off: `container app is waiting: ImagePullBackOff: Back-off pulling image "nope:1"`
@@ -32,7 +32,7 @@ From the test cases in [pod-container-waiting.test.yaml](../../checks/pod-contai
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (1)</summary>
 
 - starting and crash looping are not reported here

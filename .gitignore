@@ -5,3 +5,5 @@
 *.db-wal
 /node_modules/
 *.test
+/site/
+__pycache__/

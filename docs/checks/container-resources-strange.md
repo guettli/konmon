@@ -36,7 +36,7 @@ Change them with `--check-param container-resources-strange.NAME=VALUE`.
 
 From the test cases in [container-resources-strange.test.yaml](../../checks/container-resources-strange.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (8)</summary>
 
 - milli memory: `container app: limits.memory 1m is 0.001 bytes (did you mean 1Mi?)`
@@ -50,7 +50,7 @@ From the test cases in [container-resources-strange.test.yaml](../../checks/cont
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (10)</summary>
 
 - normal values
@@ -66,7 +66,7 @@ From the test cases in [container-resources-strange.test.yaml](../../checks/cont
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>The check fails (its findings stay as they are) (1)</summary>
 
 - a param which is not a quantity: `param maxMemory: 1Gib is not a Kubernetes quantity`

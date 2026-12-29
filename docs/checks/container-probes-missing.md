@@ -29,7 +29,7 @@ Add a `readinessProbe` to the serving container, e.g. an HTTP or TCP probe of th
 
 From the test cases in [container-probes-missing.test.yaml](../../checks/container-probes-missing.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (2)</summary>
 
 - the serving container has no readiness probe, a sidecar is not reported: `container app has no readiness probe, but Services web, web-alt send traffic to it as soon as it starts`
@@ -37,7 +37,7 @@ From the test cases in [container-probes-missing.test.yaml](../../checks/contain
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (4)</summary>
 
 - the serving container has a probe, a sidecar without does not matter

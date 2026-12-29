@@ -27,14 +27,14 @@ Start the webhook's Pods (check the Deployment the Service selects), or, if the 
 
 From the test cases in [webhook-service-unavailable.test.yaml](../../checks/webhook-service-unavailable.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (1)</summary>
 
 - missing service and service without endpoints: `webhook a.example.com uses the Service sys/gone which does not exist (failurePolicy Fail)`, `webhook b.example.com: Service sys/hook has no ready endpoints (failurePolicy Ignore)`
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (1)</summary>
 
 - ready

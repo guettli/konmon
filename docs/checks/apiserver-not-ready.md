@@ -33,7 +33,7 @@ See the failing items with `kubectl get --raw '/readyz?verbose'` and read the lo
 
 From the test cases in [apiserver-not-ready.test.yaml](../../checks/apiserver-not-ready.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (2)</summary>
 
 - etcd fails: `the API server is not ready, failing: etcd, etcd-readiness`
@@ -41,7 +41,7 @@ From the test cases in [apiserver-not-ready.test.yaml](../../checks/apiserver-no
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (3)</summary>
 
 - ready
@@ -50,7 +50,7 @@ From the test cases in [apiserver-not-ready.test.yaml](../../checks/apiserver-no
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>The check fails (its findings stay as they are) (1)</summary>
 
 - readiness not known: `not known`

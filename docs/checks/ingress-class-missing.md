@@ -25,7 +25,7 @@ Set `spec.ingressClassName` to an existing IngressClass (`kubectl get ingresscla
 
 From the test cases in [ingress-class-missing.test.yaml](../../checks/ingress-class-missing.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (2)</summary>
 
 - class missing: `Ingress uses the IngressClass traefik which does not exist`
@@ -33,7 +33,7 @@ From the test cases in [ingress-class-missing.test.yaml](../../checks/ingress-cl
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (5)</summary>
 
 - class exists

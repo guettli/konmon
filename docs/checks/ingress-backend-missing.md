@@ -27,14 +27,14 @@ Create the Service, or correct the Service name or port in the Ingress. A port n
 
 From the test cases in [ingress-backend-missing.test.yaml](../../checks/ingress-backend-missing.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (1)</summary>
 
 - missing service, wrong port, good backend: `Ingress uses the Service gone which does not exist`, `Ingress uses port 8080 of Service web, which the Service does not define`, `load balancer port 443: port conflict`
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (1)</summary>
 
 - ExternalName service without ports

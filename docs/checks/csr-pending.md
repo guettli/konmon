@@ -35,7 +35,7 @@ Change them with `--check-param csr-pending.NAME=VALUE`.
 
 From the test cases in [csr-pending.test.yaml](../../checks/csr-pending.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (6)</summary>
 
 - kubelet serving certificate waits for approval: `not approved (signer kubernetes.io/kubelet-serving)`
@@ -47,7 +47,7 @@ From the test cases in [csr-pending.test.yaml](../../checks/csr-pending.test.yam
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (11)</summary>
 
 - new, within 5 minutes

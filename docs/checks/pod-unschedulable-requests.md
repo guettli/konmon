@@ -41,7 +41,7 @@ Change them with `--check-param pod-unschedulable-requests.NAME=VALUE`.
 
 From the test cases in [pod-unschedulable-requests.test.yaml](../../checks/pod-unschedulable-requests.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (5)</summary>
 
 - fits by use, not by requests: `not scheduled for lack of requested memory, but it fits by real use: Node w1 has 1.0 GiB memory unrequested but 13.0 GiB unused, the Pod requests 2.0 GiB; largest memory requests above use there: data/db-0 (12.0 GiB requested, 1.0 GiB used), data/cache-0 (3.0 GiB requested, 2.0 GiB used): lower the requests which are above the use (konmon suggest-requests)`
@@ -52,7 +52,7 @@ From the test cases in [pod-unschedulable-requests.test.yaml](../../checks/pod-u
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (6)</summary>
 
 - a real shortage is left to the check conditions
@@ -64,7 +64,7 @@ From the test cases in [pod-unschedulable-requests.test.yaml](../../checks/pod-u
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>The check fails (its findings stay as they are) (1)</summary>
 
 - use not collected yet: `not collected yet`

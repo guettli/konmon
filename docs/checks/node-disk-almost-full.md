@@ -37,7 +37,7 @@ Change them with `--check-param node-disk-almost-full.NAME=VALUE`.
 
 From the test cases in [node-disk-almost-full.test.yaml](../../checks/node-disk-almost-full.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (3)</summary>
 
 - root disk 90% full: `disk is 90% full (90 B used of 100 B, 10 B free)`
@@ -46,7 +46,7 @@ From the test cases in [node-disk-almost-full.test.yaml](../../checks/node-disk-
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (3)</summary>
 
 - below 85%
@@ -55,7 +55,7 @@ From the test cases in [node-disk-almost-full.test.yaml](../../checks/node-disk-
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>The check fails (its findings stay as they are) (3)</summary>
 
 - the kubelet could not be asked: `could not be asked`

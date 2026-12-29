@@ -25,7 +25,7 @@ Compare the selector with the labels of the Pods (`kubectl get pods --show-label
 
 From the test cases in [selector-matches-no-pods.test.yaml](../../checks/selector-matches-no-pods.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (9)</summary>
 
 - pdb without pods: `PodDisruptionBudget selects no Pods`
@@ -40,7 +40,7 @@ From the test cases in [selector-matches-no-pods.test.yaml](../../checks/selecto
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (6)</summary>
 
 - network policy with matching pod, and default-deny

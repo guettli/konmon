@@ -46,7 +46,7 @@ Change them with `--check-param pdb-blocks-drain.NAME=VALUE`.
 
 From the test cases in [pdb-blocks-drain.test.yaml](../../checks/pdb-blocks-drain.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (8)</summary>
 
 - one replica with minAvailable 1 never allows an eviction: `PodDisruptionBudget minAvailable 1 with 1 Pod never allows an eviction: draining node n1 hangs`
@@ -60,7 +60,7 @@ From the test cases in [pdb-blocks-drain.test.yaml](../../checks/pdb-blocks-drai
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (7)</summary>
 
 - unready Pods are evicted with AlwaysAllow

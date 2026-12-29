@@ -23,7 +23,7 @@ Turn the feature on: in the Rancher UI under Global Settings, Feature Flags, or 
 
 From the test cases in [rancher-token-hashing.test.yaml](../../checks/rancher-token-hashing.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (3)</summary>
 
 - off by default: `token hashing is off: Rancher stores its API tokens in plain text`
@@ -32,7 +32,7 @@ From the test cases in [rancher-token-hashing.test.yaml](../../checks/rancher-to
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (5)</summary>
 
 - turned on
