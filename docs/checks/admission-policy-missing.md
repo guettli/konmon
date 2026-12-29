@@ -23,14 +23,14 @@ Create the policy named in `spec.policyName`, correct the name in the binding, o
 
 From the test cases in [admission-policy-missing.test.yaml](../../checks/admission-policy-missing.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (1)</summary>
 
 - binding without policy: `binding references the ValidatingAdmissionPolicy p which does not exist`
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (1)</summary>
 
 - policy exists

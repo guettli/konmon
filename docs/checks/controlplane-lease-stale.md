@@ -39,7 +39,7 @@ Change them with `--check-param controlplane-lease-stale.NAME=VALUE`.
 
 From the test cases in [controlplane-lease-stale.test.yaml](../../checks/controlplane-lease-stale.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (4)</summary>
 
 - controller manager and scheduler not renewed: `Lease kube-controller-manager was not renewed (last holder cp1_abc): kube-controller-manager runs in no replica or cannot reach the API server; nothing is reconciled (Pods of Deployments, Jobs and DaemonSets, Node lifecycle, garbage collection)`, `Lease kube-scheduler was not renewed (released): kube-scheduler runs in no replica or cannot reach the API server; new Pods are not scheduled`
@@ -49,7 +49,7 @@ From the test cases in [controlplane-lease-stale.test.yaml](../../checks/control
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (9)</summary>
 
 - renewed

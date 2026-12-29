@@ -45,7 +45,7 @@ Change them with `--check-param conditions.NAME=VALUE`.
 
 From the test cases in [conditions.test.yaml](../../checks/conditions.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (14)</summary>
 
 - unavailable deployment with replica detail: `Condition Available=False MinimumReplicasUnavailable: Deployment does not have minimum availability. (available 1/3)`
@@ -65,7 +65,7 @@ From the test cases in [conditions.test.yaml](../../checks/conditions.test.yaml)
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (25)</summary>
 
 - healthy deployment

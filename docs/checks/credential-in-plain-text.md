@@ -29,7 +29,7 @@ Move the credential into a Secret and use it from there (`valueFrom.secretKeyRef
 
 From the test cases in [credential-in-plain-text.test.yaml](../../checks/credential-in-plain-text.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (5)</summary>
 
 - env literal with a credential name in a CronJob: `container cleanup: env CATTLE_TOKEN holds a credential in plain text (a credential name)`
@@ -40,7 +40,7 @@ From the test cases in [credential-in-plain-text.test.yaml](../../checks/credent
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (3)</summary>
 
 - names and values which are no credentials

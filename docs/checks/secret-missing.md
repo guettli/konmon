@@ -31,7 +31,7 @@ Create the Secret, or correct its name in the Pod's workload. If the Pod can run
 
 From the test cases in [secret-missing.test.yaml](../../checks/secret-missing.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (3)</summary>
 
 - missing secrets, optional ones and existing ones are fine: `Secret gone-init does not exist`, `Secret gone-env does not exist`, `Secret gone-tls does not exist`, `Secret gone-proj does not exist`, `image pull Secret regcred does not exist`
@@ -40,7 +40,7 @@ From the test cases in [secret-missing.test.yaml](../../checks/secret-missing.te
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (4)</summary>
 
 - finished pod

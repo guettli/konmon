@@ -32,7 +32,7 @@ Add the host to the certificate (for cert-manager: to `dnsNames` of the Certific
 
 From the test cases in [tls-host-mismatch.test.yaml](../../checks/tls-host-mismatch.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (8)</summary>
 
 - a host the certificate does not cover: `host a.b.api.example.com is not covered by the certificate in Secret web-tls`, `host api.example.com is not covered by the certificate in Secret web-tls`, `host shop.example.com is not covered by the certificate in Secret web-tls`
@@ -46,7 +46,7 @@ From the test cases in [tls-host-mismatch.test.yaml](../../checks/tls-host-misma
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (5)</summary>
 
 - all hosts covered, case and trailing dot do not matter
@@ -57,7 +57,7 @@ From the test cases in [tls-host-mismatch.test.yaml](../../checks/tls-host-misma
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>The check fails (its findings stay as they are) (2)</summary>
 
 - the data of Secrets is not read, previous findings stay: `not read yet`

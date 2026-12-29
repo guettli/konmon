@@ -25,14 +25,14 @@ Correct `spec.scaleTargetRef` (kind and name), or delete the HorizontalPodAutosc
 
 From the test cases in [hpa-target-missing.test.yaml](../../checks/hpa-target-missing.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (1)</summary>
 
 - missing deployment: `HorizontalPodAutoscaler scales Deployment web which does not exist`
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (2)</summary>
 
 - lower case kind, target exists

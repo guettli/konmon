@@ -24,14 +24,14 @@ If the data is still needed, point `spec.claimRef` at the claim which should get
 
 From the test cases in [pv-released.test.yaml](../../checks/pv-released.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (1)</summary>
 
 - released: `PersistentVolume is Released and not used by a claim`
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (1)</summary>
 
 - bound

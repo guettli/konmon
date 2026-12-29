@@ -36,7 +36,7 @@ Change them with `--check-param container-memory-near-limit.NAME=VALUE`.
 
 From the test cases in [container-memory-near-limit.test.yaml](../../checks/container-memory-near-limit.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (3)</summary>
 
 - one container near its limit, one below, one without limit, a sidecar: `container uses 93% of its memory limit (953.7 MiB working set of 1.0 GiB): at the limit it is OOM-killed unless the kernel can reclaim page cache`, `container uses 95% of its memory limit (95.0 MiB working set of 100.0 MiB): at the limit it is OOM-killed unless the kernel can reclaim page cache`
@@ -45,7 +45,7 @@ From the test cases in [container-memory-near-limit.test.yaml](../../checks/cont
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (4)</summary>
 
 - not measured yet
@@ -55,7 +55,7 @@ From the test cases in [container-memory-near-limit.test.yaml](../../checks/cont
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>The check fails (its findings stay as they are) (4)</summary>
 
 - not collected yet: `not collected yet`

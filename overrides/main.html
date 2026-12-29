@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+
+{# Previous/next links at the top of each page, like the footer at the bottom. #}
+{% block content %}
+  {% if page.previous_page or page.next_page %}
+    <nav class="top-prev-next" aria-label="Previous and next page">
+      {% if page.previous_page %}
+        <a href="{{ page.previous_page.url | url }}" rel="prev">← {{ page.previous_page.title }}</a>
+      {% else %}
+        <span></span>
+      {% endif %}
+      {% if page.next_page %}
+        <a href="{{ page.next_page.url | url }}" rel="next">{{ page.next_page.title }} →</a>
+      {% endif %}
+    </nav>
+  {% endif %}
+  {{ super() }}
+{% endblock %}

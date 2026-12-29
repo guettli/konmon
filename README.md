@@ -1,5 +1,7 @@
 # konmon: Kubernetes Condition Monitor
 
+Documentation: [guettli.github.io/konmon](https://guettli.github.io/konmon/)
+
 What is wrong in your cluster right now? No install needed, only Go and a kubeconfig:
 
 ```console
@@ -16,6 +18,7 @@ Conditions have one big advantage over logs and events: they show the current st
 
 ## How it works
 
+<!-- --8<-- [start:how-it-works] -->
 ```
              watch (dynamic informers, the types the checks need)
  API server ───────────────────────────────────────────────────────▶ konmon run
@@ -38,8 +41,10 @@ Conditions have one big advantage over logs and events: they show the current st
 - **New CRDs** are picked up by re-running discovery (`--discovery-interval`).
 - **Findings work like Prometheus alerts:** a finding is *pending* until it has been open for `--for`, then it *fires*. Firing alerts are re-sent on every evaluation; resolved alerts are sent for `--resend-resolved`.
 
+<!-- --8<-- [end:how-it-works] -->
 ## Install
 
+<!-- --8<-- [start:install] -->
 ```console
 go install github.com/guettli/konmon@latest
 ```
@@ -48,8 +53,10 @@ Or run it without installing: `go run github.com/guettli/konmon@latest <command>
 
 Binaries for Linux, macOS and Windows are attached to every [release](https://github.com/guettli/konmon/releases), and every release is pushed as `ghcr.io/guettli/konmon:<version>` (and `:latest`).
 
+<!-- --8<-- [end:install] -->
 ## Quick start
 
+<!-- --8<-- [start:quickstart] -->
 ```console
 # What is wrong in the cluster right now? Severities are like log levels,
 # each line starts with one: INFO, GUESS, UNKNOWN, WARN, CRIT, the most severe last.
@@ -108,6 +115,7 @@ konmon drain-check worker-3 --context prod
 konmon suggest-requests --db konmon.db
 konmon suggest-requests --context prod --live 30m -n my-app   # without a database
 ```
+<!-- --8<-- [end:quickstart] -->
 
 In a cluster: `kubectl apply -k 'github.com/guettli/konmon/deploy?ref=main'` to try it; for real use pin a release, see [Running in a cluster](docs/deploy.md).
 

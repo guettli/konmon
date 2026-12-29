@@ -36,7 +36,7 @@ Change them with `--check-param ca-bundle-expires-soon.NAME=VALUE`.
 
 From the test cases in [ca-bundle-expires-soon.test.yaml](../../checks/ca-bundle-expires-soon.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (5)</summary>
 
 - webhook CA expires in 9 days: `CA bundle of webhook validate.example.com expires 2026-01-10 00:00 UTC: CN=ca-2026-01-10`
@@ -47,7 +47,7 @@ From the test cases in [ca-bundle-expires-soon.test.yaml](../../checks/ca-bundle
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (6)</summary>
 
 - the API server does not use the caBundle with insecureSkipTLSVerify

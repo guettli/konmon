@@ -38,7 +38,7 @@ Change them with `--check-param container-cpu-limit.NAME=VALUE`.
 
 From the test cases in [container-cpu-limit.test.yaml](../../checks/container-cpu-limit.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (2)</summary>
 
 - a CPU limit is reported, memory limits are not: `container a has a CPU limit (500m): it is throttled even while the node has idle CPU; drop the limit and keep a CPU request`
@@ -46,7 +46,7 @@ From the test cases in [container-cpu-limit.test.yaml](../../checks/container-cp
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (5)</summary>
 
 - allowGuaranteed skips request equal to limit

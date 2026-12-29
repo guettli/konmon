@@ -28,7 +28,7 @@ Check that the CSI driver supports expansion and runs its resizer (the `csi-resi
 
 From the test cases in [pvc-resize-pending.test.yaml](../../checks/pvc-resize-pending.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (3)</summary>
 
 - requested more, no resize condition: `resize to 20Gi does not finish: the volume has 10Gi, and no resize condition says why (does the CSI driver support expansion?)`
@@ -37,7 +37,7 @@ From the test cases in [pvc-resize-pending.test.yaml](../../checks/pvc-resize-pe
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (5)</summary>
 
 - the conditions check reports Resizing

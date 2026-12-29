@@ -30,14 +30,14 @@ Set `resources.requests.cpu` in the container, based on what it uses (`kubectl t
 
 From the test cases in [container-cpu-request-missing.test.yaml](../../checks/container-cpu-request-missing.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (1)</summary>
 
 - a container without a CPU request is reported: `container a has no CPU request: the scheduler counts it as using no CPU, and it gets the smallest CPU share under contention`
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (3)</summary>
 
 - a CPU limit implies the request (reported by container-cpu-limit)

@@ -53,7 +53,7 @@ Change them with `--check-param orphaned.NAME=VALUE`.
 
 From the test cases in [orphaned.test.yaml](../../checks/orphaned.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (54)</summary>
 
 - hand-made ConfigMap: `not managed by a controller or GitOps tool`
@@ -113,7 +113,7 @@ From the test cases in [orphaned.test.yaml](../../checks/orphaned.test.yaml), wh
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (85)</summary>
 
 - owned
@@ -204,7 +204,7 @@ From the test cases in [orphaned.test.yaml](../../checks/orphaned.test.yaml), wh
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>The check fails (its findings stay as they are) (2)</summary>
 
 - bad maxDebugPodAge: `maxDebugPodAge`

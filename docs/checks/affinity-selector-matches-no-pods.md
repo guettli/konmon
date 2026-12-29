@@ -30,7 +30,7 @@ Make the selector match the labels of the Pods it should select: fix the typo, o
 
 From the test cases in [affinity-selector-matches-no-pods.test.yaml](../../checks/affinity-selector-matches-no-pods.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (5)</summary>
 
 - typo in the anti-affinity: `spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].labelSelector (app=gw-intrn) matches no Pod in the namespace, the labels of its Pods are: app=gw-intern`
@@ -41,7 +41,7 @@ From the test cases in [affinity-selector-matches-no-pods.test.yaml](../../check
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (6)</summary>
 
 - matches the own template, scaled to zero

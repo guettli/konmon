@@ -36,7 +36,7 @@ Change them with `--check-param pvc-full-soon.NAME=VALUE`.
 
 From the test cases in [pvc-full-soon.test.yaml](../../checks/pvc-full-soon.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (3)</summary>
 
 - full in 5 days: `volume will be full around 2026-01-06 at the growth of the last days`
@@ -45,7 +45,7 @@ From the test cases in [pvc-full-soon.test.yaml](../../checks/pvc-full-soon.test
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (5)</summary>
 
 - full in 30 days

@@ -29,14 +29,14 @@ Set `resources.requests` (at least `cpu` and `memory`) in the container, based o
 
 From the test cases in [container-resources-missing.test.yaml](../../checks/container-resources-missing.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (1)</summary>
 
 - one without resources: `container b has no resource requests or limits`
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (5)</summary>
 
 - a Job of a CronJob is reported via the CronJob

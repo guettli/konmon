@@ -31,14 +31,14 @@ If the taint is a leftover, remove it: `kubectl taint nodes NODE KEY:EFFECT-`.
 
 From the test cases in [taint-not-tolerated.test.yaml](../../checks/taint-not-tolerated.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (1)</summary>
 
 - one taint tolerated, one not, system taints skipped, wildcards do not count: `no Pod tolerates taint maintenance:NoExecute: only Pods which tolerate all taints can be scheduled there`
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (2)</summary>
 
 - tolerated with Exists and without effect

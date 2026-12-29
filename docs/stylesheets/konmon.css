@@ -1,0 +1,13 @@
+/* Previous/next links at the top of the page (overrides/main.html). */
+.md-typeset .top-prev-next {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  font-size: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+/* The tables of the check pages and of the core checks are wide. */
+.md-typeset table:not([class]) {
+  font-size: 0.7rem;
+}

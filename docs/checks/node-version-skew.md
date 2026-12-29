@@ -26,7 +26,7 @@ Upgrade the kubelet of the Node, or drain the Node and replace it with one of a 
 
 From the test cases in [node-version-skew.test.yaml](../../checks/node-version-skew.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (7)</summary>
 
 - three minor versions older: supported, but blocks the next upgrade: `kubelet v1.33.5 is 3 minor versions older than the API server v1.36.1: upgrade it before the next upgrade of the control plane`
@@ -39,7 +39,7 @@ From the test cases in [node-version-skew.test.yaml](../../checks/node-version-s
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (9)</summary>
 
 - same version
@@ -54,7 +54,7 @@ From the test cases in [node-version-skew.test.yaml](../../checks/node-version-s
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>The check fails (its findings stay as they are) (1)</summary>
 
 - the API server version is not known yet: `not known yet`

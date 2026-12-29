@@ -36,7 +36,7 @@ Change them with `--check-param pod-container-restarts.NAME=VALUE`.
 
 From the test cases in [pod-container-restarts.test.yaml](../../checks/pod-container-restarts.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (7)</summary>
 
 - crash loop: `container app restarted 7 times, currently CrashLoopBackOff`
@@ -49,7 +49,7 @@ From the test cases in [pod-container-restarts.test.yaml](../../checks/pod-conta
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (4)</summary>
 
 - below the limit

@@ -36,14 +36,14 @@ Change them with `--check-param deletion-timestamp.NAME=VALUE`.
 
 From the test cases in [deletion-timestamp.test.yaml](../../checks/deletion-timestamp.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (1)</summary>
 
 - stuck in deletion: `DeletionTimestamp set`
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (3)</summary>
 
 - recently deleted

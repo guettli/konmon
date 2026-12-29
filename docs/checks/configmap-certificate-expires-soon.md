@@ -47,7 +47,7 @@ Change them with `--check-param configmap-certificate-expires-soon.NAME=VALUE`.
 
 From the test cases in [configmap-certificate-expires-soon.test.yaml](../../checks/configmap-certificate-expires-soon.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (8)</summary>
 
 - the CA of an application expires in 9 days, in two keys, reported once: `certificate (key ca-bundle.pem) expires 2026-01-10 00:00 UTC: CN=app-ca`
@@ -61,7 +61,7 @@ From the test cases in [configmap-certificate-expires-soon.test.yaml](../../chec
 
 </details>
 
-<details>
+<details markdown="1">
 <summary>Not reported in the tests (12)</summary>
 
 - a 10-year cluster CA with a year left is fine

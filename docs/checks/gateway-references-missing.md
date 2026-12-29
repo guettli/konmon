@@ -25,7 +25,7 @@ Correct the name (and namespace) in `spec.gatewayClassName`, `spec.parentRefs` o
 
 From the test cases in [gateway-references-missing.test.yaml](../../checks/gateway-references-missing.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
-<details>
+<details markdown="1">
 <summary>Reported in the tests (3)</summary>
 
 - gateway class missing: `Gateway uses the GatewayClass cilium which does not exist`

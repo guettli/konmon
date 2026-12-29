@@ -176,7 +176,7 @@ func examples(b *bytes.Buffer, tf *checks.TestFile, base, src string) {
 		if len(items) == 0 {
 			return
 		}
-		fmt.Fprintf(b, "<details>\n<summary>%s (%d)</summary>\n\n%s\n\n</details>\n\n", title, len(items), strings.Join(items, "\n"))
+		fmt.Fprintf(b, "<details markdown=\"1\">\n<summary>%s (%d)</summary>\n\n%s\n\n</details>\n\n", title, len(items), strings.Join(items, "\n"))
 	}
 	list("Reported in the tests", reported)
 	list("Not reported in the tests", quiet)
