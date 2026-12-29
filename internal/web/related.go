@@ -164,7 +164,7 @@ func (s *Server) rules(w http.ResponseWriter, r *http.Request) {
 		rule.Comment = "TODO: why this is fine"
 		rule.Until = now.AddDate(0, 3, 0).UTC().Format(time.DateOnly)
 		// A list item, to add under ignore: in the config file.
-		data, err := config.MarshalYAML([]config.IgnoreRule{rule})
+		data, err := config.EncodeYAML([]config.IgnoreRule{rule})
 		if err != nil {
 			s.fail(w, fmt.Errorf("rule as YAML: %w", err))
 			return
