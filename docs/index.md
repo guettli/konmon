@@ -1,10 +1,12 @@
+<!-- Only for the site (mise run site): it includes sections of README.md. On GitHub, read README.md. -->
+
 # konmon
 
 **Kubernetes Condition Monitor: what is wrong in your cluster, now and at 03:00.**
 
 No install needed, only Go and a kubeconfig:
 
-```console
+```sh
 go run github.com/guettli/konmon@latest check
 ```
 
@@ -20,7 +22,7 @@ something is. Run it in the cluster, and it keeps the history and sends alerts.
     `konmon check`: unhealthy conditions of any resource, crash-looping containers, dangling
     references, full volumes, certificates which expire soon, and more.
 
-    [:octicons-arrow-right-24: Quick start](quickstart.md)
+    [:octicons-arrow-right-24: Install and quick start](quickstart.md)
 
 -   :material-history:{ .lg .middle } **Look back**
 
@@ -35,7 +37,7 @@ something is. Run it in the cluster, and it keeps the history and sends alerts.
 
     ---
 
-    Each check is a TypeScript file with its doc and its test cases. Yours work the same way,
+    Each check is a TypeScript (or JavaScript) file with its doc and its test cases. Yours work the same way,
     and one with the name of a core check replaces it.
 
     [:octicons-arrow-right-24: Checks](checks.md)
@@ -45,7 +47,7 @@ something is. Run it in the cluster, and it keeps the history and sends alerts.
     ---
 
     Findings work like Prometheus alerts, pending then firing, and go to Alertmanager. Each
-    alert links to the page of its check.
+    alert links to the page of its check (on GitHub, for the release you run).
 
     [:octicons-arrow-right-24: Running in a cluster](deploy.md)
 
@@ -77,3 +79,5 @@ If konmon reports something healthy, misses something, or does something wrong, 
 `konmon report false-positive`, `konmon report check-idea` or `konmon report bug` prints a link
 to a prefilled GitHub issue. Nothing is sent automatically. See
 [Contributing](../CONTRIBUTING.md) for code.
+
+konmon is open source, Apache License 2.0.

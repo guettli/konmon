@@ -1,3 +1,5 @@
+<!-- Only for the site (mise run site): it includes sections of README.md. On GitHub, read README.md. -->
+
 # Quick start
 
 ## Install

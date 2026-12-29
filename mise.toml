@@ -48,8 +48,8 @@ $GO_TOOL govulncheck ./...
 (cd tools/actionlint && go mod tidy && git diff --exit-code go.mod go.sum)
 shellcheck hack/*.sh
 go run ./internal/docgen
-if [ -n "$(git status --porcelain -- docs)" ]; then
-  git status --short -- docs
+if [ -n "$(git status --porcelain -- docs mkdocs.yml)" ]; then
+  git status --short -- docs mkdocs.yml
   echo 'docs are out of date: run mise run docs'
   exit 1
 fi

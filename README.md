@@ -4,7 +4,7 @@ Documentation: [guettli.github.io/konmon](https://guettli.github.io/konmon/)
 
 What is wrong in your cluster right now? No install needed, only Go and a kubeconfig:
 
-```console
+```sh
 go run github.com/guettli/konmon@latest check
 ```
 
@@ -18,6 +18,7 @@ Conditions have one big advantage over logs and events: they show the current st
 
 ## How it works
 
+<!-- The sections between --8<-- markers are also on the site (docs/index.md, docs/quickstart.md): only absolute links in them. -->
 <!-- --8<-- [start:how-it-works] -->
 ```
              watch (dynamic informers, the types the checks need)
@@ -45,7 +46,7 @@ Conditions have one big advantage over logs and events: they show the current st
 ## Install
 
 <!-- --8<-- [start:install] -->
-```console
+```sh
 go install github.com/guettli/konmon@latest
 ```
 
@@ -57,7 +58,7 @@ Binaries for Linux, macOS and Windows are attached to every [release](https://gi
 ## Quick start
 
 <!-- --8<-- [start:quickstart] -->
-```console
+```sh
 # What is wrong in the cluster right now? Severities are like log levels,
 # each line starts with one: INFO, GUESS, UNKNOWN, WARN, CRIT, the most severe last.
 # crit and warn alert, info (best practice) is hidden by default; GUESS is a
@@ -132,7 +133,7 @@ In a cluster: `kubectl apply -k 'github.com/guettli/konmon/deploy?ref=main'` to 
 
 konmon's knowledge about conditions grows with every report. If konmon reports something healthy, misses something, or does something wrong, please tell us. It takes a minute:
 
-```console
+```sh
 konmon report false-positive --check conditions --resource widgets.example.com \
   --condition Stalled --status True --reason Waiting
 konmon report check-idea --title "detect expired certificates"

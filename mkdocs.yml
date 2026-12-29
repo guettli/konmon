@@ -1,7 +1,9 @@
 # The site https://guettli.github.io/konmon/ (.github/workflows/pages.yml):
 # mise run site builds it into site/. The pages are the Markdown in docs/,
-# which also works on GitHub. The check pages, the CLI reference and the
-# nav of both are generated: mise run docs.
+# which also works on GitHub, except index.md and quickstart.md (they
+# include sections of README.md). Links out of docs/ go to GitHub
+# (hack/mkdocs_hooks.py). The check pages, the CLI reference and the nav of
+# both are generated: mise run docs.
 site_name: konmon
 site_description: "Kubernetes Condition Monitor: what is wrong in your cluster, now and at 03:00. Checks in TypeScript, history in SQLite, alerts to Alertmanager."
 site_url: https://guettli.github.io/konmon/
@@ -25,6 +27,7 @@ theme:
     - navigation.footer
     - navigation.top
     - content.code.copy
+    - content.action.edit
     - search.highlight
   palette:
     - media: "(prefers-color-scheme: light)"

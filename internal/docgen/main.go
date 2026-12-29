@@ -151,7 +151,7 @@ func replaceBetween(path, begin, end, text string) error {
 	s := string(data)
 	start, stop := strings.Index(s, begin), strings.Index(s, end)
 	if start < 0 || stop < start {
-		return fmt.Errorf("%s: markers not found", path)
+		return fmt.Errorf("%s: markers not found: %q, %q", path, begin, end)
 	}
 	s = s[:start] + text + s[stop+len(end):]
 	return os.WriteFile(path, []byte(s), 0o644) //nolint:gosec // a file in the repo, the path is a constant

@@ -5,7 +5,8 @@
 // (go.mod, tools/go.mod and tools/actionlint/go.mod, including
 // pseudo-version digests), npm
 // (package.json), GitHub Actions (pinned by commit SHA), the tools of mise.toml
-// (node, shellcheck, prek, betterleaks), the Dockerfile base image, and patch releases of the Go toolchain.
+// (node, shellcheck, prek, betterleaks, uv), mkdocs-material (a regex
+// manager, MKDOCS in mise.toml), the Dockerfile base image, and patch releases of the Go toolchain.
 {
   $schema: "https://docs.renovatebot.com/renovate-schema.json",
   extends: ["config:recommended", "helpers:pinGitHubActionDigests"],
@@ -15,6 +16,16 @@
   minimumReleaseAge: "14 days",
   prConcurrentLimit: 5,
   postUpdateOptions: ["gomodTidy"],
+  customManagers: [
+    {
+      // MKDOCS in mise.toml: uvx --from mkdocs-material==X mkdocs.
+      customType: "regex",
+      managerFilePatterns: ["/^mise\\.toml$/"],
+      matchStrings: ["mkdocs-material==(?<currentValue>[^ \"]+)"],
+      depNameTemplate: "mkdocs-material",
+      datasourceTemplate: "pypi",
+    },
+  ],
   packageRules: [
     {
       // The toolchain line follows Go patch releases (security fixes) on its
