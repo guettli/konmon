@@ -47,7 +47,7 @@ konmon certs [flags]
 
 ```
       --context string      Kubeconfig context to use. Default: current context.
-  -h, --help                help for certs
+  -h, --help[=true|false]   help for certs
       --kubeconfig string   Path of the kubeconfig file. Default: $KUBECONFIG or ~/.kube/config, or the in-cluster config.
   -n, --namespace strings   Only certificates of objects in these namespaces (cluster-scoped ones like webhooks are left out). Comma-separated, glob patterns allowed.
   -o, --output string       Output format: table or json. (default "table")

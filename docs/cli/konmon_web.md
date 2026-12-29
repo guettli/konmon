@@ -44,10 +44,10 @@ konmon web [flags]
 ```
       --config stringArray                 Config file with ignore rules: the findings they match are marked ignored and hidden by default. Can be given multiple times.
       --context string                     Kubeconfig context to use. Default: current context.
-  -h, --help                               help for web
+  -h, --help[=true|false]                  help for web
       --kubeconfig string                  Path of the kubeconfig file. Default: $KUBECONFIG or ~/.kube/config, or the in-cluster config.
       --listen string                      Address to listen on. A non-loopback address serves the UI to the network without authentication. (default "127.0.0.1:8090")
-      --logs                               Show the logs of Pods, read from the cluster of the kubeconfig. Only with a loopback --listen.
+      --logs[=true|false]                  Show the logs of Pods, read from the cluster of the kubeconfig. Only with a loopback --listen.
       --secrets-age-identity stringArray   File with age identities (private keys, plain or encrypted with a passphrase) to show the data of Secrets stored by konmon run --secrets-age-recipient. Can be given multiple times. Only with a loopback --listen.
 ```
 

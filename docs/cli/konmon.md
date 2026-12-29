@@ -18,9 +18,9 @@ False positives: 'konmon triage' fixes them in your config file, and
 ### Options
 
 ```
-      --db string          Path of the SQLite database. (default "konmon.db")
-  -h, --help               help for konmon
-      --log-level string   Log level: debug, info, warn, error. (default "info")
+      --db string           Path of the SQLite database. (default "konmon.db")
+  -h, --help[=true|false]   help for konmon
+      --log-level string    Log level: debug, info, warn, error. (default "info")
 ```
 
 ### SEE ALSO

@@ -17,7 +17,7 @@ konmon checks test [flags]
 ### Options
 
 ```
-  -h, --help   help for test
+  -h, --help[=true|false]   help for test
 ```
 
 ### Options inherited from parent commands

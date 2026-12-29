@@ -20,8 +20,8 @@ konmon secrets-keygen -o FILE [flags]
 ### Options
 
 ```
-  -h, --help            help for secrets-keygen
-  -o, --output string   File for the private key (created, mode 0600).
+  -h, --help[=true|false]   help for secrets-keygen
+  -o, --output string       File for the private key (created, mode 0600).
 ```
 
 ### Options inherited from parent commands

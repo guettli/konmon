@@ -15,7 +15,7 @@ konmon checks explain NAME [flags]
 ### Options
 
 ```
-  -h, --help   help for explain
+  -h, --help[=true|false]   help for explain
 ```
 
 ### Options inherited from parent commands

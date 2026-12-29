@@ -9,7 +9,7 @@ konmon checks types [flags]
 ### Options
 
 ```
-  -h, --help   help for types
+  -h, --help[=true|false]   help for types
 ```
 
 ### Options inherited from parent commands

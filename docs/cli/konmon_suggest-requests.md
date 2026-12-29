@@ -35,7 +35,7 @@ konmon suggest-requests [flags]
 ```
       --context string           Kubeconfig context to use. Default: current context.
       --cpu-percentile float     Percentile of the average CPU use per hour (per minute with --live). (default 95)
-  -h, --help                     help for suggest-requests
+  -h, --help[=true|false]        help for suggest-requests
       --kubeconfig string        Path of the kubeconfig file. Default: $KUBECONFIG or ~/.kube/config, or the in-cluster config.
       --live duration            Sample the cluster for this long instead of reading the database, e.g. 30m.
       --live-interval duration   With --live: time between two samples. (default 15s)
