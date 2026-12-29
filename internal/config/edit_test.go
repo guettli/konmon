@@ -205,3 +205,35 @@ func TestEditorTeachFindsTheKeyInAnyCase(t *testing.T) {
 		t.Error("want an error for an invalid resource")
 	}
 }
+
+// A long message: regex stays on one line. The yaml.Encoder of v4 would
+// fold it at 80 columns, in the middle of the value.
+func TestEditorLongValueNotWrapped(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "konmon.yaml")
+	e, err := OpenEditor(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	message := `^Condition Available=False MinimumReplicasUnavailable(: | \(available |$| ")`
+	if err := e.AddIgnore(&IgnoreRule{Check: "conditions", Message: message, Comment: "known"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Save(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "    message: '"+message+"'\n") {
+		t.Errorf("message is wrapped:\n%s", data)
+	}
+	// It parses back to the same rule either way, wrapped or not.
+	cfg, err := Parse(data, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Ignore) != 1 || cfg.Ignore[0].Message != message {
+		t.Errorf("parsed back: %+v", cfg.Ignore)
+	}
+}

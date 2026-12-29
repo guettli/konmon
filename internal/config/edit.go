@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 
 	"github.com/guettli/konmon/internal/checks"
 )
@@ -210,13 +210,22 @@ func (e *Editor) Bytes() ([]byte, error) {
 		}
 		return []byte(e.doc.HeadComment + "\n"), nil
 	}
+	return EncodeYAML(e.doc)
+}
+
+// EncodeYAML encodes v with a two-space indent and without line wrapping.
+// The yaml.Encoder of v4 wraps at 80 columns (yaml.Marshal does not): that
+// would fold a long regex in the middle of a message: value.
+func EncodeYAML(v any) ([]byte, error) {
 	var buf bytes.Buffer
-	enc := yaml.NewEncoder(&buf)
-	enc.SetIndent(2)
-	if err := enc.Encode(e.doc); err != nil {
+	d, err := yaml.NewDumper(&buf, yaml.WithV3Defaults(), yaml.WithIndent(2), yaml.WithLineWidth(-1))
+	if err != nil {
 		return nil, err
 	}
-	if err := enc.Close(); err != nil {
+	if err := d.Dump(v); err != nil {
+		return nil, err
+	}
+	if err := d.Close(); err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil
