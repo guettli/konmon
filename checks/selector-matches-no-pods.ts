@@ -1,14 +1,8 @@
-// Reports PodDisruptionBudgets and NetworkPolicies whose pod selector
-// matches no Pod, and NetworkPolicy rules whose namespaceSelector matches no
-// Namespace (the peer allows nothing): usually a typo or a leftover. An
-// empty selector (all Pods, e.g. default-deny; all Namespaces) is fine. Peer pod selectors are not checked: allowing
-// traffic from Pods which run only now and then (Jobs) is normal.
-//
-// Ported from k8sgpt (github.com/k8sgpt-ai/k8sgpt, Apache-2.0),
-// pkg/analyzer/netpol.go, and Popeye (github.com/derailed/popeye,
-// Apache-2.0), internal/lint/pdb.go (code 900) and np.go (codes 1200,
-// 1201).
-import { defineCheck, matchesSelector, isEmptySelector, Finding, KubeObject, LabelSelector } from "konmon";
+// Documented in selector-matches-no-pods.md. Ported from k8sgpt
+// (github.com/k8sgpt-ai/k8sgpt, Apache-2.0), pkg/analyzer/netpol.go, and
+// Popeye (github.com/derailed/popeye, Apache-2.0), internal/lint/pdb.go
+// (code 900) and np.go (codes 1200, 1201).
+import { defineCheck, isEmptySelector, matchesSelector, podLabels, Finding, KubeObject, LabelSelector } from "konmon";
 
 function selectorString(s: LabelSelector): string {
   const labels = Object.entries(s.matchLabels ?? {}).map(([k, v]) => `${k}=${v}`);
@@ -25,18 +19,39 @@ function selectorString(s: LabelSelector): string {
   return [...labels.sort(), ...exprs].join(",");
 }
 
+const finished = (p: KubeObject) => p.status?.phase === "Succeeded" || p.status?.phase === "Failed";
+
+// The Pods a selector should match. A PodDisruptionBudget protects only
+// Pods which run. For a NetworkPolicy the finished Pods of a Job count
+// too, but no other finished Pods: Failed (often Evicted) Pods of a removed
+// workload stay until PodGC and would hide the leftover.
+function counts(p: KubeObject, isPDB: boolean): boolean {
+  if (!finished(p)) return true;
+  if (isPDB) return false;
+  return (p.metadata.ownerReferences ?? []).some((r) => r.controller && r.kind === "Job");
+}
+
 export default defineCheck({
   name: "selector-matches-no-pods",
   severity: "info",
   match: { resources: ["poddisruptionbudgets.policy", "networkpolicies.networking.k8s.io"] },
-  reads: ["pods", "namespaces"],
+  reads: ["pods", "namespaces", "cronjobs.batch"],
   check(obj, ctx) {
     const findings: Finding[] = [];
     const isPDB = ctx.resource.resource === "poddisruptionbudgets";
     const selector = isPDB ? obj.spec?.selector : obj.spec?.podSelector;
     if (selector != null && !isEmptySelector(selector)) {
-      const pods = ctx.list("pods", { namespace: obj.metadata.namespace });
-      if (!pods.some((p) => matchesSelector(p.metadata.labels, selector))) {
+      const ns = obj.metadata.namespace;
+      const pods = ctx.list("pods", { namespace: ns }).filter((p) => counts(p, isPDB));
+      // A NetworkPolicy for the Pods of a CronJob, between two runs
+      // (ttlSecondsAfterFinished deletes the finished Pods).
+      const cronJob = () =>
+        !isPDB &&
+        ctx.has("cronjobs.batch") &&
+        ctx
+          .list("cronjobs.batch", { namespace: ns })
+          .some((cj) => !cj.spec?.suspend && matchesSelector(podLabels(cj, "cronjobs"), selector));
+      if (!pods.some((p) => matchesSelector(p.metadata.labels, selector)) && !cronJob()) {
         findings.push({ message: `${obj.kind ?? ctx.resource.resource} selects no Pods` });
       }
     }

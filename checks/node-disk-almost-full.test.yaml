@@ -44,3 +44,18 @@ cases:
     resource: nodes
     object: {metadata: {name: n1}}
     expectError: not collected yet
+  - name: "params: with percent 80, a disk 80% full is reported"
+    resource: nodes
+    params: {percent: 80}
+    object: {metadata: {name: n1}}
+    nodeDisk:
+      root: {usedBytes: 80, availableBytes: 20, capacityBytes: 100, inodes: 100, inodesUsed: 79, inodesFree: 21}
+    expect:
+      - {key: root, message: "disk is 80% full (80 B used of 100 B, 20 B free)"}
+  - name: "params: with percent 95, a disk 90% full is fine"
+    resource: nodes
+    params: {percent: 95}
+    object: {metadata: {name: n1}}
+    nodeDisk:
+      root: {usedBytes: 90, availableBytes: 10, capacityBytes: 100, inodes: 100, inodesUsed: 10, inodesFree: 90}
+    expect: []

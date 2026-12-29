@@ -99,3 +99,34 @@ cases:
               - {name: d, image: x, resources: {requests: {cpu: 500m}, limits: {cpu: 1}}}
     expect:
       - {key: d}
+  - name: a LimitRange with a default CPU limit is reported, memory and type Pod are not
+    resource: limitranges
+    object:
+      metadata: {name: defaults, namespace: default}
+      spec:
+        limits:
+          - {type: Container, default: {cpu: 500m, memory: 512Mi}, defaultRequest: {cpu: 100m}}
+          - {type: Pod, max: {cpu: "4"}}
+    expect:
+      - {key: cpu, message: "LimitRange gives containers without a CPU limit one (500m): they are throttled even while the node has idle CPU; drop default.cpu and max.cpu"}
+  - name: a LimitRange max becomes the default limit
+    resource: limitranges
+    object:
+      metadata: {name: max, namespace: default}
+      spec: {limits: [{type: Container, max: {cpu: "2"}}]}
+    expect:
+      - {key: cpu}
+  - name: a LimitRange with only a default request is fine
+    resource: limitranges
+    object:
+      metadata: {name: requests, namespace: default}
+      spec: {limits: [{type: Container, defaultRequest: {cpu: 100m}, default: {memory: 512Mi}}]}
+    expect: []
+  - name: two Container items are one finding (the later wins), allowGuaranteed does not apply to a LimitRange
+    resource: limitranges
+    params: {allowGuaranteed: true}
+    object:
+      metadata: {name: two, namespace: default}
+      spec: {limits: [{type: Container, default: {cpu: "1"}, defaultRequest: {cpu: "1"}}, {type: Pod, max: {cpu: "4"}}, {type: Container, max: {cpu: "2"}}]}
+    expect:
+      - {key: cpu, details: {limit: "2"}}

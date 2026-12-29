@@ -88,3 +88,105 @@ cases:
       spec: {selector: {matchLabels: {app: gone}}}
     expect:
       - {message: PodDisruptionBudget selects no Pods}
+  - name: an Evicted Pod of a removed Deployment does not count
+    resource: poddisruptionbudgets.policy
+    object:
+      kind: PodDisruptionBudget
+      metadata: {name: b, namespace: default}
+      spec: {selector: {matchLabels: {app: gone}}}
+    related:
+      - resource: pods
+        object:
+          metadata: {name: gone-5d8f-xyz, namespace: default, labels: {app: gone}, ownerReferences: [{kind: ReplicaSet, name: gone-5d8f, uid: rs1, controller: true, apiVersion: apps/v1}]}
+          status: {phase: Failed, reason: Evicted}
+    expect:
+      - {message: PodDisruptionBudget selects no Pods}
+  - name: a failed Pod of a Job counts for a NetworkPolicy
+    resource: networkpolicies.networking.k8s.io
+    object:
+      kind: NetworkPolicy
+      metadata: {name: backup, namespace: default}
+      spec: {podSelector: {matchLabels: {app: backup}}}
+    related:
+      - resource: pods
+        object:
+          metadata: {name: backup-29000000-abcde, namespace: default, labels: {app: backup}, ownerReferences: [{kind: Job, name: backup-29000000, uid: j1, controller: true, apiVersion: batch/v1}]}
+          status: {phase: Failed}
+    expect: []
+  - name: an Evicted Pod with a Job ref which is not its controller does not count
+    resource: networkpolicies.networking.k8s.io
+    object:
+      kind: NetworkPolicy
+      metadata: {name: old, namespace: default}
+      spec: {podSelector: {matchLabels: {app: gone}}}
+    related:
+      - resource: pods
+        object:
+          metadata: {name: gone-5d8f-xyz, namespace: default, labels: {app: gone}, ownerReferences: [{kind: Job, name: j, uid: j1, controller: false, apiVersion: batch/v1}]}
+          status: {phase: Failed, reason: Evicted}
+      - {resource: pods, object: {metadata: {name: web, namespace: default, labels: {app: web}}, status: {phase: Running}}}
+    expect:
+      - {message: NetworkPolicy selects no Pods}
+  - name: a PDB which matches only finished Pods of a Job protects nothing
+    resource: poddisruptionbudgets.policy
+    object:
+      kind: PodDisruptionBudget
+      metadata: {name: b, namespace: default}
+      spec: {selector: {matchLabels: {app: backup}}}
+    related:
+      - resource: pods
+        object:
+          metadata: {name: backup-29000000-abcde, namespace: default, labels: {app: backup}, ownerReferences: [{kind: Job, name: backup-29000000, uid: j1, controller: true, apiVersion: batch/v1}]}
+          status: {phase: Succeeded}
+    expect:
+      - {message: PodDisruptionBudget selects no Pods}
+  - name: a Pod without a phase counts
+    resource: poddisruptionbudgets.policy
+    object:
+      kind: PodDisruptionBudget
+      metadata: {name: b, namespace: default}
+      spec: {selector: {matchLabels: {app: web}}}
+    related:
+      - {resource: pods, object: {metadata: {name: p, namespace: default, labels: {app: web}}}}
+    expect: []
+  - name: a NetworkPolicy for a CronJob between two runs
+    resource: networkpolicies.networking.k8s.io
+    available: [pods]
+    object:
+      kind: NetworkPolicy
+      metadata: {name: backup, namespace: default}
+      spec: {podSelector: {matchLabels: {app: backup}}}
+    related:
+      - resource: cronjobs.batch
+        object:
+          metadata: {name: backup, namespace: default}
+          spec: {jobTemplate: {spec: {template: {metadata: {labels: {app: backup}}}}}}
+    expect: []
+  - name: a CronJob of another namespace does not count
+    resource: networkpolicies.networking.k8s.io
+    available: [pods]
+    object:
+      kind: NetworkPolicy
+      metadata: {name: backup, namespace: default}
+      spec: {podSelector: {matchLabels: {app: backup}}}
+    related:
+      - resource: cronjobs.batch
+        object:
+          metadata: {name: backup, namespace: other}
+          spec: {jobTemplate: {spec: {template: {metadata: {labels: {app: backup}}}}}}
+    expect:
+      - {message: NetworkPolicy selects no Pods}
+  - name: a suspended CronJob does not count
+    resource: networkpolicies.networking.k8s.io
+    available: [pods]
+    object:
+      kind: NetworkPolicy
+      metadata: {name: old, namespace: default}
+      spec: {podSelector: {matchLabels: {app: old}}}
+    related:
+      - resource: cronjobs.batch
+        object:
+          metadata: {name: old, namespace: default}
+          spec: {suspend: true, jobTemplate: {spec: {template: {metadata: {labels: {app: old}}}}}}
+    expect:
+      - {message: NetworkPolicy selects no Pods}

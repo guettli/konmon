@@ -1,5 +1,4 @@
-// Reports workloads whose Pods use a ServiceAccount which does not exist:
-// the Pods cannot be created.
+// Documented in serviceaccount-missing.md.
 //
 // Ported from Popeye (github.com/derailed/popeye, Apache-2.0),
 // internal/lint/dp.go, sts.go, ds.go, job.go, cronjob.go (codes 307/507).

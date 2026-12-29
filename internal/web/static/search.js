@@ -160,7 +160,7 @@ async function viewSearch(params) {
               cell: (f) =>
                 f.resolved
                   ? el("td", { class: "muted nowrap", title: f.resolved }, `resolved ${ago(f.resolved)}`)
-                  : el("td", { class: "nowrap" }, `since ${ago(f.firstSeen).replace(" ago", "")}`),
+                  : el("td", { class: "nowrap", title: f.firstSeen }, `since ${ago(f.firstSeen).replace(" ago", "")}`),
             },
           ],
           r.findings,

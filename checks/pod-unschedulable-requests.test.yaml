@@ -300,3 +300,26 @@ cases:
     expect:
       - message: "not scheduled for lack of requested cpu, but it fits by real use: Node gpu-b has 500m cpu unrequested but 1900m unused, the Pod requests 1000m; largest cpu requests above use there: x/b (1500m requested, 100m used): lower the requests which are above the use (konmon suggest-requests)"
         details: {node: gpu-b, nodes: "2"}
+  - name: "params: topPods 1 names the largest request above use only"
+    resource: pods
+    params: {topPods: 1}
+    object: *pending
+    containerUsage: {}
+    related: *nodes
+    expect:
+      - message: "not scheduled for lack of requested memory, but it fits by real use: Node w1 has 1.0 GiB memory unrequested but 13.0 GiB unused, the Pod requests 2.0 GiB; largest memory requests above use there: data/db-0 (12.0 GiB requested, 1.0 GiB used): lower the requests which are above the use (konmon suggest-requests)"
+  - name: "params: with headroomPercent 68, 11 GiB of 16 GiB unused after the Pod is enough"
+    resource: pods
+    params: {headroomPercent: 68}
+    object: *pending
+    containerUsage: {}
+    related: *nodes
+    expect:
+      - details: {node: w1}
+  - name: "params: with headroomPercent 69, 11 GiB of 16 GiB (68.75%) is not enough"
+    resource: pods
+    params: {headroomPercent: 69}
+    object: *pending
+    containerUsage: {}
+    related: *nodes
+    expect: []

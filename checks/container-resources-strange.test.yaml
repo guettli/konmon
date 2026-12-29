@@ -76,7 +76,7 @@ cases:
         message: "container a: limits.cpu 1000 is 1000 CPU cores, more than maxCpu 64"
   - name: micro CPU
     resource: pods
-    object:
+    object: &microcpu
       metadata: {name: p, namespace: default}
       spec: {containers: [{name: a, image: x, resources: {requests: {cpu: 100u}}}]}
     expect:
@@ -155,3 +155,17 @@ cases:
       metadata: {name: p, namespace: default}
       spec: {containers: [{name: a, image: x, resources: {limits: {memory: 1Gi}}}]}
     expectError: "param maxMemory: 1Gib is not a Kubernetes quantity"
+  - name: "params: with minCpu 1, a 500m request is reported, a limit of 1 is not"
+    resource: pods
+    params: {minCpu: "1"}
+    object:
+      metadata: {name: p, namespace: default}
+      spec: {containers: [{name: a, image: x, resources: {requests: {cpu: 500m}, limits: {cpu: "1"}}}]}
+    expect:
+      - key: a/requests.cpu
+        message: "container a: requests.cpu 500m is 0.5 CPU cores, less than minCpu 1"
+  - name: "params: minCpu 0 turns the rule off"
+    resource: pods
+    params: {minCpu: "0"}
+    object: *microcpu
+    expect: []

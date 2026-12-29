@@ -1,9 +1,7 @@
-// Reports Ingress backends which point to a Service (or a Service port)
-// which does not exist, and load balancer errors in the Ingress status.
-//
-// Ported from k8sgpt (github.com/k8sgpt-ai/k8sgpt, Apache-2.0),
-// pkg/analyzer/ingress.go, and Popeye (github.com/derailed/popeye,
-// Apache-2.0), internal/lint/ing.go (codes 1400, 1402, 1404).
+// Documented in ingress-backend-missing.md. Ported from k8sgpt
+// (github.com/k8sgpt-ai/k8sgpt, Apache-2.0), pkg/analyzer/ingress.go, and
+// Popeye (github.com/derailed/popeye, Apache-2.0), internal/lint/ing.go
+// (codes 1400, 1402, 1404).
 import { defineCheck, Finding, KubeObject } from "konmon";
 
 export default defineCheck({

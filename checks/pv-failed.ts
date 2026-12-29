@@ -1,7 +1,5 @@
-// Reports PersistentVolumes in phase Failed: automatic reclamation failed.
-//
-// Ported from k8sgpt (github.com/k8sgpt-ai/k8sgpt, Apache-2.0),
-// pkg/analyzer/storage.go.
+// Documented in pv-failed.md. Ported from k8sgpt
+// (github.com/k8sgpt-ai/k8sgpt, Apache-2.0), pkg/analyzer/storage.go.
 import { defineCheck } from "konmon";
 
 export default defineCheck({

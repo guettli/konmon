@@ -525,6 +525,16 @@ declare module "konmon" {
    */
   export function parseQuantity(v: unknown): number | undefined;
 
+  /** Bytes for a message, in binary units: "512 B", "1.5 GiB". */
+  export function formatBytes(n: number): string;
+
+  /**
+   * A time for a message, to the minute and in UTC: "2026-01-01 12:30 UTC".
+   * Stable, unlike toLocaleString: a message must not change from one
+   * evaluation to the next.
+   */
+  export function formatUTC(t: Date): string;
+
   /**
    * The CPU (cores) and memory (bytes) a Pod spec requests, like the
    * scheduler counts it: the pod-level request (spec.resources) if set,
@@ -562,6 +572,32 @@ declare module "konmon" {
    * affinity (matchesNodeAffinity).
    */
   export function schedulableOn(spec: any, node: KubeObject): boolean;
+
+  /**
+   * Whether the workload which owns the object (by its controller
+   * ownerReference) is checked instead: a check of pod templates returns []
+   * for these, so a problem is reported once, at the workload. True for Pods
+   * of a ReplicaSet, StatefulSet, DaemonSet or Job, ReplicaSets of a
+   * Deployment and Jobs of a CronJob; false for other owners (an operator's
+   * custom resource, an Argo Rollout, a static Pod's Node).
+   */
+  export function checkedViaWorkload(obj: KubeObject, resource: string): boolean;
+
+  /**
+   * The requests and limits which a LimitRange gives a container without
+   * them when its Pod is created (admission plugin LimitRanger): of its items
+   * of type Container, `default` as limits and `defaultRequest` as requests,
+   * filled in like the API server does (default from max, defaultRequest
+   * from default, then min); a later item overwrites an earlier one. With
+   * several LimitRanges in a namespace Kubernetes applies them in no fixed
+   * order, each only for what is still missing: look at each. A Pod read
+   * from the API has them already: use this for the pod templates of
+   * workloads.
+   */
+  export function limitRangeDefaults(limitRange: KubeObject): {
+    requests: Readonly<Record<string, string | number>>;
+    limits: Readonly<Record<string, string | number>>;
+  };
 
   /** The labels of a Pod or of the pod template of a workload. */
   export function podLabels(obj: KubeObject, resource: string): Readonly<Record<string, string>>;

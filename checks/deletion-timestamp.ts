@@ -1,7 +1,5 @@
-// Reports objects which have been in deletion for too long: usually a
-// finalizer whose controller is gone or failing.
-//
-// Ported from check-conditions (github.com/guettli/check-conditions).
+// Documented in deletion-timestamp.md. Ported from check-conditions
+// (github.com/guettli/check-conditions).
 import { defineCheck, parseTime } from "konmon";
 
 export default defineCheck({
@@ -24,8 +22,6 @@ export default defineCheck({
     ],
   },
   params: {
-    // Report an object when its deletionTimestamp is older than this.
-    // 0 disables the check.
     olderThanSeconds: 600,
   },
   check(obj, ctx) {

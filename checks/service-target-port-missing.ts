@@ -1,14 +1,6 @@
-// Reports Service ports whose named targetPort is not a port of any Pod
-// the Service selects: the EndpointSlices list those Pods without that
-// port, so traffic to it fails although the Pods are ready. Only names are
-// checked: a numeric targetPort works whether or not a container declares
-// it. Like the EndpointSlice controller, the name and the protocol must
-// match a port of a container or of a sidecar (an init container with
-// restartPolicy Always). Services without selector, ExternalName Services
-// and Services without running Pods are skipped.
-//
-// Ported from Popeye (github.com/derailed/popeye, Apache-2.0),
-// internal/lint/svc.go (code 1106).
+// Documented in service-target-port-missing.md. Ported from Popeye
+// (github.com/derailed/popeye, Apache-2.0), internal/lint/svc.go (code
+// 1106).
 import { defineCheck, Finding, KubeObject } from "konmon";
 
 export default defineCheck({

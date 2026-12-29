@@ -121,67 +121,74 @@ async function viewPods(params) {
     ];
     show(
       el("h1", {}, "Pods"),
-      el(
-        "div",
-        { class: "controls" },
+      filterBox(
         el(
-          "label",
-          {},
-          "Namespace",
-          select(
-            "namespace",
-            ns,
-            facetOptions(data, (x) => x.namespace, "all"),
-            (v) => update({ namespace: v }),
+          "div",
+          { class: "controls" },
+          el(
+            "label",
+            {},
+            "Namespace",
+            select(
+              "namespace",
+              ns,
+              facetOptions(data, (x) => x.namespace, "all"),
+              (v) => update({ namespace: v }),
+            ),
+          ),
+          el(
+            "label",
+            {},
+            "Status",
+            select(
+              "status",
+              status,
+              facetOptions(data, (x) => x.status, "all"),
+              (v) => update({ status: v }),
+            ),
+          ),
+          el(
+            "label",
+            {},
+            "Node",
+            select(
+              "node",
+              node,
+              facetOptions(data, (x) => x.node, "all"),
+              (v) => update({ node: v }),
+            ),
+          ),
+          searchBox(q, "Search pod, workload, node, reason", (v) => update({ q: v })),
+          owner
+            ? el(
+                "span",
+                { class: "scope" },
+                owner === "-" ? "no workload" : `workload ${owner}`,
+                el("button", { type: "button", title: "All workloads", onclick: () => update({ owner: null }) }, "×"),
+              )
+            : null,
+          el(
+            "label",
+            { title: "One row per workload, with the numbers of its Pods" },
+            el("input", {
+              type: "checkbox",
+              checked: grouped,
+              onchange: (e) => update({ group: e.target.checked, sort: null, dir: null }),
+            }),
+            "by workload",
+          ),
+          el(
+            "label",
+            { title: "Not running with all containers ready, and not completed" },
+            el("input", {
+              type: "checkbox",
+              checked: problems,
+              onchange: (e) => update({ problems: e.target.checked }),
+            }),
+            "only problems",
           ),
         ),
-        el(
-          "label",
-          {},
-          "Status",
-          select(
-            "status",
-            status,
-            facetOptions(data, (x) => x.status, "all"),
-            (v) => update({ status: v }),
-          ),
-        ),
-        el(
-          "label",
-          {},
-          "Node",
-          select(
-            "node",
-            node,
-            facetOptions(data, (x) => x.node, "all"),
-            (v) => update({ node: v }),
-          ),
-        ),
-        searchBox(q, "Search pod, workload, node, reason", (v) => update({ q: v })),
-        owner
-          ? el(
-              "span",
-              { class: "scope" },
-              owner === "-" ? "no workload" : `workload ${owner}`,
-              el("button", { type: "button", title: "All workloads", onclick: () => update({ owner: null }) }, "×"),
-            )
-          : null,
-        el(
-          "label",
-          { title: "One row per workload, with the numbers of its Pods" },
-          el("input", {
-            type: "checkbox",
-            checked: grouped,
-            onchange: (e) => update({ group: e.target.checked, sort: null, dir: null }),
-          }),
-          "by workload",
-        ),
-        el(
-          "label",
-          { title: "Not running with all containers ready, and not completed" },
-          el("input", { type: "checkbox", checked: problems, onchange: (e) => update({ problems: e.target.checked }) }),
-          "only problems",
-        ),
+        activeFilters(p),
       ),
       el(
         "p",
@@ -210,6 +217,7 @@ async function viewPods(params) {
             rows,
             p.get("sort") ? p : new URLSearchParams({ sort: "lastTermination", dir: "desc" }),
             (key, dir) => update({ sort: key, dir }),
+            { cards: true },
           ),
     );
   };

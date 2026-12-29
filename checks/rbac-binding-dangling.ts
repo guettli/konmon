@@ -1,11 +1,6 @@
-// Reports RoleBindings and ClusterRoleBindings which reference a Role or
-// ClusterRole that does not exist. Missing ServiceAccount subjects are not
-// reported (Popeye does): they are common and harmless, e.g. bindings of
-// controllers which k3s runs in-process or Flux controllers which are not
-// installed.
-//
-// Ported from Popeye (github.com/derailed/popeye, Apache-2.0),
-// internal/lint/rb.go and crb.go (code 1300).
+// Documented in rbac-binding-dangling.md. Ported from Popeye
+// (github.com/derailed/popeye, Apache-2.0), internal/lint/rb.go and
+// crb.go (code 1300), without the check of ServiceAccount subjects.
 import { defineCheck } from "konmon";
 
 export default defineCheck({

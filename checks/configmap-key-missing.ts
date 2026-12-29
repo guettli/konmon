@@ -1,8 +1,6 @@
-// Reports Pods which reference a ConfigMap, or a key of it, which does not
-// exist (and is not optional): the container cannot start.
-//
-// Ported from Popeye (github.com/derailed/popeye, Apache-2.0),
-// internal/lint/cm.go (code 401), checked from the Pod's side.
+// Documented in configmap-key-missing.md. Ported from Popeye
+// (github.com/derailed/popeye, Apache-2.0), internal/lint/cm.go (code 401),
+// checked from the Pod's side.
 import { defineCheck, Finding, KubeObject } from "konmon";
 
 export default defineCheck({

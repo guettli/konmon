@@ -1,58 +1,11 @@
-// Reports resources which neither a controller nor a GitOps tool manages:
-// created by hand (kubectl apply, a plain helm install, the Rancher UI) and
-// not in git. It assumes that everything in the cluster comes from git, so
-// it is off by default.
-//
-// A resource is managed, and not reported, if it has an ownerReference;
-// carries the tracking label or annotation of a GitOps tool (Flux, Argo
-// CD, Fleet), installed in this cluster or not: the tool may run in
-// another cluster and apply to this one, and no object shows whether it is
-// still active, so its marks always count (a stale one, of a deleted
-// Application or an uninstalled tool, hides an orphan); was created by the
-// control plane, the kubelet or the distribution (RKE2's bootstrap RBAC and
-// NetworkPolicies, Calico's defaults, what `argocd cluster add` creates);
-// belongs to a Helm release of a HelmChart (the helm-controller of k3s and
-// RKE2) which is managed itself, not applied by hand (a plain helm install
-// is reported), or to a system chart Rancher installs itself (fleet,
-// rancher-webhook, in their cattle-* namespace; Rancher itself and apps of
-// the Rancher UI are reported); or is reconciled by an operator which sets no
-// ownerReference (a label in the domain of an installed operator's API
-// group, cert-manager Secrets, GitOps credentials, leader-election
-// ConfigMaps, istiod's CA, kinds on the skip list).
-// Rancher counts as such an operator for what only Rancher itself wrote
-// (field managers rancher, rancher-v2.x-*, system-upgrade-controller) in
-// its own places (cattle.io groups and CRDs, its namespaces and roles),
-// unless a user created it through the Rancher API
-// (field.cattle.io/creatorId); also its first-start marker ConfigMap
-// cattle-system/admincreated, and the Fleet controller's state in
-// cattle-fleet-system (field manager fleet). A PersistentVolumeClaim of a
-// volumeClaimTemplate of an existing StatefulSet, within its replicas, is
-// managed too.
-// A Pod or Job without owner is only reported once it is older than
-// maxDebugPodAge: `kubectl run` for debugging is fine for a while; a
-// finished Job with ttlSecondsAfterFinished never (it deletes itself).
-//
-// A GitOps tool also marks what it writes as the field manager in
-// metadata.managedFields (argocd-controller, kustomize-controller): Argo CD
-// sets no tracking annotation on some objects (CRDs), the field manager is
-// there anyway. A write to a subresource (status) does not count.
-//
-// Unlike korphan: the marks of GitOps tools count even if the tool is not
-// in the cluster. An operator counts as installed if konmon watches one of
-// its types (ctx.resources()), not if discovery lists its group. So
-// with RBAC that hides cert-manager's types, or --exclude-resource of all of
-// them, its TLS Secrets are reported. konmon keeps only the managers of
-// managedFields: they give "manager X" hints. Secrets are metadata only,
-// without the last-applied annotation; a Secret applied with kubectl apply
-// gets the "kubectl apply" hint from its field manager. Labels which an
-// operator adds to objects it only reads (readMarkerLabels) do not make an
-// object managed; korphan v0.0.15 counts them (#68).
-//
-// The objects of one Helm release share a group: the text output shows
-// them as one line (--group=false lists them).
-//
-// The annotation korphan.guettli.github.io/ignore with a reason exempts a
-// resource; without a reason it does not.
+// Documented in orphaned.md. An operator counts as installed if konmon
+// watches one of its types (ctx.resources()), not if discovery lists its
+// group. konmon keeps only the managers of managedFields: they give
+// "manager X" hints. Secrets are metadata only, without the last-applied
+// annotation; a Secret applied with kubectl apply gets the "kubectl apply"
+// hint from its field manager. Labels which an operator adds to objects it
+// only reads (readMarkerLabels) do not make an object managed; korphan
+// v0.0.15 counts them (#68).
 //
 // Ported from korphan (github.com/guettli/korphan, MIT),
 // internal/korphan/classify.go and kubenorm.go.
@@ -102,6 +55,8 @@ const systemNamespaces = new Set(["kube-system", "kube-public", "kube-node-lease
 // tool's types are in the cluster (a GitOps tool may run in another
 // cluster), unless the tool has requires: the API group it needs here.
 // fieldManagers: the names in metadata.managedFields of what the tool writes.
+// Argo CD sets no tracking annotation on some objects (CRDs), the field
+// manager is there anyway.
 const managers: {
   name: string;
   labels: string[];
@@ -801,18 +756,11 @@ export default defineCheck<Params>({
   // HelmCharts sync (helmChartRelease).
   reads: [helmCharts, statefulSets],
   params: {
-    // A Pod or Job without owner younger than this is not reported.
     maxDebugPodAge: "2h",
-    // Keys whose presence marks an object as managed, for tools konmon does
-    // not know. ["meta.helm.sh/release-name"] accepts plain helm installs.
     managerLabels: [],
     managerAnnotations: [],
-    // Field managers (metadata.managedFields) which mark an object as
-    // managed, for tools konmon does not know.
     fieldManagers: [],
-    // More operator kinds as "group/Kind" ("Kind" for the core group).
     skipKinds: [],
-    // Globs of object names which are never reported.
     ignoreNames: [],
   },
   check(obj, ctx): Finding[] {

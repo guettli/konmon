@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end test on a kind cluster: deploy konmon with deploy/, break a
-# Deployment, and expect 'konmon check' and the running konmon to report it.
+# Deployment, and expect 'konmon check' and the running konmon to report it;
+# a private CA about to expire in a trust bundle must reach Alertmanager.
 # Needs kind, kubectl, docker and Go. CI runs it; locally: hack/e2e.sh
 set -euo pipefail
 
@@ -29,6 +30,7 @@ mkdir -p "$overlay"
 cat > "$overlay/kustomization.yaml" <<YAML
 resources:
   - ../../deploy
+  - alertmanager.yaml
 images:
   - name: ghcr.io/guettli/konmon
     newName: konmon
@@ -42,9 +44,34 @@ patches:
       - {op: add, path: /spec/template/spec/containers/0/args/-, value: --check-param=helm-release-stuck.pendingSeconds=1}
       - {op: add, path: /spec/template/spec/containers/0/args/-, value: --web-listen=127.0.0.1:8090}
       - {op: add, path: /spec/template/spec/containers/0/args/-, value: --secrets-age-recipient=$secrets_pub}
+      - {op: add, path: /spec/template/spec/containers/0/args/-, value: --alertmanager-url=http://alertmanager.konmon.svc:9093}
+YAML
+# A real Alertmanager (its default config), to see the alerts konmon sends.
+cat > "$overlay/alertmanager.yaml" <<YAML
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: alertmanager, namespace: konmon}
+spec:
+  selector: {matchLabels: {app: alertmanager}}
+  template:
+    metadata: {labels: {app: alertmanager}}
+    spec:
+      containers:
+        - name: alertmanager
+          image: quay.io/prometheus/alertmanager:v0.28.1
+          ports: [{containerPort: 9093}]
+          readinessProbe: {httpGet: {path: /-/ready, port: 9093}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: alertmanager, namespace: konmon}
+spec:
+  selector: {app: alertmanager}
+  ports: [{port: 9093}]
 YAML
 kubectl --context "$ctx" kustomize "$overlay" | kubectl --context "$ctx" apply -f -
 kubectl --context "$ctx" -n konmon rollout status deploy/konmon --timeout=180s
+kubectl --context "$ctx" -n konmon rollout status deploy/alertmanager --timeout=180s
 
 echo "--- /metrics: konmon has evaluated (it is Ready, so it must have)"
 pod=$(kubectl --context "$ctx" -n konmon get pod -l app=konmon -o jsonpath='{.items[0].metadata.name}')
@@ -234,5 +261,46 @@ for i in $(seq 1 30); do
 done
 hack/web-smoke.sh http://127.0.0.1:18090
 kill $pf 2>/dev/null || true
+
+echo "--- a private CA in a trust bundle with the public CAs: a critical alert in Alertmanager"
+# Like trust-manager with useDefaultCAs: the CAs of the runner (Ubuntu's
+# ca-certificates, which has roots Mozilla's list has not) and a private CA
+# which was issued a year ago and expires in 3 days.
+{
+  cat /etc/ssl/certs/ca-certificates.crt
+  go run ./hack/expiring-ca -cn "konmon e2e private CA" -age 8760h -left 72h
+} >dist/e2e-bundle.pem
+kubectl --context "$ctx" -n e2e create configmap trust-bundle --from-file=ca-certificates.crt=dist/e2e-bundle.pem \
+  --dry-run=client -o yaml | kubectl --context "$ctx" apply -f -
+set +e
+out=$(./dist/konmon check --context "$ctx" -n e2e configmap-certificate-expires-soon)
+code=$?
+set -e
+echo "$out"
+if [ "$code" != 1 ] || ! grep -q "^CRIT .*trust-bundle certificate (key ca-certificates.crt) expires .*CN=konmon e2e private CA" <<<"$out"; then
+  echo "konmon check did not report the private CA as critical (exit $code)"
+  exit 1
+fi
+./dist/konmon certs --context "$ctx" -n e2e | tee dist/e2e-certs.txt
+grep -q "trust-bundle.*konmon e2e private CA" dist/e2e-certs.txt
+# configmap-certificate-expires-soon runs every 10 minutes
+# (intervalSeconds): a restart evaluates it now.
+kubectl --context "$ctx" -n konmon rollout restart deploy/konmon
+kubectl --context "$ctx" -n konmon rollout status deploy/konmon --timeout=180s
+for i in $(seq 1 30); do
+  alerts=$(kubectl --context "$ctx" get --raw "/api/v1/namespaces/konmon/services/alertmanager:9093/proxy/api/v2/alerts" |
+    jq -c '[.[] | select(.labels.check == "configmap-certificate-expires-soon" and .labels.name == "trust-bundle")
+      | {severity: .labels.severity, namespace: .labels.namespace, key: .labels.key, state: .status.state}]')
+  if [ "$alerts" = '[{"severity":"critical","namespace":"e2e","key":"data/ca-certificates.crt","state":"active"}]' ]; then
+    echo "$alerts"
+    break
+  fi
+  if [ "$i" = 30 ]; then
+    echo "no critical alert for the private CA in Alertmanager: $alerts"
+    kubectl --context "$ctx" -n konmon logs deploy/konmon | tail -30
+    exit 1
+  fi
+  sleep 5
+done
 
 echo "--- ok"

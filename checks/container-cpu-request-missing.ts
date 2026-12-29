@@ -1,21 +1,5 @@
-// Reports containers without a CPU request: the scheduler counts them as
-// using no CPU, so a node can be packed with them, and under contention they
-// get the smallest CPU share (2 of 1024). An explicit request of 0 is the same
-// and is reported too.
-//
-// A container with a CPU limit (above 0) but no request gets request = limit
-// from Kubernetes: that is reported by container-cpu-limit, not here.
-//
-// Pods of workloads are skipped (reported via the workload), so a
-// defaultRequest from a LimitRange, applied to the Pods only, is not seen
-// here: such a workload is reported although its Pods have a request.
-//
-// Overlaps with container-resources-missing (off by default), which reports
-// containers without any requests or limits.
-//
-// Long-running containers only: regular containers and native sidecars (init
-// containers with restartPolicy Always).
-import { defineCheck, podSpec, Finding, KubeObject } from "konmon";
+// Documented in container-cpu-request-missing.md.
+import { defineCheck, checkedViaWorkload, limitRangeDefaults, podSpec, type Context, Finding } from "konmon";
 
 const quantity = /^([+-]?(?:\d+\.?\d*|\.\d+))(?:(Ki|Mi|Gi|Ti|Pi|Ei|n|u|m|k|M|G|T|P|E)|([eE][+-]?\d+))?$/;
 
@@ -36,15 +20,11 @@ function cores(v: unknown): number | undefined {
   return Number(`${m[1]}e${decimal[suffix]}`);
 }
 
-// Pods of a workload, ReplicaSets of a Deployment and Jobs of a CronJob
-// are reported via the workload.
-function reportedViaOwner(obj: KubeObject, resource: string): boolean {
-  const kinds: Record<string, string[]> = {
-    pods: ["ReplicaSet", "StatefulSet", "DaemonSet", "Job"],
-    replicasets: ["Deployment"],
-    jobs: ["CronJob"],
-  };
-  return (obj.metadata.ownerReferences ?? []).some((r) => r.controller && (kinds[resource] ?? []).includes(r.kind));
+// Whether a LimitRange of the namespace gives a container without a CPU
+// request one.
+function limitRangeDefault(ctx: Context<unknown>, namespace: string | undefined): boolean {
+  if (!ctx.has("limitranges")) return false;
+  return ctx.list("limitranges", { namespace }).some((lr) => (cores(limitRangeDefaults(lr).requests.cpu) ?? 0) > 0);
 }
 
 export default defineCheck({
@@ -61,19 +41,27 @@ export default defineCheck({
       "cronjobs.batch",
     ],
   },
+  reads: ["limitranges"],
   check(obj, ctx) {
-    if (reportedViaOwner(obj, ctx.resource.resource)) return [];
+    if (checkedViaWorkload(obj, ctx.resource.resource)) return [];
     const spec = podSpec(obj, ctx.resource.resource);
     const containers = [
       ...(spec?.containers ?? []),
       ...(spec?.initContainers ?? []).filter((c: { restartPolicy?: string }) => c.restartPolicy === "Always"),
     ];
     const findings: Finding[] = [];
+    let defaulted: boolean | undefined;
     for (const c of containers) {
       const r = c.resources ?? {};
       if ((cores(r.requests?.cpu) ?? 0) > 0) continue;
       // Without a request, a limit above 0 becomes the request.
       if (r.requests?.cpu == null && (cores(r.limits?.cpu) ?? 0) > 0) continue;
+      // Without a request, a LimitRange may give the Pods one. A Pod is
+      // checked as admitted: the default is already in it.
+      if (r.requests?.cpu == null && ctx.resource.resource !== "pods") {
+        defaulted ??= limitRangeDefault(ctx, obj.metadata.namespace);
+        if (defaulted) continue;
+      }
       findings.push({
         key: c.name,
         container: c.name,

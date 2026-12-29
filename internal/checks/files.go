@@ -16,14 +16,15 @@ type Files struct {
 	Tests   map[string]*TestFile // by path
 }
 
-// ReadFiles reads *.ts and *.js checks (not *.d.ts) and *.test.yaml files
-// of a directory. prefix is put in front of the paths in error messages.
+// ReadFiles reads *.ts and *.js checks (not *.d.ts), their docs (NAME.md)
+// and *.test.yaml files of a directory. prefix is put in front of the paths in error messages.
 func ReadFiles(fsys fs.FS, prefix string) (*Files, error) {
 	entries, err := fs.ReadDir(fsys, ".")
 	if err != nil {
 		return nil, err
 	}
 	files := &Files{Tests: map[string]*TestFile{}}
+	docs := map[string]string{} // by file name
 	for _, e := range entries {
 		if e.IsDir() {
 			continue
@@ -47,6 +48,26 @@ func ReadFiles(fsys fs.FS, prefix string) (*Files, error) {
 				return nil, fmt.Errorf("%s: %w", p, err)
 			}
 			files.Tests[p] = tf
+		case path.Ext(name) == ".md":
+			data, err := fs.ReadFile(fsys, name)
+			if err != nil {
+				return nil, err
+			}
+			docs[name] = string(data)
+		}
+	}
+	// A Markdown file is the doc of the check of the same name. Others (a
+	// README) are not read, unless they look like the doc of a check (front
+	// matter): then the check file is missing or misspelled.
+	for i, src := range files.Sources {
+		base := path.Base(src.Path)
+		name := strings.TrimSuffix(base, path.Ext(base)) + ".md"
+		files.Sources[i].Doc = docs[name]
+		delete(docs, name)
+	}
+	for name, data := range docs {
+		if hasFrontMatter(data) {
+			return nil, fmt.Errorf("%s: a check doc without a check of that name (NAME.md next to NAME.ts)", path.Join(prefix, name))
 		}
 	}
 	sort.Slice(files.Sources, func(i, j int) bool { return files.Sources[i].Path < files.Sources[j].Path })

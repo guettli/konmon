@@ -1,23 +1,6 @@
-// Reports cert-manager Certificates which expire soon (status.notAfter) but
-// should have been renewed. cert-manager renews at status.renewalTime (by
-// default at 2/3 of the lifetime: 30 days before for a 90 day Let's
-// Encrypt certificate), so nothing is reported before that. The message
-// adds the Ready condition, which usually says why the renewal failed.
-//
-// The thresholds are the same in all *-expires-soon checks
-// (expirySeverity): warning once 75% of the lifetime (notBefore to
-// notAfter) has passed and at most 30 days are left, critical once 85% has
-// passed and at most 7 days are left, or when expired. The percentage keeps
-// short-lived credentials which are renewed on time quiet, the days keep a
-// 10-year CA quiet for years. Set them for all these checks at once with
-// --check-param '*-expires-soon.warningPercent=80'.
-import { defineCheck, expirySeverity, parseTime } from "konmon";
-
-// utc formats a time stably: the message must not change from one
-// evaluation to the next.
-function utc(t: Date): string {
-  return t.toISOString().slice(0, 16).replace("T", " ") + " UTC";
-}
+// Documented in certificate-expires-soon.md. The thresholds are the same
+// in all *-expires-soon checks (expirySeverity).
+import { defineCheck, expirySeverity, formatUTC, parseTime } from "konmon";
 
 export default defineCheck({
   name: "certificate-expires-soon",
@@ -31,8 +14,8 @@ export default defineCheck({
     const severity = expirySeverity(parseTime(cert.status?.notBefore), notAfter, ctx.now, ctx.params);
     if (!severity) return [];
     const expired = notAfter.getTime() <= ctx.now.getTime();
-    let message = `certificate ${expired ? "expired" : "expires"} ${utc(notAfter)}`;
-    if (renewal) message += `, renewal was due ${utc(renewal)}`;
+    let message = `certificate ${expired ? "expired" : "expires"} ${formatUTC(notAfter)}`;
+    if (renewal) message += `, renewal was due ${formatUTC(renewal)}`;
     const ready = (cert.status?.conditions ?? []).find((c: any) => c.type === "Ready");
     if (ready && ready.status !== "True") {
       // Like the conditions check: "Ready=False Reason: message", the

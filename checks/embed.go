@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-//go:embed *.ts *.test.yaml tsconfig.json
+//go:embed *.ts *.md *.test.yaml tsconfig.json
 var files embed.FS
 
 // FS returns the check files, their tests and the type definitions.

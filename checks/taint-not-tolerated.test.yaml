@@ -68,3 +68,46 @@ cases:
           spec: {tolerations: [{key: dedicated, operator: Exists, effect: NoSchedule}, {key: gen, operator: Gt, value: "3"}]}
     expect:
       - {key: "dedicated=db:NoExecute"}
+  - name: finished Pods of a Job count, Evicted Pods of a removed workload do not
+    resource: nodes
+    object:
+      metadata: {name: n1}
+      spec: {taints: [{key: batch, effect: NoSchedule}, {key: old, effect: NoSchedule}]}
+    related:
+      - resource: pods
+        object:
+          metadata: {name: nightly-29000000-abcde, namespace: x, ownerReferences: [{kind: Job, name: nightly-29000000, uid: j1, controller: true, apiVersion: batch/v1}]}
+          spec: {tolerations: [{key: batch, operator: Exists, effect: NoSchedule}]}
+          status: {phase: Succeeded}
+      - resource: pods
+        object:
+          metadata: {name: web-5d8f-xyz, namespace: x, ownerReferences: [{kind: ReplicaSet, name: web-5d8f, uid: rs1, controller: true, apiVersion: apps/v1}]}
+          spec: {tolerations: [{key: old, operator: Exists, effect: NoSchedule}]}
+          status: {phase: Failed, reason: Evicted}
+    expect:
+      - {key: "old:NoSchedule"}
+  - name: a CronJob between two runs, without Pods
+    resource: nodes
+    available: [pods]
+    object:
+      metadata: {name: n1}
+      spec: {taints: [{key: batch, effect: NoSchedule}]}
+    related:
+      - resource: cronjobs.batch
+        object:
+          metadata: {name: nightly, namespace: x}
+          spec: {jobTemplate: {spec: {template: {spec: {tolerations: [{key: batch, operator: Exists, effect: NoSchedule}]}}}}}
+    expect: []
+  - name: a suspended CronJob does not count
+    resource: nodes
+    available: [pods]
+    object:
+      metadata: {name: n1}
+      spec: {taints: [{key: batch, effect: NoSchedule}]}
+    related:
+      - resource: cronjobs.batch
+        object:
+          metadata: {name: nightly, namespace: x}
+          spec: {suspend: true, jobTemplate: {spec: {template: {spec: {tolerations: [{key: batch, operator: Exists, effect: NoSchedule}]}}}}}
+    expect:
+      - {key: "batch:NoSchedule"}

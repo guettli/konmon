@@ -1,16 +1,5 @@
-// Reports ConfigMaps with credentials in plain text, found by their format.
-//
-// Formats: private keys (PEM, PGP, base64-encoded PEM such as the
-// client-key-data of a kubeconfig; not certificates), JSON Web Tokens, GitHub, GitLab and Slack tokens, Slack
-// webhooks, AWS access key IDs, Rancher tokens, passwords in URLs and
-// command line flags like --password=... in a config file. Everyone who may
-// read ConfigMaps (a read-only role, a dump, a backup) gets the credential.
-// Move it into a Secret and rotate it. Findings never contain the value.
-//
-// Off by default: it makes konmon store all ConfigMaps in its database,
-// which grows with many or large ConfigMaps (Helm charts, dashboards).
-// Enable it with --enable-check credential-in-configmap. The detection is
-// the same in credential-in-plain-text.ts: change both.
+// Documented in credential-in-configmap.md. The detection is the same in
+// credential-in-plain-text.ts: change both.
 import { defineCheck, Finding, KubeObject } from "konmon";
 
 const credentialWords = new Set(["TOKEN", "PASSWORD", "PASSWD", "PASS", "SECRET", "APIKEY", "PASSPHRASE"]);

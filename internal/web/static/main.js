@@ -61,13 +61,27 @@ async function refreshSummary() {
         `${s.levels[l]} ${l}`,
       ),
     );
+    // The counts stay whole; the rest is cut with … on a narrow screen,
+    // the whole of it in the tooltip then.
+    const rest = el(
+      "span",
+      {
+        class: "summary-rest",
+        onmouseenter: (e) => {
+          const r = e.currentTarget;
+          r.title = r.scrollWidth > r.clientWidth ? r.textContent.replace(/^ · /, "") : "";
+        },
+      },
+      ` · ${s.objects} objects of ${s.types} types`,
+      s.lastSeen ? ` · last evaluation ${ago(s.lastSeen, s.now)}` : "",
+      // The file name only: the header stays short; the path in the tooltip.
+      el("span", { title: `${s.db}\nkonmon ${s.version}` }, ` · ${s.db.split(/[\\/]/).pop()}`),
+    );
     document
       .getElementById("summary")
       .replaceChildren(
         el("span", { class: "badges" }, levels.length ? levels : el("span", {}, "no open findings")),
-        ` · ${s.objects} objects of ${s.types} types`,
-        s.lastSeen ? ` · last evaluation ${ago(s.lastSeen, s.now)}` : "",
-        el("span", { title: s.version }, ` · ${s.db}`),
+        rest,
       );
   } catch (e) {
     document.getElementById("summary").replaceChildren(el("span", { class: "error" }, e.message));
@@ -170,9 +184,12 @@ window.addEventListener("keydown", (e) => {
     menu.focus();
   }
 });
-// Grown to desktop width: no open menu left behind.
+// Grown to desktop width (a phone turned): no open menu left behind, and
+// the filters folded on the phone are open.
 matchMedia("(min-width: 601px)").addEventListener("change", (e) => {
-  if (e.matches) setMenu(false);
+  if (!e.matches) return;
+  setMenu(false);
+  for (const d of document.querySelectorAll("details.filters")) d.open = true;
 });
 
 // Auto-refresh: every 30 s the page is loaded again, keeping the URL (its
@@ -198,7 +215,8 @@ autoRefresh.addEventListener("change", () => {
 function busy() {
   const a = document.activeElement;
   if (a && main().contains(a) && a.matches("input, select, textarea")) return true;
-  return !!main().querySelector("details[open], tr.diff-row, .rules, [data-more]");
+  // The filters (filterBox) are open on a desktop always: not busy.
+  return !!main().querySelector("details[open]:not(.filters), tr.diff-row, .rules, [data-more]");
 }
 
 setInterval(async () => {

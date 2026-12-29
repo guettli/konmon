@@ -44,3 +44,32 @@ cases:
     object: *twopdbs
     related: *pdbs
     expect: []
+  - name: a Pending Pod blocks the drain once it runs
+    resource: pods
+    object:
+      metadata: {name: p, namespace: default, labels: {app: web}}
+      status: {phase: Pending}
+    related: *pdbs
+    expect:
+      - {message: "Pod is selected by 2 PodDisruptionBudgets (a, b): it cannot be evicted"}
+  - name: a finished Pod is evicted without the budget check
+    resource: pods
+    object:
+      metadata: {name: p, namespace: default, labels: {app: web}}
+      status: {phase: Succeeded}
+    related: *pdbs
+    expect: []
+  - name: a failed Pod is evicted without the budget check
+    resource: pods
+    object:
+      metadata: {name: p, namespace: default, labels: {app: web}}
+      status: {phase: Failed}
+    related: *pdbs
+    expect: []
+  - name: a terminating Pod is evicted without the budget check
+    resource: pods
+    object:
+      metadata: {name: p, namespace: default, labels: {app: web}, deletionTimestamp: "2025-12-31T23:00:00Z"}
+      status: {phase: Running}
+    related: *pdbs
+    expect: []

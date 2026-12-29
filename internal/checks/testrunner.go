@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path"
 	"reflect"
 	"slices"
 	"sort"
@@ -180,7 +181,8 @@ type TestResult struct {
 	Err   error
 }
 
-var defaultTestNow = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+// DefaultTestNow is the clock of a test case without now.
+var DefaultTestNow = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
 // Tested reports whether RunTests applies to a test file: its check is not
 // turned off by a flag and, for a test of a core check, not replaced by a
@@ -194,6 +196,79 @@ func (e *Engine) Tested(tf *TestFile, core bool) bool {
 		}
 	}
 	return !core
+}
+
+// Untested lists what the tests of the core checks leave out: a core check
+// without a test file, and parameters which no case sets to a value other
+// than the default (a parameter read
+// under a wrong name or unit would pass). Like a doc, they are required of
+// core checks only. A check turned off by a flag or replaced by a user check
+// is left out. A core test file for a check which does not exist (a typo in
+// check:) is reported too.
+func (e *Engine) Untested(core *Files) []string {
+	defaults := map[string]map[string]any{}
+	for _, d := range e.all {
+		defaults[d.Name] = d.defaults
+	}
+	// The params set by the cases, by check. A value equal to the default
+	// shows nothing.
+	set := map[string]map[string]bool{}
+	paths := map[string]string{}
+	for _, p := range core.TestPaths() {
+		tf := core.Tests[p]
+		if set[tf.Check] == nil {
+			set[tf.Check] = map[string]bool{}
+		}
+		paths[tf.Check] = p
+		for _, tc := range tf.Cases {
+			for name, v := range tc.Params {
+				if !sameJSON(v, defaults[tf.Check][name]) {
+					set[tf.Check][name] = true
+				}
+			}
+		}
+	}
+	var problems []string
+	for _, p := range core.TestPaths() {
+		name := core.Tests[p].Check
+		if !slices.ContainsFunc(e.all, func(d *Definition) bool { return d.Name == name }) {
+			problems = append(problems, fmt.Sprintf("%s: no check named %q", p, name))
+		}
+	}
+	for _, d := range e.all {
+		if !d.Core || e.flagOff[d.Name] {
+			continue
+		}
+		p, ok := paths[d.Name]
+		if !ok {
+			problems = append(problems, fmt.Sprintf("%s: a core check needs test cases: %s",
+				d.Path, strings.TrimSuffix(d.Path, path.Ext(d.Path))+".test.yaml"))
+			continue
+		}
+		var missing []string
+		for name := range d.defaults {
+			if !set[d.Name][name] {
+				missing = append(missing, name)
+			}
+		}
+		if len(missing) > 0 {
+			slices.Sort(missing)
+			what := "parameter " + missing[0] + " to a value other than its default: add a case which shows its effect"
+			if len(missing) > 1 {
+				what = "parameters " + strings.Join(missing, ", ") + " to values other than their defaults: add a case which shows the effect of each"
+			}
+			problems = append(problems, fmt.Sprintf("%s: no case sets the %s", p, what))
+		}
+	}
+	return problems
+}
+
+// sameJSON compares values by their JSON: a number from YAML and one from
+// the check are equal.
+func sameJSON(a, b any) bool {
+	ja, errA := json.Marshal(a)
+	jb, errB := json.Marshal(b)
+	return errA == nil && errB == nil && string(ja) == string(jb)
 }
 
 // RunTests runs the cases of a test file against the check of that name.
@@ -274,7 +349,7 @@ func (e *Engine) runCase(def *Definition, tc *TestCase) error {
 			Reason: h.Reason, Message: h.Message, LastTransitionTime: h.LastTransitionTime,
 		})
 	}
-	now := defaultTestNow
+	now := DefaultTestNow
 	if tc.Now != nil {
 		now = *tc.Now
 	}

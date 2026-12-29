@@ -1,16 +1,6 @@
-// Reports Nodes whose kubelet version is outside the version skew policy
-// of Kubernetes (kubernetes.io/releases/version-skew-policy): newer than
-// an API server, or more than three minor versions older than one (two
-// for kubelets before 1.25). Such a kubelet may still run, but it is not
-// tested: upgrade the Node (or drain and replace it). A kubelet at the
-// limit is reported as info: the next upgrade of the control plane needs
-// it upgraded first.
-//
-// konmon asks the API server for its version with every discovery; during
-// an upgrade of a control plane with several API servers both versions
-// count for 30 minutes, as the policy says (not newer than the oldest, not
-// too far behind the newest). Virtual kubelets (virtual-kubelet, Liqo) are
-// not checked: their version is not one of a kubelet.
+// Documented in node-version-skew.md. The API server versions come from
+// ctx.serverVersions() (refreshed with every discovery; during an upgrade
+// both versions count for 30 minutes).
 import { defineCheck, KubeObject } from "konmon";
 
 type Version = { text: string; major: number; minor: number };

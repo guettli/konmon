@@ -38,6 +38,10 @@ type Client struct {
 	// Logs gives firing alerts about a container the logs annotation (the
 	// container's last log lines). Optional.
 	Logs LogSource
+	// Docs are the annotations of the alerts of a check, by check name:
+	// description (what the check reports) and runbook_url (its page).
+	// Optional.
+	Docs map[string]CheckDoc
 
 	mu sync.Mutex
 	// firing are the alerts of the last Notify, by labelKey.
@@ -48,6 +52,12 @@ type Client struct {
 // none. It is only asked for firing alerts.
 type LogSource interface {
 	Logs(ctx context.Context, f *checks.Finding, now time.Time) (logs string, ok bool)
+}
+
+// CheckDoc is the documentation of a check in its alerts.
+type CheckDoc struct {
+	Description string
+	RunbookURL  string
 }
 
 // LogsAnnotation is the annotation with the container's last log lines.
@@ -193,11 +203,23 @@ func (c *Client) alert(r *store.FindingRow, now, endsAt time.Time) Alert {
 
 	// Details become annotations (for the conditions check: status, reason
 	// and the condition's message). The summary holds the whole line.
-	annotations := make(map[string]string, len(f.Details)+2)
+	annotations := make(map[string]string, len(f.Details)+4)
 	for k, v := range f.Details {
 		annotations[k] = v
 	}
 	annotations["summary"] = strings.TrimSpace(f.Line(now))
+	// A detail of the same name wins: it is about this finding.
+	doc := c.Docs[f.Check]
+	if f.Check == checks.ErrorCheck {
+		// The key is the check which failed: its page helps, what it
+		// reports does not.
+		doc = CheckDoc{RunbookURL: c.Docs[f.Key].RunbookURL}
+	}
+	for k, v := range map[string]string{"description": doc.Description, "runbook_url": doc.RunbookURL} {
+		if _, ok := annotations[k]; !ok && v != "" {
+			annotations[k] = v
+		}
+	}
 	if !f.Since.IsZero() {
 		annotations["since"] = f.Since.UTC().Format(time.RFC3339)
 	}

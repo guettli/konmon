@@ -1,20 +1,11 @@
-// Reports Node taints (NoSchedule, NoExecute) which no Pod tolerates: only
-// Pods which tolerate all taints (CNI, log and monitoring agents) can be
-// scheduled there, usually a leftover of maintenance or of a removed
-// workload. Taints which Kubernetes, Cluster API, cluster autoscalers or
-// agents set by themselves are skipped.
-//
-// Only tolerations of a key count: a wildcard toleration (no key, operator
-// Exists; also one per effect, as many DaemonSets have) tolerates every
-// taint and says nothing about whether this one is still wanted.
-//
-// Off by default: a taint which reserves a Node for a workload that is not
-// running right now is legitimate. Enable it with
-// --enable-check taint-not-tolerated.
+// Documented in taint-not-tolerated.md. Only tolerations of a key count: a
+// wildcard toleration says nothing about whether a taint is still wanted.
+// A finished Pod counts only if a Job controls it: Evicted Pods of a removed
+// workload stay until PodGC and would hide the leftover taint.
 //
 // Ported from Popeye (github.com/derailed/popeye, Apache-2.0),
 // internal/lint/node.go (code 700).
-import { defineCheck, Finding, type Context } from "konmon";
+import { defineCheck, Finding, podSpec, type Context } from "konmon";
 
 const system = [
   /^node\.kubernetes\.io\//,
@@ -37,13 +28,22 @@ function keyedTolerations(ctx: Context<unknown>): Map<string, any[]> {
   const resources = ctx.resources();
   if (cache?.at !== at || cache.resources !== resources) {
     const byKey = new Map<string, any[]>();
-    for (const p of ctx.list("pods")) {
-      for (const t of p.spec?.tolerations ?? []) {
+    const add = (spec: any) => {
+      for (const t of spec?.tolerations ?? []) {
         if (!t.key) continue;
         const list = byKey.get(t.key) ?? [];
         list.push(t);
         byKey.set(t.key, list);
       }
+    };
+    for (const p of ctx.list("pods")) {
+      const finished = p.status?.phase === "Succeeded" || p.status?.phase === "Failed";
+      if (finished && !(p.metadata.ownerReferences ?? []).some((r) => r.controller && r.kind === "Job")) continue;
+      add(p.spec);
+    }
+    // Between two runs a CronJob may have no Pods (ttlSecondsAfterFinished).
+    if (ctx.has("cronjobs.batch")) {
+      for (const cj of ctx.list("cronjobs.batch")) if (!cj.spec?.suspend) add(podSpec(cj, "cronjobs"));
     }
     cache = { at, resources, byKey };
   }
@@ -69,7 +69,7 @@ export default defineCheck({
   severity: "info",
   enabled: false,
   match: { resources: ["nodes"] },
-  reads: ["pods"],
+  reads: ["pods", "cronjobs.batch"],
   check(node, ctx) {
     const taints = (node.spec?.taints ?? []).filter(
       (t: any) => t.key && t.effect !== "PreferNoSchedule" && !system.some((r) => r.test(t.key)),

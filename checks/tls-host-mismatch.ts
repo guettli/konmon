@@ -1,31 +1,6 @@
-// Reports hosts of an Ingress, a Gateway listener or a Traefik IngressRoute
-// which the certificate in their TLS Secret does not cover: the server
-// falls back to another (its default) certificate, which clients usually
-// reject. Typical: a host was added to the Ingress, but not to the
-// certificate (a hand-made Secret, a cert-manager Certificate with its own
-// dnsNames), or two Ingresses share a Secret.
-//
-// Only the subjectAltName DNS names count (clients ignore the common name);
-// "*.example.com" covers "a.example.com", not "a.b.example.com" nor
-// "example.com". The certificate is the first one in tls.crt, the one
-// servers send. A TLS entry without hosts or Secret (the default
-// certificate of the controller) is not checked.
-//
-// Gateway: a listener picks among its certificateRefs by SNI, so one of
-// them must cover its hostname; a Secret in another namespace counts only
-// with a ReferenceGrant. Passthrough listeners and listeners without a
-// hostname are not checked.
-//
-// Traefik: the hosts are the Host(`...`) and HostHeader rules of the routes
-// (not negated ones, not HostRegexp, not IP addresses). Traefik picks any
-// certificate of its TLS store by SNI, so a host is fine when the Secret of
-// any IngressRoute or the default certificate of the TLSStore "default"
-// covers it. One which gets its certificate from a certResolver (ACME) is
-// not checked.
-//
-// konmon reads the certificates of Secrets every --credentials-interval;
-// with the default (10m) a finding fires after 30 minutes, so a
-// certificate which cert-manager reissues for a new host is not reported.
+// Documented in tls-host-mismatch.md. forSeconds is 30 minutes so that a
+// certificate which cert-manager reissues for a new host (read every
+// --credentials-interval, 10m by default) is not reported.
 import { defineCheck, Context, Credential, Finding, KubeObject } from "konmon";
 
 type Ref = { namespace: string; name: string };

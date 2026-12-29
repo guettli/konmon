@@ -1,8 +1,5 @@
-// Reports StorageClasses marked as default when there is more than one:
-// which one a new claim gets is surprising.
-//
-// Ported from k8sgpt (github.com/k8sgpt-ai/k8sgpt, Apache-2.0),
-// pkg/analyzer/storage.go.
+// Documented in storageclass-multiple-default.md. Ported from k8sgpt
+// (github.com/k8sgpt-ai/k8sgpt, Apache-2.0), pkg/analyzer/storage.go.
 import { defineCheck } from "konmon";
 
 const isDefault = (sc: any) => sc.metadata?.annotations?.["storageclass.kubernetes.io/is-default-class"] === "true";

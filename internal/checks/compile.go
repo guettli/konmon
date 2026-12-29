@@ -15,6 +15,8 @@ type Source struct {
 	// Path is used for error messages and decides the loader: .ts or .js.
 	Path string
 	Code string
+	// Doc is NAME.md next to the check file, empty if there is none.
+	Doc string
 }
 
 const globalName = "__konmonCheck"
@@ -80,7 +82,18 @@ export function parseQuantity(v) {
   const n = Number(m[1]);
   if (!m[2]) return n;
   if (binarySuffix[m[2]]) return n * binarySuffix[m[2]];
-  return n * Math.pow(10, decimalSuffix[m[2]]);
+  // The power of ten applied to the digits: Number("100e-6") is 0.0001,
+  // while 100 * 1e-6 is 0.00009999999999999999 and reads badly in a message.
+  return Number(m[1] + "e" + decimalSuffix[m[2]]);
+}
+const byteUnits = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
+export function formatBytes(n) {
+  let i = 0;
+  while (n >= 1024 && i < byteUnits.length - 1) { n /= 1024; i++; }
+  return (i === 0 ? String(Math.round(n)) : n.toFixed(1)) + " " + byteUnits[i];
+}
+export function formatUTC(t) {
+  return t.toISOString().slice(0, 16).replace("T", " ") + " UTC";
 }
 function containerRequest(c, r) {
   const res = (c && c.resources) || {};
@@ -187,6 +200,24 @@ export function relevantCertificate(certs, now) {
   const alive = heads.filter((c) => c.notAfter.getTime() > now.getTime());
   if (alive.length === 0) return longestLiving(heads, now);
   return alive.reduce((a, b) => (b.notAfter.getTime() < a.notAfter.getTime() ? b : a));
+}
+const workloadOwners = { pods: ["ReplicaSet", "StatefulSet", "DaemonSet", "Job"], replicasets: ["Deployment"], jobs: ["CronJob"] };
+export function checkedViaWorkload(obj, resource) {
+  const kinds = workloadOwners[resource] || [];
+  return ((obj.metadata || {}).ownerReferences || []).some((r) => r.controller && kinds.includes(r.kind));
+}
+export function limitRangeDefaults(limitRange) {
+  const requests = {}, limits = {};
+  // A later item of type Container overwrites an earlier one, like in
+  // LimitRanger. The API server fills in default from max and
+  // defaultRequest from default, then min, when it stores the LimitRange.
+  for (const l of ((limitRange || {}).spec || {}).limits || []) {
+    if (l.type !== "Container") continue;
+    const def = Object.assign({}, l.max || {}, l.default || {});
+    Object.assign(limits, def);
+    Object.assign(requests, l.min || {}, def, l.defaultRequest || {});
+  }
+  return { requests, limits };
 }
 export function podLabels(obj, resource) {
   if (resource === "pods") return (obj.metadata && obj.metadata.labels) || {};

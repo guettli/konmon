@@ -137,138 +137,141 @@ async function viewFindings(params) {
           ),
       },
     ];
-    const controls = el(
-      "div",
-      { class: "controls" },
+    const controls = filterBox(
       el(
-        "label",
-        {},
-        "Show",
-        select(
-          "since",
-          showValue,
-          [
-            ["", "open now"],
-            ["24h", "open or resolved in 24h"],
-            ["168h", "… in 7 days"],
-            ["720h", "… in 30 days"],
-            ["at", "open at a time…"],
-          ],
-          (v) =>
-            refetch(
-              v === "at" ? { since: null, at: new Date(Date.now() - 3600000).toISOString() } : { since: v, at: null },
-            ),
+        "div",
+        { class: "controls" },
+        el(
+          "label",
+          {},
+          "Show",
+          select(
+            "since",
+            showValue,
+            [
+              ["", "open now"],
+              ["24h", "open or resolved in 24h"],
+              ["168h", "… in 7 days"],
+              ["720h", "… in 30 days"],
+              ["at", "open at a time…"],
+            ],
+            (v) =>
+              refetch(
+                v === "at" ? { since: null, at: new Date(Date.now() - 3600000).toISOString() } : { since: v, at: null },
+              ),
+          ),
         ),
-      ),
-      at
-        ? el(
-            "form",
-            {
-              class: "inline",
-              onsubmit: (e) => {
-                e.preventDefault();
-                const v = e.target.elements.at.value;
-                if (v) refetch({ at: new Date(v).toISOString() });
+        at
+          ? el(
+              "form",
+              {
+                class: "inline",
+                onsubmit: (e) => {
+                  e.preventDefault();
+                  const v = e.target.elements.at.value;
+                  if (v) refetch({ at: new Date(v).toISOString() });
+                },
               },
-            },
-            el("input", {
-              type: "datetime-local",
-              name: "at",
-              value: localInput(data.at),
-              title: "Local time",
-              max: localInput(data.now),
-            }),
-            el("button", { type: "submit" }, "Show"),
-          )
-        : null,
-      el(
-        "label",
-        {},
-        "Level",
-        select(
-          "level",
-          minLevel,
-          [
-            ["all", "all"],
-            ["WARN", "WARN, GUESS and above"],
-            ["CRIT", "CRIT and UNKNOWN"],
-          ],
-          (v) => update({ level: v === "WARN" ? null : v }),
+              el("input", {
+                type: "datetime-local",
+                name: "at",
+                value: localInput(data.at),
+                title: "Local time",
+                max: localInput(data.now),
+              }),
+              el("button", { type: "submit" }, "Show"),
+            )
+          : null,
+        el(
+          "label",
+          {},
+          "Level",
+          select(
+            "level",
+            minLevel,
+            [
+              ["all", "all"],
+              ["WARN", "WARN, GUESS and above"],
+              ["CRIT", "CRIT and UNKNOWN"],
+            ],
+            (v) => update({ level: v === "WARN" ? null : v }),
+          ),
         ),
-      ),
-      el(
-        "label",
-        {},
-        "Check",
-        select(
-          "check",
-          check,
-          facetOptions(shownLevels, (f) => f.check, "all"),
-          (v) => update({ check: v }),
+        el(
+          "label",
+          {},
+          "Check",
+          select(
+            "check",
+            check,
+            facetOptions(shownLevels, (f) => f.check, "all"),
+            (v) => update({ check: v }),
+          ),
         ),
-      ),
-      el(
-        "label",
-        {},
-        "Namespace",
-        select(
-          "namespace",
-          ns,
-          facetOptions(shownLevels, (f) => f.namespace, "all"),
-          (v) => update({ namespace: v }),
+        el(
+          "label",
+          {},
+          "Namespace",
+          select(
+            "namespace",
+            ns,
+            facetOptions(shownLevels, (f) => f.namespace, "all"),
+            (v) => update({ namespace: v }),
+          ),
         ),
-      ),
-      el(
-        "label",
-        {},
-        "Resource",
-        select(
-          "resource",
-          res,
-          facetOptions(shownLevels, (f) => f.resource, "all"),
-          (v) => update({ resource: v }),
+        el(
+          "label",
+          {},
+          "Resource",
+          select(
+            "resource",
+            res,
+            facetOptions(shownLevels, (f) => f.resource, "all"),
+            (v) => update({ resource: v }),
+          ),
         ),
-      ),
-      searchBox(q, "Search findings", (v) => update({ q: v })),
-      all.some((f) => f.ignored)
-        ? el(
-            "label",
-            {},
-            el("input", {
-              type: "checkbox",
-              checked: showIgnored,
-              onchange: (e) => update({ ignored: e.target.checked }),
-            }),
-            "ignored",
-          )
-        : null,
-      el(
-        "label",
-        { title: "One row per check, with the number of findings per level" },
-        el("input", {
-          type: "checkbox",
-          checked: byCheck,
-          onchange: (e) => update({ group: e.target.checked ? "check" : null }),
-        }),
-        "by check",
-      ),
-      el(
-        "label",
-        { title: "Only findings first seen recently: what is new" },
-        "First seen",
-        select(
-          "new",
-          p.get("new") || "",
-          [
-            ["", "any time"],
-            ["1h", "in the last hour"],
-            ["24h", "in the last day"],
-            ["168h", "in the last 7 days"],
-          ],
-          (v) => update({ new: v }),
+        searchBox(q, "Search findings", (v) => update({ q: v })),
+        all.some((f) => f.ignored)
+          ? el(
+              "label",
+              {},
+              el("input", {
+                type: "checkbox",
+                checked: showIgnored,
+                onchange: (e) => update({ ignored: e.target.checked }),
+              }),
+              "ignored",
+            )
+          : null,
+        el(
+          "label",
+          { title: "One row per check, with the number of findings per level" },
+          el("input", {
+            type: "checkbox",
+            checked: byCheck,
+            onchange: (e) => update({ group: e.target.checked ? "check" : null }),
+          }),
+          "by check",
         ),
+        el(
+          "label",
+          { title: "Only findings first seen recently: what is new" },
+          "First seen",
+          select(
+            "new",
+            p.get("new") || "",
+            [
+              ["", "any time"],
+              ["1h", "in the last hour"],
+              ["24h", "in the last day"],
+              ["168h", "in the last 7 days"],
+            ],
+            (v) => update({ new: v }),
+          ),
+        ),
+        el("button", { onclick: () => route() }, "Reload"),
       ),
-      el("button", { onclick: () => route() }, "Reload"),
+      activeFilters(p),
     );
     const counts = LEVELS.map((l) => [l, rows.filter((f) => f.level === l).length]).filter(([, n]) => n > 0);
     show(
@@ -296,7 +299,7 @@ async function viewFindings(params) {
       ),
       byCheck
         ? checkSummary(rows, (check) => update({ check, group: null }))
-        : renderTable(columns, rows, p, (key, dir) => update({ sort: key, dir })),
+        : renderTable(columns, rows, p, (key, dir) => update({ sort: key, dir }), { cards: true }),
     );
   };
   if (token !== routing) return;

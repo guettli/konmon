@@ -1,22 +1,5 @@
-// Reports containers with a CPU limit: the kernel throttles them (CFS quota)
-// as soon as they use the limit within a scheduling period, even while the
-// node has idle CPU. That shows up as latency spikes and slow starts, not as
-// an error. Without a limit a container can use idle CPU and is still held to
-// its share under contention by its CPU request. Drop the limit and set a
-// request.
-//
-// A limit of 0 is no limit (no CFS quota) and is not reported.
-//
-// Param allowGuaranteed: skip containers whose CPU request equals the limit
-// (Guaranteed QoS on purpose, e.g. for the static CPU manager). A missing
-// request counts as equal: Kubernetes then sets request = limit.
-//
-// Pods of workloads are skipped (reported via the workload), so a default CPU
-// limit from a LimitRange, applied to the Pods only, is not seen here.
-//
-// Long-running containers only: regular containers and native sidecars (init
-// containers with restartPolicy Always).
-import { defineCheck, podSpec, Finding, KubeObject } from "konmon";
+// Documented in container-cpu-limit.md.
+import { defineCheck, checkedViaWorkload, limitRangeDefaults, podSpec, Finding, KubeObject } from "konmon";
 
 const quantity = /^([+-]?(?:\d+\.?\d*|\.\d+))(?:(Ki|Mi|Gi|Ti|Pi|Ei|n|u|m|k|M|G|T|P|E)|([eE][+-]?\d+))?$/;
 
@@ -37,15 +20,20 @@ function cores(v: unknown): number | undefined {
   return Number(`${m[1]}e${decimal[suffix]}`);
 }
 
-// Pods of a workload, ReplicaSets of a Deployment and Jobs of a CronJob
-// are reported via the workload.
-function reportedViaOwner(obj: KubeObject, resource: string): boolean {
-  const kinds: Record<string, string[]> = {
-    pods: ["ReplicaSet", "StatefulSet", "DaemonSet", "Job"],
-    replicasets: ["Deployment"],
-    jobs: ["CronJob"],
-  };
-  return (obj.metadata.ownerReferences ?? []).some((r) => r.controller && (kinds[resource] ?? []).includes(r.kind));
+// A LimitRange which gives containers without a CPU limit one. Reported
+// once, at the LimitRange, not at every workload of the namespace.
+// allowGuaranteed does not apply: a container with an own CPU request gets
+// the default limit, not a limit equal to its request.
+function limitRange(lr: KubeObject): Finding[] {
+  const limit = limitRangeDefaults(lr).limits.cpu;
+  if ((cores(limit) ?? 0) <= 0) return [];
+  return [
+    {
+      key: "cpu",
+      message: `LimitRange gives containers without a CPU limit one (${limit}): they are throttled even while the node has idle CPU; drop default.cpu and max.cpu`,
+      details: { limit: String(limit) },
+    },
+  ];
 }
 
 export default defineCheck({
@@ -60,14 +48,15 @@ export default defineCheck({
       "replicasets.apps",
       "jobs.batch",
       "cronjobs.batch",
+      "limitranges",
     ],
   },
   params: {
-    // Skip containers whose CPU request equals the CPU limit.
     allowGuaranteed: false,
   },
   check(obj, ctx) {
-    if (reportedViaOwner(obj, ctx.resource.resource)) return [];
+    if (ctx.resource.resource === "limitranges") return limitRange(obj);
+    if (checkedViaWorkload(obj, ctx.resource.resource)) return [];
     const spec = podSpec(obj, ctx.resource.resource);
     const containers = [
       ...(spec?.containers ?? []),

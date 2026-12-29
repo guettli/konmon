@@ -70,10 +70,13 @@ jobs:
 
       - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
         with:
-          install_args: node
+          install_args: node typos
 
       - name: Type-check and formatting (mise run typescript)
         run: mise run typescript
+
+      - name: Check docs (mise run markdown)
+        run: mise run markdown
 
   lint:
     runs-on: ubuntu-latest
@@ -131,7 +134,8 @@ jobs:
 
   e2e:
     # deploy/ on a kind cluster with the image of this commit: konmon check
-    # and the running konmon must report a broken Deployment.
+    # and the running konmon must report a broken Deployment, and an
+    # expiring private CA must reach Alertmanager.
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

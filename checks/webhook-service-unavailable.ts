@@ -1,8 +1,5 @@
-// Reports admission webhooks whose Service does not exist or has no ready
-// endpoints. With failurePolicy Fail (the default) the API server rejects
-// every request the webhook matches: that is critical.
-//
-// Ported from k8sgpt (github.com/k8sgpt-ai/k8sgpt, Apache-2.0),
+// Documented in webhook-service-unavailable.md. Ported from k8sgpt
+// (github.com/k8sgpt-ai/k8sgpt, Apache-2.0),
 // pkg/analyzer/mutating_webhook.go and validating_webhook.go, using
 // EndpointSlices instead of Pod phases.
 import { defineCheck, Finding } from "konmon";

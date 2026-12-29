@@ -2,7 +2,7 @@ check: ca-bundle-expires-soon
 cases:
   - name: webhook CA expires in 9 days
     resource: validatingwebhookconfigurations.admissionregistration.k8s.io
-    object:
+    object: &webhooks
       kind: ValidatingWebhookConfiguration
       metadata: {name: policy}
       webhooks:
@@ -94,3 +94,24 @@ cases:
       metadata: {name: v1.example.com}
       spec: {caBundle: aGVsbG8=}
     expect: []
+  - name: "params: with criticalDays 10 and criticalPercent 97, 9 days left at 97.5% is critical"
+    resource: validatingwebhookconfigurations.admissionregistration.k8s.io
+    params: {criticalDays: 10, criticalPercent: 97}
+    object: *webhooks
+    expect:
+      - {key: validate.example.com, severity: critical}
+  - name: "params: with criticalPercent 98, 97.5% of the lifetime stays a warning"
+    resource: validatingwebhookconfigurations.admissionregistration.k8s.io
+    params: {criticalDays: 10, criticalPercent: 98}
+    object: *webhooks
+    expect:
+      - {key: validate.example.com, severity: warning}
+  - name: "params: with warningDays 365 and warningPercent 0, a CA issued today is a warning"
+    resource: validatingwebhookconfigurations.admissionregistration.k8s.io
+    params: {warningDays: 365, warningPercent: 0}
+    object: *webhooks
+    expect:
+      - {key: validate.example.com, severity: warning}
+      - key: fine.example.com
+        message: "CA bundle of webhook fine.example.com expires 2027-01-01 00:00 UTC: CN=ca-2027-01-01"
+        severity: warning

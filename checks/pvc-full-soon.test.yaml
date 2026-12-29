@@ -24,7 +24,7 @@ cases:
     resource: persistentvolumeclaims
     object:
       metadata: {name: data, namespace: default}
-    volumeStats:
+    volumeStats: &in30days
       - {usedBytes: 70, availableBytes: 30, growthBytesPerDay: 1, growthSince: "2025-12-29T00:00:00Z", fullAt: "2026-01-31T00:00:00Z"}
     expect: []
   - name: not growing
@@ -62,3 +62,20 @@ cases:
     volumeStats:
       - {usedBytes: 9, availableBytes: 1, growthBytesPerDay: 1, growthSince: "2025-12-20T00:00:00Z", fullAt: "2025-12-31T00:00:00Z"}
     expect: []
+  - name: "params: with warningDays 30, full in 30 days is a warning"
+    resource: persistentvolumeclaims
+    params: {warningDays: 30}
+    object:
+      metadata: {name: data, namespace: default}
+    volumeStats: *in30days
+    expect:
+      - message: "volume will be full around 2026-01-31 at the growth of the last days"
+        severity: warning
+  - name: "params: with criticalDays 30, full in 30 days is critical"
+    resource: persistentvolumeclaims
+    params: {warningDays: 30, criticalDays: 30}
+    object:
+      metadata: {name: data, namespace: default}
+    volumeStats: *in30days
+    expect:
+      - {severity: critical}
