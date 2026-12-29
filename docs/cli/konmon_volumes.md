@@ -40,7 +40,7 @@ konmon volumes [flags]
 
 ```
       --context string                      Kubeconfig context to use. Default: current context.
-  -h, --help                                help for volumes
+  -h, --help[=true|false]                   help for volumes
       --kubeconfig string                   Path of the kubeconfig file. Default: $KUBECONFIG or ~/.kube/config, or the in-cluster config.
       --min-free string                     Only show volumes and node disks with less free space or inodes than this percentage (e.g. 20%), and exit with 1 if there is one. The total still covers all volumes.
   -n, --namespace strings                   Only show volumes of PersistentVolumeClaims in these namespaces. Comma-separated, glob patterns allowed.

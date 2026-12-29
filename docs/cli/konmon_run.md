@@ -23,7 +23,7 @@ konmon run [flags]
       --alert-log-bytes int                  Maximum size of the 'logs' annotation; longer logs are cut at the front. (default 4096)
       --alert-log-lines int                  Last log lines of the container in the 'logs' annotation of a firing alert about a Pod container (of the previous instance if it restarted). Needs get on pods/log. 0 disables it. (default 40)
       --alertmanager-url strings             Alertmanager base URL, e.g. http://alertmanager:9093. Can be given multiple times.
-      --alertmanager-watchdog                Send an always-firing KonmonWatchdog alert, for a dead man's switch.
+      --alertmanager-watchdog[=true|false]   Send an always-firing KonmonWatchdog alert, for a dead man's switch.
       --check-param stringArray              Override a check parameter: check.param=value, e.g. pod-container-restarts.restarts=10. The check may be a glob pattern: it sets the param on every matching check which has it, e.g. '*-expires-soon.warningDays=21'. Can be given multiple times.
       --check-timeout duration               Time limit for one call of a check function. (default 1s)
       --checks stringArray                   Directory with own checks (*.ts, *.js). A check with the name of a core check replaces it. Can be given multiple times.
@@ -41,7 +41,7 @@ konmon run [flags]
       --exclude-namespace strings            Namespaces to ignore (not stored, not checked). Comma-separated, glob patterns allowed.
       --exclude-resource strings             Resource types not to check or store, as resource.group (core: resource). Comma-separated, glob patterns allowed. A check can still read them if it lists them in reads. Of Secrets and the tokens of Rancher, only the metadata is read, and only for a check which names them. (default [leases.coordination.k8s.io,endpointslices.discovery.k8s.io,events.events.k8s.io])
       --for duration                         How long a finding must be open before it fires. (default 2m0s)
-  -h, --help                                 help for run
+  -h, --help[=true|false]                    help for run
       --history-window duration              How much condition history checks which use ctx.history can see. (default 24h0m0s)
       --ignore-finding-regex stringArray     Drop findings matching this regex (Go syntax). Matched against: 'check resource namespace/name message'. Can be given multiple times.
       --kubeconfig string                    Path of the kubeconfig file. Default: $KUBECONFIG or ~/.kube/config, or the in-cluster config.
@@ -50,15 +50,15 @@ konmon run [flags]
       --no-revisions-for strings             Resource types (resource.group, globs allowed) to store without revisions.
       --resend-resolved duration             How long resolved alerts are re-sent to Alertmanager. (default 15m0s)
       --retention duration                   How long to keep history (revisions, condition changes, resolved findings, deleted objects, Node reboots). 0 keeps everything. (default 720h0m0s)
-      --revisions                            Store a compressed copy of every changed object, not only the latest version. (default true)
+      --revisions[=true|false]               Store a compressed copy of every changed object, not only the latest version. (default true)
       --secrets-age-recipient stringArray    Store the data of Secrets, encrypted with age to this post-quantum public key (age1pq1..., from age-keygen -pq; repeatable): once per change, read when the watch sees a new version. konmon run cannot decrypt it; konmon web shows it with the identity. Not of Helm release and service account token Secrets. Needs get on secrets.
       --secrets-age-recipients-file string   Like --secrets-age-recipient: a file with one post-quantum public key (age1pq1...) per line.
-      --store-crash-logs                     Store the last log lines of container instances which failed (non-zero exit code, OOMKilled), read once when konmon sees them end: they outlive the next restart and the Pod. The web UI shows them on the Pod page. Logs can contain secrets: they are then in the database. Needs get on pods/log.
+      --store-crash-logs[=true|false]        Store the last log lines of container instances which failed (non-zero exit code, OOMKilled), read once when konmon sees them end: they outlive the next restart and the Pod. The web UI shows them on the Pod page. Logs can contain secrets: they are then in the database. Needs get on pods/log.
       --usage-interval duration              Time between two samples of container CPU and memory use from the metrics API (metrics-server), kept as hourly buckets for 'konmon suggest-requests', and the latest for checks which use container-usage (container-memory-near-limit). 0 disables it; then disable those checks too. (default 1m0s)
       --volume-stats-interval duration       Time between two reads of the volume usage from the kubelets (summary API via the API server, needs get on nodes/proxy), for checks which use volume-stats (pvc-almost-full). 0 disables it; then disable those checks too. (default 1m0s)
       --volume-stats-node-selector string    Label selector of the Nodes whose kubelets are asked for volume usage. The default skips virtual kubelets. (default "liqo.io/type!=virtual-node,type!=virtual-kubelet")
       --web-listen string                    Serve the web UI (like konmon web) on this loopback address, e.g. 127.0.0.1:8090: in a Pod reachable with kubectl port-forward only. Empty disables it.
-      --web-logs                             The web UI of --web-listen also shows the logs of Pods, read with the permissions of konmon (get on pods/log): whoever can port-forward to konmon can read the logs of all Pods.
+      --web-logs[=true|false]                The web UI of --web-listen also shows the logs of Pods, read with the permissions of konmon (get on pods/log): whoever can port-forward to konmon can read the logs of all Pods.
 ```
 
 ### Options inherited from parent commands

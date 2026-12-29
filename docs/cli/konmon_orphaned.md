@@ -47,8 +47,8 @@ konmon orphaned [flags]
       --context string                     Kubeconfig context to use. Default: current context.
       --exclude-namespace strings          Namespaces to ignore (not stored, not checked). Comma-separated, glob patterns allowed.
       --exclude-resource strings           Resource types not to check or store, as resource.group (core: resource). Comma-separated, glob patterns allowed. A check can still read them if it lists them in reads. Of Secrets and the tokens of Rancher, only the metadata is read, and only for a check which names them. (default [leases.coordination.k8s.io,endpointslices.discovery.k8s.io,events.events.k8s.io])
-      --group                              Show findings which a check groups (e.g. the objects of one Helm release) as one line; --group=false shows each. -o wide and -o json are never grouped. (default true)
-  -h, --help                               help for orphaned
+      --group[=true|false]                 Show findings which a check groups (e.g. the objects of one Helm release) as one line; --group=false shows each. -o wide and -o json are never grouped. (default true)
+  -h, --help[=true|false]                  help for orphaned
       --history-window duration            How much condition history checks can see. (default 24h0m0s)
       --ignore-finding-regex stringArray   Drop findings matching this regex (Go syntax). Matched against: 'check resource namespace/name message'. Can be given multiple times.
       --ignore-older-than string           Hide findings whose problem started before this: a duration (24h: unchanged for a day) or an RFC3339 timestamp. Combine with --ignore-younger-than for a time window.
@@ -59,10 +59,10 @@ konmon orphaned [flags]
       --name string                        Text for the summary line, to tell several terminals apart.
   -n, --namespace strings                  Only show findings of objects in these namespaces (cluster-scoped objects are left out; failing checks are always shown). Comma-separated, glob patterns allowed. A type which may not be listed in all namespaces (RBAC) is listed in each of them, if there is no glob pattern.
   -o, --output string                      Output format: text, wide (text with resource.group, as in ignore rules) or json. (default "text")
-      --repeat                             Repeat forever (until Ctrl-C).
+      --repeat[=true|false]                Repeat forever (until Ctrl-C).
       --retry-count int                    Network errors before the first successful run: retry this often, a second apart. Later runs of --repeat and --while retry forever. 0: retry forever. (default 5)
       --timeout duration                   Give up after this time, exit code 3. 0: no limit.
-      --use-db                             Read condition history, the reboots of Nodes and the usage history for checks from --db.
+      --use-db[=true|false]                Read condition history, the reboots of Nodes and the usage history for checks from --db.
       --while string                       Repeat while a warning or critical finding matches this regular expression, then exit 0. It is matched against the line as shown (with -o wide: resource.group). Only matching findings are shown. '.' waits until there are no warning or critical findings.
 ```
 

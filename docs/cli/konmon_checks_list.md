@@ -9,8 +9,8 @@ konmon checks list [flags]
 ### Options
 
 ```
-      --all    Also list the checks which are disabled or off by default, with a STATE column.
-  -h, --help   help for list
+      --all[=true|false]    Also list the checks which are disabled or off by default, with a STATE column.
+  -h, --help[=true|false]   help for list
 ```
 
 ### Options inherited from parent commands

@@ -43,7 +43,7 @@ konmon triage [CHECK...] [flags]
 ### Options
 
 ```
-      --baseline                           Do not ask: write one narrow ignore rule per open finding, so only new problems are reported. Like the baseline of a linter.
+      --baseline[=true|false]              Do not ask: write one narrow ignore rule per open finding, so only new problems are reported. Like the baseline of a linter.
       --baseline-until string              Expiry of the --baseline rules: YYYY-MM-DD or a number of days (90d), so the findings come back for a real triage. Empty: never. (default "90d")
       --check-param stringArray            Override a check parameter: check.param=value, e.g. pod-container-restarts.restarts=10. The check may be a glob pattern: it sets the param on every matching check which has it, e.g. '*-expires-soon.warningDays=21'. Can be given multiple times.
       --check-timeout duration             Time limit for one call of a check function. (default 1s)
@@ -54,8 +54,8 @@ konmon triage [CHECK...] [flags]
       --enable-check strings               Checks to enable which are off by default, by name. Comma-separated, glob patterns allowed. 'konmon checks list --all' shows them.
       --exclude-namespace strings          Namespaces to ignore (not stored, not checked). Comma-separated, glob patterns allowed.
       --exclude-resource strings           Resource types not to check or store, as resource.group (core: resource). Comma-separated, glob patterns allowed. A check can still read them if it lists them in reads. Of Secrets and the tokens of Rancher, only the metadata is read, and only for a check which names them. (default [leases.coordination.k8s.io,endpointslices.discovery.k8s.io,events.events.k8s.io])
-      --from-db                            Take the open findings from the database of 'konmon run' (--db) instead of listing the cluster.
-  -h, --help                               help for triage
+      --from-db[=true|false]               Take the open findings from the database of 'konmon run' (--db) instead of listing the cluster.
+  -h, --help[=true|false]                  help for triage
       --history-window duration            How much condition history checks can see. (default 24h0m0s)
       --ignore-finding-regex stringArray   Drop findings matching this regex (Go syntax). Matched against: 'check resource namespace/name message'. Can be given multiple times.
       --ignore-older-than string           Hide findings whose problem started before this: a duration (24h: unchanged for a day) or an RFC3339 timestamp. Combine with --ignore-younger-than for a time window.
@@ -64,7 +64,7 @@ konmon triage [CHECK...] [flags]
       --min-severity string                Only show findings of this severity or higher: crit (critical), warn (warning) or info (best practice, never alerts). Findings of a check named as an argument and failing checks are always shown. (default "warning")
   -n, --namespace strings                  Only show findings of objects in these namespaces (cluster-scoped objects are left out; failing checks are always shown). Comma-separated, glob patterns allowed. A type which may not be listed in all namespaces (RBAC) is listed in each of them, if there is no glob pattern.
       --snooze-for string                  How long s snoozes: a number of days (7d) or YYYY-MM-DD. (default "7d")
-      --use-db                             Read condition history, the reboots of Nodes and the usage history for checks from --db.
+      --use-db[=true|false]                Read condition history, the reboots of Nodes and the usage history for checks from --db.
 ```
 
 ### Options inherited from parent commands

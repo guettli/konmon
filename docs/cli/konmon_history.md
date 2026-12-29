@@ -19,9 +19,9 @@ konmon history RESOURCE/NAME [flags]
 ### Options
 
 ```
-  -h, --help               help for history
-  -n, --namespace string   Namespace of the object. Default: all namespaces.
-      --since string       Only show changes after this time: a duration ago (24h) or an RFC3339 timestamp. Default: everything.
+  -h, --help[=true|false]   help for history
+  -n, --namespace string    Namespace of the object. Default: all namespaces.
+      --since string        Only show changes after this time: a duration ago (24h) or an RFC3339 timestamp. Default: everything.
 ```
 
 ### Options inherited from parent commands

@@ -13,8 +13,8 @@ Every false positive which is fixed in konmon itself is fixed for everybody.
 ### Options
 
 ```
-  -h, --help   help for report
-      --open   Open the link in the browser.
+  -h, --help[=true|false]   help for report
+      --open[=true|false]   Open the link in the browser.
 ```
 
 ### Options inherited from parent commands

@@ -16,21 +16,21 @@ konmon report false-positive [flags]
 ### Options
 
 ```
-      --check string       Name of the check, e.g. conditions.
-      --condition string   Condition type, e.g. Stalled.
-  -h, --help               help for false-positive
-      --reason string      Reason of the condition.
-      --resource string    Resource type: resource.group, e.g. widgets.example.com.
-      --rule string        The config which fixes it (YAML).
-      --status string      Status of the condition, e.g. True.
+      --check string        Name of the check, e.g. conditions.
+      --condition string    Condition type, e.g. Stalled.
+  -h, --help[=true|false]   help for false-positive
+      --reason string       Reason of the condition.
+      --resource string     Resource type: resource.group, e.g. widgets.example.com.
+      --rule string         The config which fixes it (YAML).
+      --status string       Status of the condition, e.g. True.
 ```
 
 ### Options inherited from parent commands
 
 ```
-      --db string          Path of the SQLite database. (default "konmon.db")
-      --log-level string   Log level: debug, info, warn, error. (default "info")
-      --open               Open the link in the browser.
+      --db string           Path of the SQLite database. (default "konmon.db")
+      --log-level string    Log level: debug, info, warn, error. (default "info")
+      --open[=true|false]   Open the link in the browser.
 ```
 
 ### SEE ALSO
