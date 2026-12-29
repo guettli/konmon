@@ -16,7 +16,9 @@ A CPU limit becomes a CFS quota: once a container has used its limit within a sc
 
 A limit of `0` is no limit (no CFS quota) and is not reported. Only long-running containers are checked: regular containers and native sidecars (init containers with `restartPolicy: Always`).
 
-Pods of a workload are reported via the workload (Deployment, StatefulSet, DaemonSet, Job, CronJob). A LimitRange of type `Container` with a CPU `default` (or `max`, from which Kubernetes fills in the default) gives every container without a CPU limit one when its Pod is created: it is reported once, at the LimitRange, not at each workload of the namespace. A standalone Pod whose CPU limit a LimitRange set (the annotation `kubernetes.io/limit-ranger` says so) is not reported either, while a LimitRange in its namespace still gives a CPU limit; after that LimitRange is gone, the Pod is reported for the limit it kept. `allowGuaranteed` does not apply to it: a container with its own CPU request gets the default limit, not a limit equal to its request.
+Pods of a workload are reported via the workload (Deployment, StatefulSet, DaemonSet, Job, CronJob). A LimitRange of type `Container` with a CPU `default` (or `max`, from which Kubernetes fills in the default) gives every container without a CPU limit one when its Pod is created: it is reported once, at the LimitRange, not at each workload of the namespace. `allowGuaranteed` does not apply to the LimitRange: a container with its own CPU request gets the default limit, not a limit equal to its request.
+
+A standalone Pod whose CPU limit a LimitRange set (the annotation `kubernetes.io/limit-ranger` says so) is not reported either, while a LimitRange in its namespace still gives that limit. After the LimitRange is gone or gives another limit, the Pod is reported for the limit it kept. With several LimitRanges the annotation names only what the last one set: a Pod may then be reported at both places.
 
 A limit can be on purpose: a container whose CPU request equals its limit (Guaranteed QoS) for the static CPU manager. See `allowGuaranteed`.
 
@@ -45,13 +47,14 @@ From the test cases in [container-cpu-limit.test.yaml](../../checks/container-cp
 </details>
 
 <details>
-<summary>Not reported in the tests (4)</summary>
+<summary>Not reported in the tests (5)</summary>
 
 - allowGuaranteed skips request equal to limit
 - a Pod of a ReplicaSet is reported via the workload
 - a limit of 0 is no limit
 - a LimitRange with only a default request is fine
+- a Pod of a ReplicaSet with the annotation is reported via the workload
 
 </details>
 
-12 more cases test details of findings.
+15 more cases test details of findings.

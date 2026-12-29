@@ -185,3 +185,45 @@ cases:
     related: *cpudefault
     expect:
       - {key: app}
+  - name: a LimitRange which gives another CPU limit now does not count
+    resource: pods
+    object: *limitedpod
+    related:
+      - resource: limitranges
+        object:
+          metadata: {name: defaults, namespace: default}
+          spec: {limits: [{type: Container, default: {cpu: "1"}}]}
+    expect:
+      - {key: app}
+      - {key: own}
+      - {key: proxy}
+  - name: the same limit in another spelling counts
+    resource: pods
+    object: *limitedpod
+    related:
+      - resource: limitranges
+        object:
+          metadata: {name: defaults, namespace: default}
+          spec: {limits: [{type: Container, default: {cpu: "0.5"}}]}
+    expect:
+      - {key: own}
+  - name: without access to LimitRanges, the Pod is reported
+    resource: pods
+    object: *limitedpod
+    expect:
+      - {key: app}
+      - {key: own}
+      - {key: proxy}
+  - name: a Pod of a ReplicaSet with the annotation is reported via the workload
+    resource: pods
+    object:
+      metadata:
+        name: web-1
+        namespace: default
+        annotations:
+          kubernetes.io/limit-ranger: "LimitRanger plugin set: cpu limit for container app"
+        ownerReferences: [{apiVersion: apps/v1, kind: ReplicaSet, name: web, uid: u1, controller: true}]
+      spec:
+        containers:
+          - {name: app, resources: {limits: {cpu: "2"}}}
+    expect: []
