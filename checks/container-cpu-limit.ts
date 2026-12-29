@@ -20,13 +20,19 @@ function cores(v: unknown): number | undefined {
   return Number(`${m[1]}e${decimal[suffix]}`);
 }
 
+// The CPU limit in cores a LimitRange gives containers without one, if any.
+function cpuLimitOf(lr: KubeObject): number | undefined {
+  const c = cores(limitRangeDefaults(lr).limits.cpu);
+  return c !== undefined && c > 0 ? c : undefined;
+}
+
 // A LimitRange which gives containers without a CPU limit one. Reported
 // once, at the LimitRange, not at every workload of the namespace.
 // allowGuaranteed does not apply: a container with an own CPU request gets
 // the default limit, not a limit equal to its request.
 function limitRange(lr: KubeObject): Finding[] {
   const limit = limitRangeDefaults(lr).limits.cpu;
-  if ((cores(limit) ?? 0) <= 0) return [];
+  if (cpuLimitOf(lr) === undefined) return [];
   return [
     {
       key: "cpu",
@@ -34,6 +40,20 @@ function limitRange(lr: KubeObject): Finding[] {
       details: { limit: String(limit) },
     },
   ];
+}
+
+// The containers of a Pod which got their CPU limit from a LimitRange at
+// admission. The LimitRanger plugin notes what it set in an annotation:
+// "LimitRanger plugin set: cpu, memory request for container app; cpu limit
+// for init container proxy".
+function cpuLimitFromLimitRange(pod: KubeObject): Set<string> {
+  const names = new Set<string>();
+  const note: string = pod.metadata.annotations?.["kubernetes.io/limit-ranger"] ?? "";
+  for (const part of note.replace(/^LimitRanger plugin set: /, "").split("; ")) {
+    const m = /^(.+) limit for (?:init )?container (.+)$/.exec(part);
+    if (m && m[1].split(", ").includes("cpu")) names.add(m[2]);
+  }
+  return names;
 }
 
 export default defineCheck({
@@ -51,6 +71,7 @@ export default defineCheck({
       "limitranges",
     ],
   },
+  reads: ["limitranges"],
   params: {
     allowGuaranteed: false,
   },
@@ -62,11 +83,28 @@ export default defineCheck({
       ...(spec?.containers ?? []),
       ...(spec?.initContainers ?? []).filter((c: { restartPolicy?: string }) => c.restartPolicy === "Always"),
     ];
+    // A standalone Pod whose limit came from a LimitRange: reported at the
+    // LimitRange, as long as one in the namespace still gives that limit
+    // (not after the LimitRange changed, or the Pod was resized). Asked
+    // only when the annotation names a container.
+    const fromLimitRange = ctx.resource.resource === "pods" ? cpuLimitFromLimitRange(obj) : new Set<string>();
+    let given: number[] | undefined;
+    const viaLimitRange = (name: string, limitCores: number): boolean => {
+      if (!fromLimitRange.has(name)) return false;
+      given ??= ctx.has("limitranges")
+        ? ctx
+            .list("limitranges", { namespace: obj.metadata.namespace })
+            .map(cpuLimitOf)
+            .filter((c): c is number => c !== undefined)
+        : [];
+      return given.includes(limitCores);
+    };
     const findings: Finding[] = [];
     for (const c of containers) {
       const limit = c.resources?.limits?.cpu;
       const limitCores = cores(limit);
       if (limitCores === undefined || limitCores <= 0) continue;
+      if (viaLimitRange(c.name, limitCores)) continue;
       const request = c.resources?.requests?.cpu;
       const requestCores = request === undefined || request === null ? limitCores : cores(request);
       if (ctx.params.allowGuaranteed && requestCores === limitCores) continue;

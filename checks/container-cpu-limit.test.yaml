@@ -130,3 +130,100 @@ cases:
       spec: {limits: [{type: Container, default: {cpu: "1"}, defaultRequest: {cpu: "1"}}, {type: Pod, max: {cpu: "4"}}, {type: Container, max: {cpu: "2"}}]}
     expect:
       - {key: cpu, details: {limit: "2"}}
+  - name: a standalone Pod whose CPU limit a LimitRange set is reported at the LimitRange only
+    resource: pods
+    object: &limitedpod
+      metadata:
+        name: debug
+        namespace: default
+        annotations:
+          kubernetes.io/limit-ranger: "LimitRanger plugin set: cpu, memory request for container app; cpu, memory limit for container app; cpu limit for init container proxy"
+      spec:
+        initContainers:
+          - {name: proxy, restartPolicy: Always, resources: {limits: {cpu: 500m}}}
+        containers:
+          - {name: app, resources: {limits: {cpu: 500m, memory: 512Mi}}}
+          - {name: own, resources: {limits: {cpu: "2"}}}
+    related: &cpudefault
+      - resource: limitranges
+        object:
+          metadata: {name: defaults, namespace: default}
+          spec: {limits: [{type: Container, default: {cpu: 500m}}]}
+    expect:
+      - {key: own, details: {limit: "2"}}
+  - name: after the LimitRange is gone, the Pod is reported for the limit it kept
+    resource: pods
+    object: *limitedpod
+    available: [limitranges]
+    expect:
+      - {key: app}
+      - {key: own}
+      - {key: proxy}
+  - name: a LimitRange in another namespace does not count
+    resource: pods
+    object: *limitedpod
+    related:
+      - resource: limitranges
+        object:
+          metadata: {name: defaults, namespace: other}
+          spec: {limits: [{type: Container, default: {cpu: 500m}}]}
+    expect:
+      - {key: app}
+      - {key: own}
+      - {key: proxy}
+  - name: a LimitRange which sets only memory limits does not count for CPU
+    resource: pods
+    object:
+      metadata:
+        name: debug
+        namespace: default
+        annotations:
+          kubernetes.io/limit-ranger: "LimitRanger plugin set: memory limit for container app"
+      spec:
+        containers:
+          - {name: app, resources: {limits: {cpu: 500m, memory: 512Mi}}}
+    related: *cpudefault
+    expect:
+      - {key: app}
+  - name: a LimitRange which gives another CPU limit now does not count
+    resource: pods
+    object: *limitedpod
+    related:
+      - resource: limitranges
+        object:
+          metadata: {name: defaults, namespace: default}
+          spec: {limits: [{type: Container, default: {cpu: "1"}}]}
+    expect:
+      - {key: app}
+      - {key: own}
+      - {key: proxy}
+  - name: the same limit in another spelling counts
+    resource: pods
+    object: *limitedpod
+    related:
+      - resource: limitranges
+        object:
+          metadata: {name: defaults, namespace: default}
+          spec: {limits: [{type: Container, default: {cpu: "0.5"}}]}
+    expect:
+      - {key: own}
+  - name: without access to LimitRanges, the Pod is reported
+    resource: pods
+    object: *limitedpod
+    expect:
+      - {key: app}
+      - {key: own}
+      - {key: proxy}
+  - name: a Pod of a ReplicaSet with the annotation is reported via the workload
+    resource: pods
+    object:
+      metadata:
+        name: web-1
+        namespace: default
+        annotations:
+          kubernetes.io/limit-ranger: "LimitRanger plugin set: cpu limit for container app"
+        ownerReferences: [{apiVersion: apps/v1, kind: ReplicaSet, name: web, uid: u1, controller: true}]
+      spec:
+        containers:
+          - {name: app, resources: {limits: {cpu: "2"}}}
+    expect: []
