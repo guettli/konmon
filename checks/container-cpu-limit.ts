@@ -36,6 +36,20 @@ function limitRange(lr: KubeObject): Finding[] {
   ];
 }
 
+// The containers of a Pod which got their CPU limit from a LimitRange at
+// admission. The LimitRanger plugin notes what it set in an annotation:
+// "LimitRanger plugin set: cpu, memory request for container app; cpu limit
+// for init container proxy".
+function cpuLimitFromLimitRange(pod: KubeObject): Set<string> {
+  const names = new Set<string>();
+  const note: string = pod.metadata.annotations?.["kubernetes.io/limit-ranger"] ?? "";
+  for (const part of note.replace(/^LimitRanger plugin set: /, "").split("; ")) {
+    const m = /^(.+) limit for (?:init )?container (.+)$/.exec(part);
+    if (m && m[1].split(", ").includes("cpu")) names.add(m[2]);
+  }
+  return names;
+}
+
 export default defineCheck({
   name: "container-cpu-limit",
   severity: "info",
@@ -51,6 +65,7 @@ export default defineCheck({
       "limitranges",
     ],
   },
+  reads: ["limitranges"],
   params: {
     allowGuaranteed: false,
   },
@@ -62,8 +77,23 @@ export default defineCheck({
       ...(spec?.containers ?? []),
       ...(spec?.initContainers ?? []).filter((c: { restartPolicy?: string }) => c.restartPolicy === "Always"),
     ];
+    // A standalone Pod whose limit came from a LimitRange: reported at the
+    // LimitRange, as long as one in the namespace still gives a CPU limit.
+    // Asked only when the annotation names a container.
+    const fromLimitRange = ctx.resource.resource === "pods" ? cpuLimitFromLimitRange(obj) : new Set<string>();
+    let limitRangeReported: boolean | undefined;
+    const viaLimitRange = (name: string): boolean => {
+      if (!fromLimitRange.has(name)) return false;
+      limitRangeReported ??=
+        ctx.has("limitranges") &&
+        ctx
+          .list("limitranges", { namespace: obj.metadata.namespace })
+          .some((lr) => (cores(limitRangeDefaults(lr).limits.cpu) ?? 0) > 0);
+      return limitRangeReported;
+    };
     const findings: Finding[] = [];
     for (const c of containers) {
+      if (viaLimitRange(c.name)) continue;
       const limit = c.resources?.limits?.cpu;
       const limitCores = cores(limit);
       if (limitCores === undefined || limitCores <= 0) continue;
