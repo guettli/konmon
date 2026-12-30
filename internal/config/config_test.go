@@ -141,8 +141,8 @@ func TestExampleConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.Ignore) == 0 {
-		t.Error("the example has no rules")
+	if len(cfg.Ignore) == 0 || len(cfg.Acknowledged) == 0 || len(cfg.Escalate) == 0 || len(cfg.Conditions) == 0 {
+		t.Error("the example must show every section: ignore, acknowledged, conditions, escalate")
 	}
 }
 

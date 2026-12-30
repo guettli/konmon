@@ -124,7 +124,7 @@ In a cluster: `kubectl apply -k 'github.com/guettli/konmon/deploy?ref=main'` to 
 
 - [Using konmon](docs/usage.md): `check`, `findings`, `history`, `web`, `drain-check`, `volumes`, `certs`, `suggest-requests`, the database
 - [Checks](docs/checks.md): the core checks (each with [a page](docs/checks/csr-pending.md)), and how to write your own in TypeScript
-- [Ignoring findings](docs/config.md): the config file, teaching condition polarity, escalating findings which stay, `konmon triage`
+- [Ignoring findings](docs/config.md): the config file, acknowledged problems, teaching condition polarity, escalating findings which stay, `konmon triage`, the life of a config file
 - [Running in a cluster](docs/deploy.md): manifests, flags, alerts, memory
 - [CLI reference](docs/cli/konmon.md) (generated)
 - [Contributing](CONTRIBUTING.md)

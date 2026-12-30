@@ -22,6 +22,15 @@ ignore:
     namespace: liqo*
     comment: The liqo chart has no way to set resources.
 
+# A real problem somebody knows about: still reported and alerted, but
+# 'konmon triage' does not ask about it again, until the rule expires.
+acknowledged:
+  - check: pvc-not-bound
+    namespace: db
+    name: data
+    comment: Known, the new storage class is on the way (ticket 7).
+    until: 2099-12-31
+
 # Teach the conditions check which status of a condition type is healthy.
 # Better than ignoring: a taught condition is still reported when it has its
 # bad status. Keys are resource.group (a bare name is the core group) or "*".
