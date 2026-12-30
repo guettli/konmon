@@ -111,7 +111,7 @@ for i in $(seq 1 30); do
   sleep 5
 done
 
-echo "--- konmon check --unused-rules: a rule which hides the broken Pod is used, one for a namespace without findings is not"
+echo "--- konmon check --fail-on-unused-rules: a rule which hides the broken Pod is used, one for a namespace without findings is not (exit 4)"
 cat >dist/e2e-rules.yaml <<'EOF2'
 ignore:
   - check: pod-container-waiting
@@ -119,19 +119,22 @@ ignore:
     comment: the broken Deployment of the e2e test
   - namespace: e2e-gone
     comment: a namespace which does not exist
+  - namespace: e2e
+    comment: the other findings of the broken Deployment
 EOF2
 set +e
 out=$(./dist/konmon check --context "$ctx" --config dist/e2e-rules.yaml --fail-on-unused-rules)
 code=$?
 set -e
 echo "$out"
-# 1 if the broken Deployment has findings of other checks, 4 otherwise.
-if [ "$code" != 1 ] && [ "$code" != 4 ]; then
-  echo "konmon check --fail-on-unused-rules: exit $code"
+# The rest of the cluster is healthy (see above): no finding, but a rule to
+# clean up.
+if [ "$code" != 4 ]; then
+  echo "konmon check --fail-on-unused-rules: exit $code, want 4"
   exit 1
 fi
 if ! grep -q "e2e-rules.yaml:ignore\[1\]: matches no finding of this run" <<<"$out" ||
-  grep -q "e2e-rules.yaml:ignore\[0\]" <<<"$out" || grep "broken" <<<"$out" | grep -q "pod-container-waiting"; then
+  grep -q "e2e-rules.yaml:ignore\[[02]\]" <<<"$out" || grep -q 'broken.*\[pod-container-waiting\]$' <<<"$out"; then
   echo "konmon check --unused-rules: wrong report"
   exit 1
 fi

@@ -179,21 +179,28 @@ func regexMatches(re *regexp.Regexp, f *checks.Finding) bool {
 }
 
 // ruleProblem is a rule somebody should look at: it matches no finding of
-// the run (the problem it was written for is gone), it expired, or it
-// expires soon.
+// the run (the problem may be gone), it expired, or it expires soon. Or the
+// checks it is for got no data: the run cannot tell whether it is used.
 type ruleProblem struct {
 	Source string `json:"source"`
-	// Problem is unused, expired or expiring.
+	// Problem is unused, expired, expiring or unchecked.
 	Problem string `json:"problem"`
 	Until   string `json:"until,omitempty"`
 	Comment string `json:"comment,omitempty"`
+	// Reason: for unchecked, why the checks got no data.
+	Reason string `json:"reason,omitempty"`
 }
+
+// counts reports whether the problem makes --fail-on-unused-rules exit 4.
+func (p ruleProblem) counts() bool { return p.Problem != "unchecked" }
 
 func (p ruleProblem) String() string {
 	var s string
 	switch p.Problem {
 	case "unused":
 		s = "matches no finding of this run"
+	case "unchecked":
+		s = "not known, its checks got no data: " + p.Reason
 	case "expired":
 		s = "expired, it matched until " + p.Until
 	default:
@@ -208,8 +215,10 @@ func (p ruleProblem) String() string {
 // ruleProblems returns the ignore and acknowledged rules and the
 // --ignore-finding-regex which match none of the findings, which expired,
 // or which expire within the given time (0: not reported), in the order of
-// the config. A failing check counts as a finding.
-func (ig *ignorer) ruleProblems(findings []checks.Finding, now time.Time, within time.Duration) []ruleProblem {
+// the config. A failing check counts as a finding. noData are the enabled
+// checks which got no data, with the reason: a rule which matches nothing
+// and is only for such checks is unchecked, not unused.
+func (ig *ignorer) ruleProblems(findings []checks.Finding, now time.Time, within time.Duration, enabled []string, noData map[string]string) []ruleProblem {
 	var problems []ruleProblem
 	for _, r := range slices.Concat(ig.config.Ignore, ig.config.Acknowledged) {
 		p := ruleProblem{Source: r.Source, Until: r.Until, Comment: r.Comment}
@@ -218,6 +227,9 @@ func (ig *ignorer) ruleProblems(findings []checks.Finding, now time.Time, within
 			p.Problem = "expired"
 		case !slices.ContainsFunc(findings, func(f checks.Finding) bool { return r.Match(&f, now) }):
 			p.Problem = "unused"
+			if reason := withoutData(r, enabled, noData); reason != "" {
+				p.Problem, p.Reason = "unchecked", reason
+			}
 		case within > 0 && r.Expired(now.Add(within)):
 			p.Problem = "expiring"
 		default:
@@ -231,6 +243,40 @@ func (ig *ignorer) ruleProblems(findings []checks.Finding, now time.Time, within
 		}
 	}
 	return problems
+}
+
+// withoutData returns why the enabled checks the rule is for got no data,
+// or "" if one of them got data, or the rule is for no enabled check.
+func withoutData(r *config.IgnoreRule, enabled []string, noData map[string]string) string {
+	var reasons []string
+	for _, name := range enabled {
+		if !r.ForCheck(name) {
+			continue
+		}
+		reason, ok := noData[name]
+		if !ok {
+			return ""
+		}
+		if !slices.Contains(reasons, reason) {
+			reasons = append(reasons, reason)
+		}
+	}
+	return strings.Join(reasons, "; ")
+}
+
+// checksWithoutData returns the enabled checks which use a data source
+// konmon did not get, by name, with the reason.
+func checksWithoutData(defs []*checks.Definition, sources map[string]string) map[string]string {
+	result := map[string]string{}
+	for _, d := range defs {
+		for _, u := range d.Uses {
+			if reason, ok := sources[u]; ok {
+				result[d.Name] = u + ": " + reason
+				break
+			}
+		}
+	}
+	return result
 }
 
 // rules is the number of rules ruleProblems looks at.

@@ -31,11 +31,13 @@ check orphaned' exits 1 on orphans (a CI gate), 'konmon check' and
 a line on stderr says why the exit code is 1, 2 or 4.
 
 --unused-rules lists the ignore and acknowledged rules of the config files
-which match no finding of this run: the problem they were written for is
-gone, delete them. And the rules which expired, or expire within
---expiring-within: renew them ('konmon triage' asks again about their
-findings) or let them go. Run it with the --config and the flags of the
-deployed 'konmon run'.
+which match no finding of this run: the problem may be gone, or it comes
+back from time to time; check, then delete them. And the rules which
+expired, or expire within --expiring-within: renew them ('konmon triage'
+asks again about their findings) or let them go. A rule only for checks
+which got no data (without --use-db, metrics-server, the kubelets, Secrets)
+is listed as not known, and does not count for exit 4. Run it with the
+--config and the flags of the deployed 'konmon run'.
 
 --repeat runs the check again and again, --while until no warning or
 critical finding matches a regular expression: 'konmon check --while StillProvisioning;
@@ -73,7 +75,7 @@ konmon check [CHECK...] [flags]
       --exclude-namespace strings           Namespaces to ignore (not stored, not checked). Comma-separated, glob patterns allowed.
       --exclude-resource strings            Resource types not to check or store, as resource.group (core: resource). Comma-separated, glob patterns allowed. A check can still read them if it lists them in reads. Of Secrets and the tokens of Rancher, only the metadata is read, and only for a check which names them. (default [leases.coordination.k8s.io,endpointslices.discovery.k8s.io,events.events.k8s.io])
       --expiring-within string              With --unused-rules: list the rules which expire within this time, as days (14d) or a duration (12h). 0d: none. (default "14d")
-      --fail-on-unused-rules[=true|false]   Like --unused-rules, and exit 4 if it lists a rule, unless there is a reason for exit 1 or 2. For CI.
+      --fail-on-unused-rules[=true|false]   Like --unused-rules, and exit 4 if it lists a rule (not one whose checks got no data), unless there is a reason for exit 1 or 2. For CI. With the default --expiring-within, a gate fails 14 days before a rule expires; --expiring-within 0d does not.
       --group[=true|false]                  Show findings which a check groups (e.g. the objects of one Helm release) as one line; --group=false shows each. -o wide and -o json are never grouped. (default true)
   -h, --help[=true|false]                   help for check
       --history-window duration             How much condition history checks can see. (default 24h0m0s)
@@ -89,7 +91,7 @@ konmon check [CHECK...] [flags]
       --repeat[=true|false]                 Repeat forever (until Ctrl-C).
       --retry-count int                     Network errors before the first successful run: retry this often, a second apart. Later runs of --repeat and --while retry forever. 0: retry forever. (default 5)
       --timeout duration                    Give up after this time, exit code 3. 0: no limit.
-      --unused-rules[=true|false]           After the findings, list the rules of --config and --ignore-finding-regex which match no finding of this run (the problem is gone), which expired, or which expire within --expiring-within: delete or renew them. Give the flags of the deployed konmon (--config, --exclude-namespace, --disable-check, ...): a rule for a namespace or check this run leaves out looks unused. Not with --namespace, check names, --repeat or --while.
+      --unused-rules[=true|false]           After the findings, list the rules of --config and --ignore-finding-regex which match no finding of this run (the problem may be gone), which expired, or which expire within --expiring-within: delete or renew them. Give the flags of the deployed konmon (--config, --exclude-namespace, --disable-check, ...): a rule for a namespace or check this run leaves out looks unused. Not with --namespace, check names, --repeat or --while.
       --use-db[=true|false]                 Read condition history, the reboots of Nodes and the usage history for checks from --db.
       --while string                        Repeat while a warning or critical finding matches this regular expression, then exit 0. It is matched against the line as shown (with -o wide: resource.group). Only matching findings are shown. '.' waits until there are no warning or critical findings.
 ```

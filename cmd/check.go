@@ -128,9 +128,9 @@ func (l *checkLoop) register(f *pflag.FlagSet) {
 // 'konmon check', a check name (orphaned) rules them out.
 func (l *checkLoop) registerUnusedRules(f *pflag.FlagSet) {
 	f.BoolVar(&l.unusedRules, "unused-rules", false,
-		"After the findings, list the rules of --config and --ignore-finding-regex which match no finding of this run (the problem is gone), which expired, or which expire within --expiring-within: delete or renew them. "+
+		"After the findings, list the rules of --config and --ignore-finding-regex which match no finding of this run (the problem may be gone), which expired, or which expire within --expiring-within: delete or renew them. "+
 			"Give the flags of the deployed konmon (--config, --exclude-namespace, --disable-check, ...): a rule for a namespace or check this run leaves out looks unused. Not with --namespace, check names, --repeat or --while.")
-	f.BoolVar(&l.failUnused, "fail-on-unused-rules", false, "Like --unused-rules, and exit 4 if it lists a rule, unless there is a reason for exit 1 or 2. For CI.")
+	f.BoolVar(&l.failUnused, "fail-on-unused-rules", false, "Like --unused-rules, and exit 4 if it lists a rule (not one whose checks got no data), unless there is a reason for exit 1 or 2. For CI. With the default --expiring-within, a gate fails 14 days before a rule expires; --expiring-within 0d does not.")
 	f.StringVar(&l.expiringWithin, "expiring-within", "14d", "With --unused-rules: list the rules which expire within this time, as days (14d) or a duration (12h). 0d: none.")
 }
 
@@ -187,11 +187,13 @@ check orphaned' exits 1 on orphans (a CI gate), 'konmon check' and
 a line on stderr says why the exit code is 1, 2 or 4.
 
 --unused-rules lists the ignore and acknowledged rules of the config files
-which match no finding of this run: the problem they were written for is
-gone, delete them. And the rules which expired, or expire within
---expiring-within: renew them ('konmon triage' asks again about their
-findings) or let them go. Run it with the --config and the flags of the
-deployed 'konmon run'.
+which match no finding of this run: the problem may be gone, or it comes
+back from time to time; check, then delete them. And the rules which
+expired, or expire within --expiring-within: renew them ('konmon triage'
+asks again about their findings) or let them go. A rule only for checks
+which got no data (without --use-db, metrics-server, the kubelets, Secrets)
+is listed as not known, and does not count for exit 4. Run it with the
+--config and the flags of the deployed 'konmon run'.
 
 --repeat runs the check again and again, --while until no warning or
 critical finding matches a regular expression: 'konmon check --while StillProvisioning;
@@ -242,6 +244,9 @@ type checkRun struct {
 	// not check because they read a type in a namespace which could not be
 	// listed, or the stats of a kubelet which could not be asked.
 	uncovered []string
+	// noData: per data source a check can use (the uses of the check),
+	// why konmon could not get it or got only a part.
+	noData map[string]string
 }
 
 // runChecks lists the cluster and runs the checks, like 'konmon check'.
@@ -292,6 +297,12 @@ func runChecks(ctx context.Context, o *checkOptions, only []string) (*checkRun, 
 
 	var hist checks.History
 	now := time.Now()
+	noData := map[string]string{}
+	if !o.useDB {
+		for _, source := range []string{"history", "node-boots", "usage-history"} {
+			noData[source] = "needs --use-db"
+		}
+	}
 	if engine.UsesHistory() {
 		if !o.useDB {
 			log.Warn("some checks use condition history; without --use-db they fail")
@@ -325,6 +336,7 @@ func runChecks(ctx context.Context, o *checkOptions, only []string) (*checkRun, 
 			return nil
 		}(); err != nil {
 			log.Warn("cannot read the reboots of Nodes from the database", "err", err)
+			noData["node-boots"] = "the database could not be read"
 		}
 	}
 	if engine.UsesUsageHistory() && o.useDB {
@@ -346,6 +358,7 @@ func runChecks(ctx context.Context, o *checkOptions, only []string) (*checkRun, 
 			return nil
 		}(); err != nil {
 			log.Warn("cannot read the usage history from the database", "err", err)
+			noData["usage-history"] = "the database could not be read"
 			snap.SetUsageHistoryFailed()
 		}
 	}
@@ -354,6 +367,7 @@ func runChecks(ctx context.Context, o *checkOptions, only []string) (*checkRun, 
 			snap.SetAPIServerReadyz(r)
 		} else {
 			log.Warn("cannot read the readiness of the API server (/readyz); apiserver-not-ready does not check", "err", err)
+			noData["apiserver-readyz"] = "/readyz could not be read"
 		}
 	}
 	if engine.UsesServerVersion() {
@@ -361,6 +375,7 @@ func runChecks(ctx context.Context, o *checkOptions, only []string) (*checkRun, 
 			snap.SetServerVersions([]string{v.GitVersion})
 		} else {
 			log.Warn("cannot read the version of the API server", "err", err)
+			noData["server-version"] = "the version could not be read"
 		}
 	}
 	for gvr, namespaces := range listed.PerNamespace {
@@ -381,11 +396,16 @@ func runChecks(ctx context.Context, o *checkOptions, only []string) (*checkRun, 
 		}
 		c := &volumestats.Collector{Client: core.RESTClient(), MaxAge: time.Hour}
 		updateVolumeStats(ctx, c, core, defaultVolumeStatsNodeSelector, map[string]bool{}, log)
-		if v, complete := c.Stats(now); v != nil {
+		v, complete := c.Stats(now)
+		if v != nil {
 			snap.SetVolumeStats(v, complete)
 		}
-		if d, complete := c.NodeDisks(now); d != nil {
-			snap.SetNodeDisks(d, complete)
+		d, disksComplete := c.NodeDisks(now)
+		if d != nil {
+			snap.SetNodeDisks(d, disksComplete)
+		}
+		if v == nil || d == nil || !complete || !disksComplete {
+			noData["volume-stats"] = "not every kubelet could be asked"
 		}
 	}
 	secretsGR := schema.GroupResource{Resource: "secrets"}
@@ -402,8 +422,12 @@ func runChecks(ctx context.Context, o *checkOptions, only []string) (*checkRun, 
 		if err := c.Update(ctx, now); err != nil {
 			log.Warn("cannot read Secrets (needs list on secrets); the certificates and tokens in Secrets are not checked", "err", err)
 		}
-		if creds, complete := c.Credentials(now); creds != nil {
+		creds, complete := c.Credentials(now)
+		if creds != nil {
 			snap.SetCredentials(creds, complete)
+		}
+		if creds == nil || !complete {
+			noData["credentials"] = "not every Secret could be read"
 		}
 	}
 	podsGR := schema.GroupResource{Resource: "pods"}
@@ -427,14 +451,19 @@ func runChecks(ctx context.Context, o *checkOptions, only []string) (*checkRun, 
 		case apierrors.IsNotFound(err):
 			log.Warn("metrics API (metrics.k8s.io) not available, install metrics-server; the memory use of containers is not checked")
 			l.Unavailable()
+			noData["container-usage"] = "the metrics API (metrics-server) is not installed"
 		case err != nil:
 			log.Warn("cannot read container usage from the metrics API (metrics-server); the memory use of containers is not checked", "err", err)
 			l.Failed(err)
 		default:
 			l.Set(all, now)
 		}
-		if u, complete := l.Usage(now); u != nil {
+		u, complete := l.Usage(now)
+		if u != nil {
 			snap.SetContainerUsage(u, complete)
+		}
+		if _, set := noData["container-usage"]; !set && (u == nil || !complete) {
+			noData["container-usage"] = "the metrics API (metrics-server) could not be read"
 		}
 	}
 	res, err := engine.Evaluate(ctx, snap, hist, now)
@@ -448,7 +477,7 @@ func runChecks(ctx context.Context, o *checkOptions, only []string) (*checkRun, 
 	}
 	run := &checkRun{
 		engine: engine, ignore: ignore, listed: listed, result: res, available: len(listed.Available), now: now,
-		uncovered: uncoveredNotes(res.Failures, o.filter.namespaces),
+		uncovered: uncoveredNotes(res.Failures, o.filter.namespaces), noData: noData,
 	}
 	for i := range res.Findings {
 		f := &res.Findings[i]
@@ -791,7 +820,11 @@ func checkOnce(ctx context.Context, cmd *cobra.Command, only []string, while *re
 	took := time.Since(start)
 	var problems []ruleProblem
 	if checkLoopOpts.unusedRules {
-		problems = run.ignore.ruleProblems(res.Findings, now, checkLoopOpts.within)
+		enabled := make([]string, 0, len(engine.Checks()))
+		for _, d := range engine.Checks() {
+			enabled = append(enabled, d.Name)
+		}
+		problems = run.ignore.ruleProblems(res.Findings, now, checkLoopOpts.within, enabled, checksWithoutData(engine.Checks(), run.noData))
 	}
 
 	out := cmd.OutOrStdout()
@@ -830,7 +863,7 @@ func checkOnce(ctx context.Context, cmd *cobra.Command, only []string, while *re
 			plural(res.Objects, "object"), plural(len(available), "type"), plural(len(engine.Checks()), "check"), took.Round(time.Millisecond),
 			counts+ignoredText(ignored), name)
 		if checkLoopOpts.unusedRules {
-			printRuleProblems(out, problems, run.ignore.rules(), checkLoopOpts.within, len(listed.Failed) > 0)
+			printRuleProblems(out, problems, run.ignore.rules(), checkLoopOpts.within, l.partial() || len(run.uncovered) > 0)
 		}
 		// stderr: not part of the output which scripts read.
 		if lc.guessed > 0 {
@@ -847,7 +880,7 @@ func checkOnce(ctx context.Context, cmd *cobra.Command, only []string, while *re
 		// Do not report "healthy" for a cluster which was only partly checked.
 		return matched, errIncomplete
 	}
-	if checkLoopOpts.failUnused && len(problems) > 0 {
+	if checkLoopOpts.failUnused && slices.ContainsFunc(problems, ruleProblem.counts) {
 		return matched, errUnusedRules
 	}
 	return matched, nil
@@ -874,9 +907,13 @@ func printRuleProblems(w io.Writer, problems []ruleProblem, rules int, within ti
 	for _, p := range problems {
 		_, _ = fmt.Fprintf(w, "  %s\n", p)
 	}
-	if incomplete {
-		_, _ = fmt.Fprintln(w, "Not everything could be listed (see above): a rule for what is missing looks unused.")
+	if !slices.ContainsFunc(problems, func(p ruleProblem) bool { return p.Problem == "unused" }) {
+		return
 	}
+	if incomplete {
+		_, _ = fmt.Fprintln(w, "Not everything could be listed or checked (see above): a rule for what is missing looks unused.")
+	}
+	_, _ = fmt.Fprintln(w, "A rule which matches nothing now may be for a problem which comes back from time to time (a nightly Job, a rollout): check before you delete it.")
 }
 
 // formatWithin is 14d or 12h0m0s.
