@@ -22,6 +22,15 @@ annotation into the cluster instead).
 Findings come from listing the cluster once, like 'konmon check' (same flags),
 or with --from-db from the database of a running 'konmon run' (--db).
 
+With --review the rules of the config file are walked instead of the
+findings: keep, drop, or change the expiry of each, with how many findings
+of this run it matches. The ones to look at come first: expired, matching
+no finding (the problem may be gone, or come back from time to time), and
+expiring within 14 days. A rule only for checks which got no data (without
+--use-db, metrics-server, ...) is shown as not known. Only the rules of the
+file triage writes (the last --config) are walked. Give the flags of the
+deployed konmon: a rule for what this run leaves out matches nothing.
+
 With --baseline nothing is asked: every open finding gets a narrow ignore
 rule (this object) which expires after --baseline-until, so the cluster is
 quiet now and only new problems are reported. Running it again adds only new
@@ -34,6 +43,7 @@ Examples:
   konmon triage --from-db --db /data/konmon.db --config konmon.yaml
   konmon triage orphaned --context prod --config konmon.yaml
   konmon triage --context prod --config konmon.yaml --baseline
+  konmon triage --context prod --config konmon.yaml --review
   konmon triage --context prod --min-severity info   # also best practice
 
 ```
@@ -63,6 +73,7 @@ konmon triage [CHECK...] [flags]
       --kubeconfig string                  Path of the kubeconfig file. Default: $KUBECONFIG or ~/.kube/config, or the in-cluster config.
       --min-severity string                Only show findings of this severity or higher: crit (critical), warn (warning) or info (best practice, never alerts). Findings of a check named as an argument and failing checks are always shown. (default "warning")
   -n, --namespace strings                  Only show findings of objects in these namespaces (cluster-scoped objects are left out; failing checks are always shown). Comma-separated, glob patterns allowed. A type which may not be listed in all namespaces (RBAC) is listed in each of them, if there is no glob pattern.
+      --review[=true|false]                Walk the ignore and acknowledged rules of the config file instead of the findings: keep, drop or change the expiry of each. Expired rules, rules which match no finding of this run, rules whose checks got no data and rules which expire within 14 days come first. Give the flags of the deployed konmon (--exclude-namespace, --disable-check, ...). Not with --from-db, --baseline, --namespace or check names.
       --snooze-for string                  How long s snoozes: a number of days (7d) or YYYY-MM-DD. (default "7d")
       --use-db[=true|false]                Read condition history, the reboots of Nodes and the usage history for checks from --db.
 ```

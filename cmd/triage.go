@@ -28,6 +28,7 @@ var (
 	triageBaseline      bool
 	triageBaselineUntil string
 	triageSnoozeFor     string
+	triageReview        bool
 )
 
 // defaultConfigFile is the config file triage writes if there is no --config.
@@ -54,6 +55,15 @@ annotation into the cluster instead).
 Findings come from listing the cluster once, like 'konmon check' (same flags),
 or with --from-db from the database of a running 'konmon run' (--db).
 
+With --review the rules of the config file are walked instead of the
+findings: keep, drop, or change the expiry of each, with how many findings
+of this run it matches. The ones to look at come first: expired, matching
+no finding (the problem may be gone, or come back from time to time), and
+expiring within 14 days. A rule only for checks which got no data (without
+--use-db, metrics-server, ...) is shown as not known. Only the rules of the
+file triage writes (the last --config) are walked. Give the flags of the
+deployed konmon: a rule for what this run leaves out matches nothing.
+
 With --baseline nothing is asked: every open finding gets a narrow ignore
 rule (this object) which expires after --baseline-until, so the cluster is
 quiet now and only new problems are reported. Running it again adds only new
@@ -66,6 +76,7 @@ Examples:
   konmon triage --from-db --db /data/konmon.db --config konmon.yaml
   konmon triage orphaned --context prod --config konmon.yaml
   konmon triage --context prod --config konmon.yaml --baseline
+  konmon triage --context prod --config konmon.yaml --review
   konmon triage --context prod --min-severity info   # also best practice`,
 	Args: cobra.ArbitraryArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -84,6 +95,10 @@ func init() {
 	triageCmd.Flags().StringVar(&triageBaselineUntil, "baseline-until", "90d",
 		"Expiry of the --baseline rules: YYYY-MM-DD or a number of days (90d), so the findings come back for a real triage. Empty: never.")
 	triageCmd.Flags().StringVar(&triageSnoozeFor, "snooze-for", "7d", "How long s snoozes: a number of days (7d) or YYYY-MM-DD.")
+	triageCmd.Flags().BoolVar(&triageReview, "review", false,
+		"Walk the ignore and acknowledged rules of the config file instead of the findings: keep, drop or change the expiry of each. "+
+			"Expired rules, rules which match no finding of this run, rules whose checks got no data and rules which expire within 14 days come first. "+
+			"Give the flags of the deployed konmon (--exclude-namespace, --disable-check, ...). Not with --from-db, --baseline, --namespace or check names.")
 	rootCmd.AddCommand(triageCmd)
 }
 
@@ -93,6 +108,11 @@ func triage(ctx context.Context, cmd *cobra.Command, only []string) error {
 	}
 	if !triageBaseline && cmd.Flags().Changed("baseline-until") {
 		return errors.New("--baseline-until needs --baseline")
+	}
+	if triageReview {
+		if err := validateReview(triageFromDB, triageBaseline, only, triageOpts.filter.namespaces); err != nil {
+			return err
+		}
 	}
 	if triageBaseline {
 		date, err := parseUntil(triageBaselineUntil, time.Now())
@@ -117,6 +137,30 @@ func triage(ctx context.Context, cmd *cobra.Command, only []string) error {
 	// Ctrl-C while listing aborts; at the prompt it ends the program, the
 	// answers are already saved.
 	sigCtx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
+	if triageReview {
+		run, err := runChecks(sigCtx, &triageOpts, nil)
+		stop()
+		if err != nil {
+			return err
+		}
+		l := describeListing(run.listed)
+		for _, line := range l.notes(run.uncovered) {
+			_, _ = fmt.Fprintln(cmd.OutOrStdout(), line)
+		}
+		for _, line := range l.notChecked {
+			_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Not checked: "+line)
+		}
+		t := &triageSession{
+			in: bufio.NewReader(cmd.InOrStdin()), out: cmd.OutOrStdout(), editor: editor, base: base,
+			now: run.now, ctx: ctx, partial: l.partial() || len(run.uncovered) > 0,
+		}
+		t.rawKey = rawKeys(cmd.InOrStdin(), t.in)
+		enabled := make([]string, 0, len(run.engine.Checks()))
+		for _, d := range run.engine.Checks() {
+			enabled = append(enabled, d.Name)
+		}
+		return t.review(run.result.Findings, enabled, checksWithoutData(run.engine.Checks(), run.noData))
+	}
 
 	// findings are triaged; universe (not narrowed by -n) is what the
 	// counts of the ignore ladder are based on.

@@ -237,3 +237,163 @@ func TestEditorLongValueNotWrapped(t *testing.T) {
 		t.Errorf("parsed back: %+v", cfg.Ignore)
 	}
 }
+
+func TestEditorRemoveRuleAndSetUntil(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "konmon.yaml")
+	in := `# my rules
+ignore:
+  # the test namespace
+  - namespace: test
+    comment: test only
+  - check: orphaned
+    name: old
+    until: "2027-01-10"
+    comment: snoozed
+  - check: csr-pending
+    comment: no expiry yet
+acknowledged:
+  - name: db # ticket 7
+    until: "2027-01-10"
+    comment: known
+`
+	if err := os.WriteFile(path, []byte(in), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e, err := OpenEditor(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs, err := e.Rules()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sources := make([]string, 0, len(refs))
+	for _, r := range refs {
+		sources = append(sources, r.List+" "+r.Rule.Source)
+	}
+	want := []string{
+		"ignore " + path + ":ignore[0]", "ignore " + path + ":ignore[1]", "ignore " + path + ":ignore[2]",
+		"acknowledged " + path + ":acknowledged[0]",
+	}
+	if strings.Join(sources, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("got %q", sources)
+	}
+	// The refs stay valid after a rule before them is removed.
+	if err := e.RemoveRule(refs[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.SetUntil(refs[1], "2027-03-01"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.SetUntil(refs[2], "2027-02-01"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.SetUntil(refs[3], ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.RemoveRule(refs[0]); err == nil {
+		t.Error("removed a rule twice")
+	}
+	if err := e.Save(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := `# my rules
+ignore:
+  - check: orphaned
+    name: old
+    until: "2027-03-01"
+    comment: snoozed
+  - check: csr-pending
+    until: "2027-02-01"
+    comment: no expiry yet
+acknowledged:
+  - name: db # ticket 7
+    comment: known
+`
+	if string(data) != got {
+		t.Errorf("got:\n%s\nwant:\n%s", data, got)
+	}
+	if refs[1].Rule.Until != "2027-03-01" || refs[3].Rule.Until != "" {
+		t.Errorf("the rules of the refs: %q %q", refs[1].Rule.Until, refs[3].Rule.Until)
+	}
+}
+
+func TestEditorRemoveLastRuleKeepsKeyComment(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "konmon.yaml")
+	in := `ignore: # the list
+  - namespace: gone
+    until: 2027-01-31 # ticket 9
+    comment: x
+acknowledged:
+  - namespace: db
+    until: 2027-01-31 # ticket 7
+    comment: y
+`
+	if err := os.WriteFile(path, []byte(in), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e, err := OpenEditor(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs, err := e.Rules()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refs[0].Rule.Until != "2027-01-31" {
+		t.Errorf("an unquoted date: %q", refs[0].Rule.Until)
+	}
+	if got := e.Source(refs[1]); got != path+":acknowledged[0]" {
+		t.Errorf("source: %s", got)
+	}
+	if err := e.RemoveRule(refs[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.SetUntil(refs[1], "2027-06-30"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Save(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `ignore: [] # the list
+acknowledged:
+  - namespace: db
+    until: "2027-06-30" # ticket 7
+    comment: y
+`
+	if string(data) != want {
+		t.Errorf("got:\n%s\nwant:\n%s", data, want)
+	}
+}
+
+func TestEditorSourceAfterRemove(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "konmon.yaml")
+	if err := os.WriteFile(path, []byte("ignore:\n  - namespace: a\n    comment: a\n  - namespace: b\n    comment: b\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e, err := OpenEditor(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs, err := e.Rules()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.RemoveRule(refs[0]); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.Source(refs[1]); got != path+":ignore[0]" {
+		t.Errorf("got %s, want ignore[0]", got)
+	}
+	if refs[1].Rule.Source != path+":ignore[1]" {
+		t.Errorf("the source as read: %s", refs[1].Rule.Source)
+	}
+}
