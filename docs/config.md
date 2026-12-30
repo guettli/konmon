@@ -19,6 +19,21 @@ All fields which are set must match; `check`, `resource`, `namespace`, `name`, `
 
 **Rules which hide nothing.** After the problem is fixed, or the object deleted, its rule stays and hides the next problem it happens to match. `konmon check --config konmon.yaml --unused-rules` lists, after the findings, the ignore and `acknowledged` rules (and `--ignore-finding-regex`) which match no finding of this run, which expired, and which expire within `--expiring-within` (default `14d`). Delete or renew them, but one run sees only this moment: a rule for a problem which comes back from time to time (a nightly Job, a rollout) matches nothing in between. Run it with the config files and flags of the deployed `konmon run` (`--exclude-namespace`, `--disable-check`, ...), since a rule for what a run leaves out looks unused; it does not combine with `-n` or check names. A rule only for checks which got no data (without `--use-db`, metrics-server, access to the kubelets or to Secrets) is listed as not known. `--fail-on-unused-rules` also exits 4 if it lists a rule other than those (unless there are findings for exit 1 or 2), for CI; with the default `--expiring-within` a gate fails two weeks before a rule expires, `--expiring-within 0d` turns that off. `konmon findings` cannot say this, because a running konmon does not store the findings it ignores.
 
+## Acknowledged: real problems somebody looked at
+
+An `acknowledged` rule has the fields of an ignore rule, but hides nothing: the findings it matches are still reported, alert and [escalate](#escalating-findings-which-stay) like any other. It records that somebody knows about them, often with a ticket:
+
+```yaml
+acknowledged:
+  - check: pvc-not-bound
+    namespace: db
+    name: data
+    comment: Known, the new storage class is on the way (ticket 7).
+    until: 2027-02-28   # optional: then triage asks again
+```
+
+`konmon triage` does not ask about these findings again (its key **k** writes such a rule), and `--baseline` never hides them. After `until`, the rule does not match any more and triage asks again. Use it instead of an ignore rule when the problem is real but known: the alert stays, the list of findings to triage gets shorter.
+
 ## Teaching condition polarity
 
 Most false positives of the `conditions` check are conditions of CRDs konmon does not know: is `True` or `False` healthy? Instead of ignoring them, teach konmon in the same file:
@@ -82,7 +97,7 @@ One key decides, without Enter (in a terminal; from a pipe, the answers are line
 
 - **t**, **f**, **b** teach the polarity of the condition for this resource type: `True` is healthy, `False` is healthy, or both (informational, `ignoreTypes`). **T**, **F**, **B** teach it for all resources (`*`).
 - **1**-**9** ignore with that scope, each with the number of findings it hides. The rule has no expiry.
-- **s** snoozes: an ignore rule with `until`, after 7 days (`--snooze-for`, a number of days or a date). **k** keeps a real problem (`acknowledged:`, still alerts, not asked again).
+- **s** snoozes: an ignore rule with `until`, after 7 days (`--snooze-for`, a number of days or a date). **k** keeps a real problem ([`acknowledged:`](#acknowledged-real-problems-somebody-looked-at), still alerts, not asked again).
 - The rules get a comment like `triage 2026-12-01: ignored`. **c** replaces it with your own (a line: why it is fine, a ticket). **u** undoes the last answer and asks about its group again. Both act on the last answer, which the menu names, e.g. `u) undo the last answer: Ignored these findings everywhere [1/7]`.
 - **?** shows the objects and, with `--from-db`/`--use-db`, the condition history. **n** or space: next group. **q** or Ctrl-C quits; the answers so far are saved.
 - Enter is no answer, so the habit "3, Enter" does not skip the next group. Of a paste only the first key counts.
@@ -101,4 +116,15 @@ One key decides, without Enter (in a terminal; from a pipe, the answers are line
 **Review.** `konmon triage --review` walks the ignore and `acknowledged` rules of the config file instead of the findings, with what each matches in this run: **k** keeps it, **d** drops it (with its comments, also one above it, which YAML attaches to the next item; its findings are reported again), **e** changes its expiry (a date, a number of days, or `never`), **?** lists the findings it matches. Expired rules, rules which match no finding and rules which expire within 14 days come first; a rule only for checks which got no data is shown as not known, like in `check --unused-rules`. It walks only the rules of the file it writes (the last `--config`), and runs all checks in all namespaces: give the flags of the deployed `konmon run` (`--exclude-namespace`, `--disable-check`, ...), and not `-n`, check names, `--baseline` or `--from-db` (the database does not store the findings a rule hides).
 
 In a cluster, put the file in a ConfigMap and restart konmon on changes (e.g. with [Reloader](https://github.com/stakater/Reloader)).
+
+## The life of a config file
+
+The config file is written by tools, reviewed like code and kept in git. Over time:
+
+1. **Day one.** A cluster with many findings: `konmon triage --baseline --config konmon.yaml` writes a narrow ignore rule per open finding, expiring after 90 days. Only new problems are reported from now on.
+2. **New findings.** `konmon triage --config konmon.yaml`: teach the polarity of a condition, ignore with a scope and a comment, snooze, or keep a real problem (`acknowledged`).
+3. **Review and deploy.** `git diff`, commit, and deploy the file as a ConfigMap ([Running in a cluster](deploy.md)).
+4. **Keep it honest.** `konmon check --config konmon.yaml --unused-rules`, with the flags of the deployed konmon, lists the rules which match nothing, have expired, or expire soon. `--fail-on-unused-rules` makes it a gate in a job with access to the cluster; add `--expiring-within 0d` if the gate should not fail before a rule expires.
+5. **Clean up.** `konmon triage --review --config konmon.yaml` walks the rules: drop what hides nothing, extend what is still needed, let the baseline expire. The findings of a dropped or expired rule come back for a real triage.
+6. **Fix it upstream.** konmon guessed the polarity of a CRD's condition wrong? After teaching it, `konmon report false-positive` opens a prefilled issue for the maintainers ([Improve konmon](index.md#improve-konmon)), so the next release knows it and your rule can go.
 
