@@ -23,7 +23,7 @@ ignore:
     comment: The liqo chart has no way to set resources.
 
 # A real problem somebody knows about: still reported and alerted, but
-# 'konmon triage' does not ask about it again (until the until day).
+# 'konmon triage' does not ask about it again, until the rule expires.
 acknowledged:
   - check: pvc-not-bound
     namespace: db

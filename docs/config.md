@@ -21,7 +21,7 @@ All fields which are set must match; `check`, `resource`, `namespace`, `name`, `
 
 ## Acknowledged: real problems somebody looked at
 
-An `acknowledged` rule has the fields of an ignore rule, but hides nothing: the findings it matches are still reported, alert and [escalate](#escalating-findings-which-stay) like any other. It records that somebody knows about them, often with a ticket:
+An `acknowledged` rule has the fields of an ignore rule, but hides nothing: the findings it matches are still reported, alert and [escalate](#escalating-findings-which-stay) like any other. It records, in the config file only, that somebody knows about them, often with a ticket (alerts and the web UI do not show it):
 
 ```yaml
 acknowledged:
@@ -121,10 +121,10 @@ In a cluster, put the file in a ConfigMap and restart konmon on changes (e.g. wi
 
 The config file is written by tools, reviewed like code and kept in git. Over time:
 
-1. **Day one.** A cluster with many findings: `konmon triage --baseline --config konmon.yaml` writes a narrow ignore rule per open finding, expiring after 90 days. Only new problems are reported from now on.
+1. **Day one.** A cluster with many findings: `konmon triage --baseline --config konmon.yaml` writes a narrow ignore rule per open finding, expiring after 90 days. Once deployed, only new problems are reported.
 2. **New findings.** `konmon triage --config konmon.yaml`: teach the polarity of a condition, ignore with a scope and a comment, snooze, or keep a real problem (`acknowledged`).
-3. **Review and deploy.** `git diff`, commit, and deploy the file as a ConfigMap ([Running in a cluster](deploy.md)).
-4. **Keep it honest.** `konmon check --config konmon.yaml --unused-rules`, with the flags of the deployed konmon, lists the rules which match nothing, have expired, or expire soon. `--fail-on-unused-rules` makes it a gate in a job with access to the cluster; add `--expiring-within 0d` if the gate should not fail before a rule expires.
-5. **Clean up.** `konmon triage --review --config konmon.yaml` walks the rules: drop what hides nothing, extend what is still needed, let the baseline expire. The findings of a dropped or expired rule come back for a real triage.
-6. **Fix it upstream.** konmon guessed the polarity of a CRD's condition wrong? After teaching it, `konmon report false-positive` opens a prefilled issue for the maintainers ([Improve konmon](index.md#improve-konmon)), so the next release knows it and your rule can go.
+3. **Review and deploy.** `git diff`, commit, and deploy the file as a ConfigMap; konmon reads it at startup, so restart it or let Reloader do it ([Running in a cluster](deploy.md)).
+4. **Keep it honest.** `konmon check --config konmon.yaml --unused-rules`, with the flags of the deployed konmon, lists the rules which match nothing, have expired, or expire soon. `--fail-on-unused-rules` makes it a gate (exit 4) in a job with access to the cluster. Warning and critical findings exit 1 first, acknowledged ones too, so the gate is about rules only on a cluster without such findings. Add `--expiring-within 0d` if the gate should not fail before a rule expires.
+5. **Clean up.** `konmon triage --review --config konmon.yaml` walks the rules: drop what matches nothing, extend what is still needed, let the baseline expire. The findings of a dropped or expired rule come back for a real triage.
+6. **Fix it upstream.** konmon guessed the polarity of a CRD's condition wrong? When you teach it, triage prints a link to a prefilled issue for the maintainers (or run `konmon report false-positive`, see [Improve konmon](index.md#improve-konmon)), so the next release knows it and your rule can go.
 
