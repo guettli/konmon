@@ -107,6 +107,10 @@ type checkLoop struct {
 	timeout  time.Duration
 	name     string
 	retries  int
+	// unusedRules lists the rules to clean up; failUnused also exits 4.
+	unusedRules, failUnused bool
+	expiringWithin          string
+	within                  time.Duration // parsed expiringWithin
 }
 
 func (l *checkLoop) register(f *pflag.FlagSet) {
@@ -118,6 +122,16 @@ func (l *checkLoop) register(f *pflag.FlagSet) {
 	f.StringVar(&l.name, "name", "", "Text for the summary line, to tell several terminals apart.")
 	f.IntVar(&l.retries, "retry-count", 5,
 		"Network errors before the first successful run: retry this often, a second apart. Later runs of --repeat and --while retry forever. 0: retry forever.")
+}
+
+// registerUnusedRules registers --unused-rules and its flags: only on
+// 'konmon check', a check name (orphaned) rules them out.
+func (l *checkLoop) registerUnusedRules(f *pflag.FlagSet) {
+	f.BoolVar(&l.unusedRules, "unused-rules", false,
+		"After the findings, list the rules of --config and --ignore-finding-regex which match no finding of this run (the problem may be gone), which expired, or which expire within --expiring-within: delete or renew them. "+
+			"Give the flags of the deployed konmon (--config, --exclude-namespace, --disable-check, ...): a rule for a namespace or check this run leaves out looks unused. Not with --namespace, check names, --repeat or --while.")
+	f.BoolVar(&l.failUnused, "fail-on-unused-rules", false, "Like --unused-rules, and exit 4 if it lists a rule (not one whose checks got no data), unless there is a reason for exit 1 or 2. For CI. With the default --expiring-within, a gate fails 14 days before a rule expires; --expiring-within 0d does not.")
+	f.StringVar(&l.expiringWithin, "expiring-within", "14d", "With --unused-rules: list the rules which expire within this time, as days (14d) or a duration (12h). 0d: none.")
 }
 
 var checkLoopOpts checkLoop
@@ -137,6 +151,8 @@ const (
 	errIncomplete = exitError(2)
 	// errCheckFailed: the check could not run (bad flags, no cluster).
 	errCheckFailed = exitError(3)
+	// errUnusedRules: --fail-on-unused-rules listed a rule.
+	errUnusedRules = exitError(4)
 	// errInterrupted: Ctrl-C or SIGTERM.
 	errInterrupted = exitError(130)
 )
@@ -164,10 +180,20 @@ or any finding of a check named as an argument (of the findings shown:
 with --min-severity crit, warnings do not count); 2 no such findings, but some
 resource types or API groups could not be listed (other than forbidden
 ones, which are printed); 3 konmon could not check (invalid flags, cluster
-not reachable, --timeout). A glob pattern does not name a check: 'konmon
+not reachable, --timeout); 4 with --fail-on-unused-rules, no reason for
+1 or 2, but rules to clean up. A glob pattern does not name a check: 'konmon
 check orphaned' exits 1 on orphans (a CI gate), 'konmon check' and
 'konmon check "*"' do not. When the output goes to a file or a pipe,
-a line on stderr says why the exit code is 1 or 2.
+a line on stderr says why the exit code is 1, 2 or 4.
+
+--unused-rules lists the ignore and acknowledged rules of the config files
+which match no finding of this run: the problem may be gone, or it comes
+back from time to time; check, then delete them. And the rules which
+expired, or expire within --expiring-within: renew them ('konmon triage'
+asks again about their findings) or let them go. A rule only for checks
+which got no data (without --use-db, metrics-server, the kubelets, Secrets)
+is listed as not known, and does not count for exit 4. Run it with the
+--config and the flags of the deployed 'konmon run'.
 
 --repeat runs the check again and again, --while until no warning or
 critical finding matches a regular expression: 'konmon check --while StillProvisioning;
@@ -185,7 +211,8 @@ Examples:
   konmon check -o json | jq '.findings[] | select(.severity == "critical")'
   konmon check -o wide   # resource.group, as in ignore rules
   konmon check --while . --timeout 10m   # wait until healthy
-  konmon check --repeat --ignore-younger-than 5m`,
+  konmon check --repeat --ignore-younger-than 5m
+  konmon check --config konmon.yaml --fail-on-unused-rules   # CI: a rule which hides nothing`,
 	Args: cobra.ArbitraryArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return check(cmd.Context(), cmd, args)
@@ -195,6 +222,7 @@ Examples:
 func init() {
 	checkOpts.register(checkCmd.Flags())
 	checkLoopOpts.register(checkCmd.Flags())
+	checkLoopOpts.registerUnusedRules(checkCmd.Flags())
 	rootCmd.AddCommand(checkCmd)
 }
 
@@ -216,6 +244,9 @@ type checkRun struct {
 	// not check because they read a type in a namespace which could not be
 	// listed, or the stats of a kubelet which could not be asked.
 	uncovered []string
+	// noData: per data source a check can use (the uses of the check),
+	// why konmon could not get it or got only a part.
+	noData map[string]string
 }
 
 // runChecks lists the cluster and runs the checks, like 'konmon check'.
@@ -266,6 +297,12 @@ func runChecks(ctx context.Context, o *checkOptions, only []string) (*checkRun, 
 
 	var hist checks.History
 	now := time.Now()
+	noData := map[string]string{}
+	if !o.useDB {
+		for _, source := range []string{"history", "node-boots", "usage-history"} {
+			noData[source] = "needs --use-db"
+		}
+	}
 	if engine.UsesHistory() {
 		if !o.useDB {
 			log.Warn("some checks use condition history; without --use-db they fail")
@@ -299,6 +336,7 @@ func runChecks(ctx context.Context, o *checkOptions, only []string) (*checkRun, 
 			return nil
 		}(); err != nil {
 			log.Warn("cannot read the reboots of Nodes from the database", "err", err)
+			noData["node-boots"] = "the database could not be read"
 		}
 	}
 	if engine.UsesUsageHistory() && o.useDB {
@@ -320,6 +358,7 @@ func runChecks(ctx context.Context, o *checkOptions, only []string) (*checkRun, 
 			return nil
 		}(); err != nil {
 			log.Warn("cannot read the usage history from the database", "err", err)
+			noData["usage-history"] = "the database could not be read"
 			snap.SetUsageHistoryFailed()
 		}
 	}
@@ -328,6 +367,7 @@ func runChecks(ctx context.Context, o *checkOptions, only []string) (*checkRun, 
 			snap.SetAPIServerReadyz(r)
 		} else {
 			log.Warn("cannot read the readiness of the API server (/readyz); apiserver-not-ready does not check", "err", err)
+			noData["apiserver-readyz"] = "/readyz could not be read"
 		}
 	}
 	if engine.UsesServerVersion() {
@@ -335,6 +375,7 @@ func runChecks(ctx context.Context, o *checkOptions, only []string) (*checkRun, 
 			snap.SetServerVersions([]string{v.GitVersion})
 		} else {
 			log.Warn("cannot read the version of the API server", "err", err)
+			noData["server-version"] = "the version could not be read"
 		}
 	}
 	for gvr, namespaces := range listed.PerNamespace {
@@ -355,11 +396,16 @@ func runChecks(ctx context.Context, o *checkOptions, only []string) (*checkRun, 
 		}
 		c := &volumestats.Collector{Client: core.RESTClient(), MaxAge: time.Hour}
 		updateVolumeStats(ctx, c, core, defaultVolumeStatsNodeSelector, map[string]bool{}, log)
-		if v, complete := c.Stats(now); v != nil {
+		v, complete := c.Stats(now)
+		if v != nil {
 			snap.SetVolumeStats(v, complete)
 		}
-		if d, complete := c.NodeDisks(now); d != nil {
-			snap.SetNodeDisks(d, complete)
+		d, disksComplete := c.NodeDisks(now)
+		if d != nil {
+			snap.SetNodeDisks(d, disksComplete)
+		}
+		if v == nil || d == nil || !complete || !disksComplete {
+			noData["volume-stats"] = "not every kubelet could be asked"
 		}
 	}
 	secretsGR := schema.GroupResource{Resource: "secrets"}
@@ -376,8 +422,12 @@ func runChecks(ctx context.Context, o *checkOptions, only []string) (*checkRun, 
 		if err := c.Update(ctx, now); err != nil {
 			log.Warn("cannot read Secrets (needs list on secrets); the certificates and tokens in Secrets are not checked", "err", err)
 		}
-		if creds, complete := c.Credentials(now); creds != nil {
+		creds, complete := c.Credentials(now)
+		if creds != nil {
 			snap.SetCredentials(creds, complete)
+		}
+		if creds == nil || !complete {
+			noData["credentials"] = "not every Secret could be read"
 		}
 	}
 	podsGR := schema.GroupResource{Resource: "pods"}
@@ -401,14 +451,19 @@ func runChecks(ctx context.Context, o *checkOptions, only []string) (*checkRun, 
 		case apierrors.IsNotFound(err):
 			log.Warn("metrics API (metrics.k8s.io) not available, install metrics-server; the memory use of containers is not checked")
 			l.Unavailable()
+			noData["container-usage"] = "the metrics API (metrics-server) is not installed"
 		case err != nil:
 			log.Warn("cannot read container usage from the metrics API (metrics-server); the memory use of containers is not checked", "err", err)
 			l.Failed(err)
 		default:
 			l.Set(all, now)
 		}
-		if u, complete := l.Usage(now); u != nil {
+		u, complete := l.Usage(now)
+		if u != nil {
 			snap.SetContainerUsage(u, complete)
+		}
+		if _, set := noData["container-usage"]; !set && (u == nil || !complete) {
+			noData["container-usage"] = "the metrics API (metrics-server) could not be read"
 		}
 	}
 	res, err := engine.Evaluate(ctx, snap, hist, now)
@@ -422,7 +477,7 @@ func runChecks(ctx context.Context, o *checkOptions, only []string) (*checkRun, 
 	}
 	run := &checkRun{
 		engine: engine, ignore: ignore, listed: listed, result: res, available: len(listed.Available), now: now,
-		uncovered: uncoveredNotes(res.Failures, o.filter.namespaces),
+		uncovered: uncoveredNotes(res.Failures, o.filter.namespaces), noData: noData,
 	}
 	for i := range res.Findings {
 		f := &res.Findings[i]
@@ -460,6 +515,9 @@ func check(ctx context.Context, cmd *cobra.Command, only []string) error {
 		return errors.New("--retry-count must not be negative")
 	}
 	if err := notNegative(flagValue{"--timeout", l.timeout}); err != nil {
+		return err
+	}
+	if err := l.validateUnusedRules(only, checkOpts.filter.namespaces); err != nil {
 		return err
 	}
 	if err := checkOpts.filter.validate(); err != nil {
@@ -514,9 +572,34 @@ func check(ctx context.Context, cmd *cobra.Command, only []string) error {
 			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), cmd.CommandPath()+": exit code 1: there are warning or critical findings (see the output).")
 		case errors.Is(err, errIncomplete):
 			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), cmd.CommandPath()+": exit code 2: some resource types or API groups could not be listed (see the output).")
+		case errors.Is(err, errUnusedRules):
+			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), cmd.CommandPath()+": exit code 4: there are rules to clean up (see the output).")
 		}
 	}
 	return err
+}
+
+// validateUnusedRules checks --unused-rules and the flags it needs: a
+// rule is unused only if it matches nothing in the whole run.
+func (l *checkLoop) validateUnusedRules(only, namespaces []string) error {
+	l.unusedRules = l.unusedRules || l.failUnused
+	if !l.unusedRules {
+		return nil
+	}
+	within, err := parseWithin(l.expiringWithin)
+	if err != nil {
+		return fmt.Errorf("--expiring-within: %w", err)
+	}
+	l.within = within
+	for _, c := range []struct {
+		set  bool
+		flag string
+	}{{len(namespaces) > 0, "--namespace"}, {len(only) > 0, "check names"}, {l.repeat, "--repeat"}, {l.while != "", "--while"}} {
+		if c.set {
+			return fmt.Errorf("--unused-rules needs a run of all checks in all namespaces: not with %s", c.flag)
+		}
+	}
+	return nil
 }
 
 // isTerminal reports whether w is a terminal.
@@ -735,6 +818,14 @@ func checkOnce(ctx context.Context, cmd *cobra.Command, only []string, while *re
 	}
 	l := describeListing(listed)
 	took := time.Since(start)
+	var problems []ruleProblem
+	if checkLoopOpts.unusedRules {
+		enabled := make([]string, 0, len(engine.Checks()))
+		for _, d := range engine.Checks() {
+			enabled = append(enabled, d.Name)
+		}
+		problems = run.ignore.ruleProblems(res.Findings, now, checkLoopOpts.within, enabled, checksWithoutData(engine.Checks(), run.noData))
+	}
 
 	out := cmd.OutOrStdout()
 	if checkOpts.filter.output == "json" {
@@ -743,6 +834,9 @@ func checkOnce(ctx context.Context, cmd *cobra.Command, only []string, while *re
 			PerNamespace: l.perNamespace, ForbiddenIn: l.forbiddenIn, NotCovered: append([]string{}, run.uncovered...),
 			Objects: res.Objects, Types: len(available), Checks: len(engine.Checks()), DurationMS: took.Milliseconds(),
 			Ignored: ignored, Hidden: run.hidden,
+		}
+		if checkLoopOpts.unusedRules {
+			result.RuleProblems = append([]ruleProblem{}, problems...)
 		}
 		for _, s := range shown {
 			result.Findings = append(result.Findings, toJSONFinding(s.finding))
@@ -768,6 +862,9 @@ func checkOnce(ctx context.Context, cmd *cobra.Command, only []string, while *re
 		_, _ = fmt.Fprintf(out, "%s Checked %s of %s with %s in %s: %s.%s\n", now.Format(time.TimeOnly),
 			plural(res.Objects, "object"), plural(len(available), "type"), plural(len(engine.Checks()), "check"), took.Round(time.Millisecond),
 			counts+ignoredText(ignored), name)
+		if checkLoopOpts.unusedRules {
+			printRuleProblems(out, problems, run.ignore.rules(), checkLoopOpts.within, l.partial() || len(run.uncovered) > 0)
+		}
 		// stderr: not part of the output which scripts read.
 		if lc.guessed > 0 {
 			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "GUESS: konmon does not know whether True or False is healthy for these condition types; "+
@@ -783,7 +880,48 @@ func checkOnce(ctx context.Context, cmd *cobra.Command, only []string, while *re
 		// Do not report "healthy" for a cluster which was only partly checked.
 		return matched, errIncomplete
 	}
+	if checkLoopOpts.failUnused && slices.ContainsFunc(problems, ruleProblem.counts) {
+		return matched, errUnusedRules
+	}
 	return matched, nil
+}
+
+// printRuleProblems prints the report of --unused-rules.
+func printRuleProblems(w io.Writer, problems []ruleProblem, rules int, within time.Duration, incomplete bool) {
+	if len(problems) == 0 {
+		if rules == 0 {
+			_, _ = fmt.Fprintln(w, "Rules: none (--config, --ignore-finding-regex).")
+		} else {
+			text := fmt.Sprintf("Rules: all %d match a finding of this run", rules)
+			if rules == 1 {
+				text = "Rules: the one rule matches a finding of this run"
+			}
+			if within > 0 {
+				text += ", none expires within " + formatWithin(within)
+			}
+			_, _ = fmt.Fprintln(w, text+".")
+		}
+		return
+	}
+	_, _ = fmt.Fprintf(w, "Rules to clean up (%d of %d):\n", len(problems), rules)
+	for _, p := range problems {
+		_, _ = fmt.Fprintf(w, "  %s\n", p)
+	}
+	if !slices.ContainsFunc(problems, func(p ruleProblem) bool { return p.Problem == "unused" }) {
+		return
+	}
+	if incomplete {
+		_, _ = fmt.Fprintln(w, "Not everything could be listed or checked (see above): a rule for what is missing looks unused.")
+	}
+	_, _ = fmt.Fprintln(w, "A rule which matches nothing now may be for a problem which comes back from time to time (a nightly Job, a rollout): check before you delete it.")
+}
+
+// formatWithin is 14d or 12h0m0s.
+func formatWithin(d time.Duration) string {
+	if d%(24*time.Hour) == 0 {
+		return fmt.Sprintf("%dd", d/(24*time.Hour))
+	}
+	return d.String()
 }
 
 // failing reports whether a finding makes 'konmon check' exit 1: a finding
@@ -838,11 +976,13 @@ type checkResult struct {
 	// Ignored is the number of findings dropped by ignore rules.
 	Ignored int `json:"ignored"`
 	// Hidden is the number of findings --min-severity hid.
-	Hidden     int   `json:"hidden"`
-	Objects    int   `json:"objects"`
-	Types      int   `json:"types"`
-	Checks     int   `json:"checks"`
-	DurationMS int64 `json:"durationMs"`
+	Hidden int `json:"hidden"`
+	// RuleProblems: with --unused-rules, the rules to clean up.
+	RuleProblems []ruleProblem `json:"ruleProblems,omitzero"`
+	Objects      int           `json:"objects"`
+	Types        int           `json:"types"`
+	Checks       int           `json:"checks"`
+	DurationMS   int64         `json:"durationMs"`
 }
 
 func matchGlob(s string, patterns []string) bool {

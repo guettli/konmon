@@ -255,6 +255,16 @@ func (r *IgnoreRule) Compile() error {
 	return nil
 }
 
+// ForCheck reports whether the rule can match findings of this check: its
+// check pattern matches the name (a rule without check matches any). For a
+// rule of failing checks (check: check-error), the key is the check name.
+func (r *IgnoreRule) ForCheck(name string) bool {
+	if r.Check == checks.ErrorCheck {
+		return glob(r.Key, name)
+	}
+	return glob(r.Check, name)
+}
+
 // Expired reports whether the rule's until has passed.
 func (r *IgnoreRule) Expired(now time.Time) bool {
 	return !r.until.IsZero() && !now.Before(r.until)
