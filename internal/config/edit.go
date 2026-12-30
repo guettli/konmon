@@ -115,6 +115,104 @@ func (e *Editor) addRule(list string, r *IgnoreRule) error {
 	return nil
 }
 
+// RuleRef is a rule of the ignore or acknowledged list of the file. It
+// stays valid when other rules are removed, until Restore or Revert.
+type RuleRef struct {
+	List string // ignore or acknowledged
+	// Rule is the rule as it was read, with Source "file:list[index]".
+	Rule *IgnoreRule
+	node *yaml.Node
+}
+
+// Rules returns the rules of the ignore and the acknowledged list, in the
+// order of the file.
+func (e *Editor) Rules() ([]RuleRef, error) {
+	var refs []RuleRef
+	for _, list := range []string{"ignore", "acknowledged"} {
+		seq := find(e.root, list)
+		if seq == nil || seq.Kind != yaml.SequenceNode {
+			continue
+		}
+		for i, n := range seq.Content {
+			r := &IgnoreRule{}
+			if err := n.Decode(r); err != nil {
+				return nil, fmt.Errorf("%s: %s[%d]: %w", e.path, list, i, err)
+			}
+			r.Source = fmt.Sprintf("%s:%s[%d]", e.path, list, i)
+			if err := r.Compile(); err != nil {
+				return nil, fmt.Errorf("%s: %w", r.Source, err)
+			}
+			refs = append(refs, RuleRef{List: list, Rule: r, node: n})
+		}
+	}
+	return refs, nil
+}
+
+// find returns the value of key in a mapping, or nil.
+func find(m *yaml.Node, key string) *yaml.Node {
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if m.Content[i].Value == key {
+			return m.Content[i+1]
+		}
+	}
+	return nil
+}
+
+// RemoveRule deletes the rule, with its comments, from its list. It does not
+// save.
+func (e *Editor) RemoveRule(ref RuleRef) error {
+	seq := find(e.root, ref.List)
+	if seq != nil {
+		if i := slices.Index(seq.Content, ref.node); i >= 0 {
+			seq.Content = slices.Delete(seq.Content, i, i+1)
+			return nil
+		}
+	}
+	return fmt.Errorf("%s: the rule is not in the file any more", ref.Rule.Source)
+}
+
+// SetUntil sets the last day of the rule (YYYY-MM-DD); "" removes it, so the
+// rule never expires. It does not save.
+func (e *Editor) SetUntil(ref RuleRef, until string) error {
+	seq := find(e.root, ref.List)
+	if seq == nil || !slices.Contains(seq.Content, ref.node) || ref.node.Kind != yaml.MappingNode {
+		return fmt.Errorf("%s: the rule is not in the file any more", ref.Rule.Source)
+	}
+	m := ref.node
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if m.Content[i].Value != "until" {
+			continue
+		}
+		if until == "" {
+			m.Content = slices.Delete(m.Content, i, i+2)
+		} else {
+			*m.Content[i+1] = *untilNode(until)
+		}
+		ref.Rule.Until = until
+		return ref.Rule.Compile()
+	}
+	if until == "" {
+		return nil
+	}
+	// Before the comment, where triage writes it.
+	at := len(m.Content)
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if m.Content[i].Value == "comment" {
+			at = i
+		}
+	}
+	m.Content = slices.Insert(m.Content, at, &yaml.Node{Kind: yaml.ScalarNode, Value: "until"}, untilNode(until))
+	ref.Rule.Until = until
+	return ref.Rule.Compile()
+}
+
+// untilNode is a date as AddIgnore writes it: a string, not a timestamp.
+func untilNode(until string) *yaml.Node {
+	var n yaml.Node
+	_ = n.Encode(until)
+	return &n
+}
+
 // Polarity values for Teach.
 const (
 	HealthyWhenTrue  = "healthyWhenTrue"

@@ -237,3 +237,87 @@ func TestEditorLongValueNotWrapped(t *testing.T) {
 		t.Errorf("parsed back: %+v", cfg.Ignore)
 	}
 }
+
+func TestEditorRemoveRuleAndSetUntil(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "konmon.yaml")
+	in := `# my rules
+ignore:
+  # the test namespace
+  - namespace: test
+    comment: test only
+  - check: orphaned
+    name: old
+    until: "2027-01-10"
+    comment: snoozed
+  - check: csr-pending
+    comment: no expiry yet
+acknowledged:
+  - name: db # ticket 7
+    until: "2027-01-10"
+    comment: known
+`
+	if err := os.WriteFile(path, []byte(in), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e, err := OpenEditor(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs, err := e.Rules()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sources []string
+	for _, r := range refs {
+		sources = append(sources, r.List+" "+r.Rule.Source)
+	}
+	want := []string{
+		"ignore " + path + ":ignore[0]", "ignore " + path + ":ignore[1]", "ignore " + path + ":ignore[2]",
+		"acknowledged " + path + ":acknowledged[0]",
+	}
+	if strings.Join(sources, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("got %q", sources)
+	}
+	// The refs stay valid after a rule before them is removed.
+	if err := e.RemoveRule(refs[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.SetUntil(refs[1], "2027-03-01"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.SetUntil(refs[2], "2027-02-01"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.SetUntil(refs[3], ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.RemoveRule(refs[0]); err == nil {
+		t.Error("removed a rule twice")
+	}
+	if err := e.Save(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := `# my rules
+ignore:
+  - check: orphaned
+    name: old
+    until: "2027-03-01"
+    comment: snoozed
+  - check: csr-pending
+    until: "2027-02-01"
+    comment: no expiry yet
+acknowledged:
+  - name: db # ticket 7
+    comment: known
+`
+	if string(data) != got {
+		t.Errorf("got:\n%s\nwant:\n%s", data, got)
+	}
+	if refs[1].Rule.Until != "2027-03-01" || refs[3].Rule.Until != "" {
+		t.Errorf("the rules of the refs: %q %q", refs[1].Rule.Until, refs[3].Rule.Until)
+	}
+}
