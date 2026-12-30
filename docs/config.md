@@ -17,6 +17,8 @@ All fields which are set must match; `check`, `resource`, `namespace`, `name`, `
 
 `konmon findings --config new.yaml` applies the rules to the findings a running konmon stored, to try a stricter config before deploying it (findings which the running config already ignores are not stored). See [examples/konmon.yaml](../examples/konmon.yaml).
 
+**Rules which hide nothing.** After the problem is fixed, or the object deleted, its rule stays and hides the next problem it happens to match. `konmon check --config konmon.yaml --unused-rules` lists, after the findings, the ignore and `acknowledged` rules (and `--ignore-finding-regex`) which match no finding of this run, which expired, and which expire within `--expiring-within` (default `14d`). Delete or renew them. Run it with the config files and flags of the deployed `konmon run` (`--exclude-namespace`, `--disable-check`, ...), since a rule for what a run leaves out looks unused; it does not combine with `-n` or check names. `--fail-on-unused-rules` also exits 4 if it lists a rule (unless there are findings for exit 1 or 2), for CI. `konmon findings` cannot say this, because a running konmon does not store the findings it ignores.
+
 ## Teaching condition polarity
 
 Most false positives of the `conditions` check are conditions of CRDs konmon does not know: is `True` or `False` healthy? Instead of ignoring them, teach konmon in the same file:

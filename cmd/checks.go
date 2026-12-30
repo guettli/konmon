@@ -164,12 +164,78 @@ func (ig *ignorer) ignored(f *checks.Finding, now time.Time) string {
 		return "" // a failing check is never hidden by a regex
 	}
 	for _, re := range ig.regexps {
-		// LegacySubject: a regex written for the message of an older konmon.
-		if re.MatchString(f.Subject()) || (f.LegacySubject() != "" && re.MatchString(f.LegacySubject())) {
+		if regexMatches(re, f) {
 			return "--ignore-finding-regex " + re.String()
 		}
 	}
 	return ""
+}
+
+// regexMatches reports whether --ignore-finding-regex re matches the
+// finding. LegacySubject: a regex written for the message of an older
+// konmon.
+func regexMatches(re *regexp.Regexp, f *checks.Finding) bool {
+	return re.MatchString(f.Subject()) || (f.LegacySubject() != "" && re.MatchString(f.LegacySubject()))
+}
+
+// ruleProblem is a rule somebody should look at: it matches no finding of
+// the run (the problem it was written for is gone), it expired, or it
+// expires soon.
+type ruleProblem struct {
+	Source string `json:"source"`
+	// Problem is unused, expired or expiring.
+	Problem string `json:"problem"`
+	Until   string `json:"until,omitempty"`
+	Comment string `json:"comment,omitempty"`
+}
+
+func (p ruleProblem) String() string {
+	var s string
+	switch p.Problem {
+	case "unused":
+		s = "matches no finding of this run"
+	case "expired":
+		s = "expired, it matched until " + p.Until
+	default:
+		s = "expires soon, it matches until " + p.Until
+	}
+	if p.Comment != "" {
+		s += " (" + strings.Join(strings.Fields(p.Comment), " ") + ")"
+	}
+	return p.Source + ": " + s
+}
+
+// ruleProblems returns the ignore and acknowledged rules and the
+// --ignore-finding-regex which match none of the findings, which expired,
+// or which expire within the given time (0: not reported), in the order of
+// the config. A failing check counts as a finding.
+func (ig *ignorer) ruleProblems(findings []checks.Finding, now time.Time, within time.Duration) []ruleProblem {
+	var problems []ruleProblem
+	for _, r := range slices.Concat(ig.config.Ignore, ig.config.Acknowledged) {
+		p := ruleProblem{Source: r.Source, Until: r.Until, Comment: r.Comment}
+		switch {
+		case r.Expired(now):
+			p.Problem = "expired"
+		case !slices.ContainsFunc(findings, func(f checks.Finding) bool { return r.Match(&f, now) }):
+			p.Problem = "unused"
+		case within > 0 && r.Expired(now.Add(within)):
+			p.Problem = "expiring"
+		default:
+			continue
+		}
+		problems = append(problems, p)
+	}
+	for _, re := range ig.regexps {
+		if !slices.ContainsFunc(findings, func(f checks.Finding) bool { return f.Check != checks.ErrorCheck && regexMatches(re, &f) }) {
+			problems = append(problems, ruleProblem{Source: "--ignore-finding-regex " + re.String(), Problem: "unused"})
+		}
+	}
+	return problems
+}
+
+// rules is the number of rules ruleProblems looks at.
+func (ig *ignorer) rules() int {
+	return len(ig.config.Ignore) + len(ig.config.Acknowledged) + len(ig.regexps)
 }
 
 // escalated returns the severity of a finding which is open for openFor

@@ -111,6 +111,31 @@ for i in $(seq 1 30); do
   sleep 5
 done
 
+echo "--- konmon check --unused-rules: a rule which hides the broken Pod is used, one for a namespace without findings is not"
+cat >dist/e2e-rules.yaml <<'EOF2'
+ignore:
+  - check: pod-container-waiting
+    namespace: e2e
+    comment: the broken Deployment of the e2e test
+  - namespace: e2e-gone
+    comment: a namespace which does not exist
+EOF2
+set +e
+out=$(./dist/konmon check --context "$ctx" --config dist/e2e-rules.yaml --fail-on-unused-rules)
+code=$?
+set -e
+echo "$out"
+# 1 if the broken Deployment has findings of other checks, 4 otherwise.
+if [ "$code" != 1 ] && [ "$code" != 4 ]; then
+  echo "konmon check --fail-on-unused-rules: exit $code"
+  exit 1
+fi
+if ! grep -q "e2e-rules.yaml:ignore\[1\]: matches no finding of this run" <<<"$out" ||
+  grep -q "e2e-rules.yaml:ignore\[0\]" <<<"$out" || grep "broken" <<<"$out" | grep -q "pod-container-waiting"; then
+  echo "konmon check --unused-rules: wrong report"
+  exit 1
+fi
+
 echo "--- konmon check reports a token in a kubeconfig Secret which expires in 5 days"
 b64url() { base64 -w0 | tr '+/' '-_' | tr -d '='; }
 now=$(date +%s)
