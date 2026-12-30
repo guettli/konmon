@@ -187,7 +187,8 @@ type ruleProblem struct {
 	Problem string `json:"problem"`
 	Until   string `json:"until,omitempty"`
 	Comment string `json:"comment,omitempty"`
-	// Reason: for unchecked, why the checks got no data.
+	// Reason: for unchecked, why the checks got no data; for unused, a hint
+	// if no check of the run is one the rule is for.
 	Reason string `json:"reason,omitempty"`
 }
 
@@ -198,7 +199,7 @@ func (p ruleProblem) String() string {
 	var s string
 	switch p.Problem {
 	case "unused":
-		s = "matches no finding of this run"
+		s = "matches no finding of this run" + p.Reason
 	case "unchecked":
 		s = "not known, its checks got no data: " + p.Reason
 	case "expired":
@@ -227,6 +228,9 @@ func (ig *ignorer) ruleProblems(findings []checks.Finding, now time.Time, within
 			p.Problem = "expired"
 		case !slices.ContainsFunc(findings, func(f checks.Finding) bool { return r.Match(&f, now) }):
 			p.Problem = "unused"
+			if !slices.ContainsFunc(enabled, r.ForCheck) {
+				p.Reason = "; no check of this run is one it is for (turned off?)"
+			}
 			if reason := withoutData(r, enabled, noData); reason != "" {
 				p.Problem, p.Reason = "unchecked", reason
 			}

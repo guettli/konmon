@@ -61,7 +61,8 @@ of this run it matches. The ones to look at come first: expired, matching
 no finding (the problem may be gone, or come back from time to time), and
 expiring within 14 days. A rule only for checks which got no data (without
 --use-db, metrics-server, ...) is shown as not known. Only the rules of the
-file triage writes (the last --config) are walked.
+file triage writes (the last --config) are walked. Give the flags of the
+deployed konmon: a rule for what this run leaves out matches nothing.
 
 With --baseline nothing is asked: every open finding gets a narrow ignore
 rule (this object) which expires after --baseline-until, so the cluster is
@@ -96,7 +97,8 @@ func init() {
 	triageCmd.Flags().StringVar(&triageSnoozeFor, "snooze-for", "7d", "How long s snoozes: a number of days (7d) or YYYY-MM-DD.")
 	triageCmd.Flags().BoolVar(&triageReview, "review", false,
 		"Walk the ignore and acknowledged rules of the config file instead of the findings: keep, drop or change the expiry of each. "+
-			"Expired rules, rules which match no finding of this run and rules which expire within 14 days come first. Not with --from-db, --baseline, --namespace or check names.")
+			"Expired rules, rules which match no finding of this run, rules whose checks got no data and rules which expire within 14 days come first. "+
+			"Give the flags of the deployed konmon (--exclude-namespace, --disable-check, ...). Not with --from-db, --baseline, --namespace or check names.")
 	rootCmd.AddCommand(triageCmd)
 }
 

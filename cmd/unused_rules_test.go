@@ -39,6 +39,8 @@ ignore:
     comment: only for checks without data
   - check: "*-expires-soon"
     comment: one of its checks got data
+  - check: node-reboots
+    comment: turned off
 acknowledged:
   - name: fixed
     comment: fixed meanwhile
@@ -66,6 +68,7 @@ acknowledged:
 		"konmon.yaml:ignore[3]: expires soon, it matches until 2027-01-10 (expires soon)",
 		"konmon.yaml:ignore[6]: not known, its checks got no data: volume-stats: not every kubelet could be asked (only for checks without data)",
 		"konmon.yaml:ignore[7]: matches no finding of this run (one of its checks got data)",
+		"konmon.yaml:ignore[8]: matches no finding of this run; no check of this run is one it is for (turned off?) (turned off)",
 		"konmon.yaml:acknowledged[0]: matches no finding of this run (fixed meanwhile)",
 		// A regex never hides a failing check.
 		"--ignore-finding-regex TypeError: matches no finding of this run",
@@ -78,8 +81,8 @@ acknowledged:
 			t.Errorf("problem %d: got %q, want %q", i, got[i], want[i])
 		}
 	}
-	if ig.rules() != 11 {
-		t.Errorf("rules: got %d, want 11", ig.rules())
+	if ig.rules() != 12 {
+		t.Errorf("rules: got %d, want 12", ig.rules())
 	}
 	if got[3].counts() || !got[4].counts() {
 		t.Errorf("counts: an unchecked rule must not count for exit 4, an unused one must")

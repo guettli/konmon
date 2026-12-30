@@ -61,6 +61,9 @@ func (t *triageSession) reviewRules(findings []checks.Finding, enabled []string,
 			r.problem = "expired"
 		case len(r.hides) == 0:
 			r.problem = "unused"
+			if !slices.ContainsFunc(enabled, ref.Rule.ForCheck) {
+				r.reason = "; no check of this run is one it is for (turned off?)"
+			}
 			if reason := withoutData(ref.Rule, enabled, noData); reason != "" {
 				r.problem, r.reason = "unchecked", reason
 			}
@@ -119,13 +122,13 @@ func (r *reviewRule) state() string {
 	case "expired":
 		return "expired, it matched until " + r.ref.Rule.Until
 	case "unused":
-		return "matches no finding of this run: the problem may be gone, or it comes back from time to time"
+		return "matches no finding of this run: the problem may be gone, or it comes back from time to time" + r.reason
 	case "unchecked":
 		return "not known, its checks got no data: " + r.reason
 	}
-	s := "hides " + plural(len(r.hides), "finding")
+	s := "matches " + plural(len(r.hides), "finding")
 	if r.ref.List == "acknowledged" {
-		s = "matches " + plural(len(r.hides), "finding") + " (still reported)"
+		s += " (still reported)"
 	}
 	if r.problem == "expiring" {
 		s += ", expires soon: it matches until " + r.ref.Rule.Until
@@ -157,10 +160,10 @@ func ruleText(r *config.IgnoreRule) string {
 // reviewOne asks about one rule.
 func (t *triageSession) reviewOne(i, total int, r *reviewRule) error {
 	rule := r.ref.Rule
-	t.printf("\n[%d/%d] %s\n      %s\n      %s\n      comment: %s\n", i+1, total, rule.Source, ruleText(rule), r.state(),
+	t.printf("\n[%d/%d] %s\n      %s\n      %s\n      comment: %s\n", i+1, total, t.editor.Source(r.ref), ruleText(rule), r.state(),
 		strings.Join(strings.Fields(rule.Comment), " "))
 	menu := func() {
-		t.printf("  k) keep   d) drop   e) change the expiry   ?) what it matches   n) next   q) quit\n")
+		t.printf("  k) keep, next   d) drop   e) change the expiry   ?) what it matches   q) quit\n")
 	}
 	menu()
 	for {
@@ -173,7 +176,8 @@ func (t *triageSession) reviewOne(i, total int, r *reviewRule) error {
 			return nil
 		case "d":
 			if err := t.editor.RemoveRule(r.ref); err != nil {
-				return err
+				t.printf("  %v.\n", err) // e.g. an alias of a rule: edit the file
+				continue
 			}
 			if err := t.save(); err != nil {
 				return err
@@ -215,7 +219,8 @@ func (t *triageSession) changeUntil(r *reviewRule) (done bool, err error) {
 		return true, nil
 	}
 	if err := t.editor.SetUntil(r.ref, until); err != nil {
-		return false, err
+		t.printf("  %v.\n", err)
+		return false, nil
 	}
 	if err := t.save(); err != nil {
 		return false, err

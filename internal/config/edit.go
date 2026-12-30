@@ -150,21 +150,43 @@ func (e *Editor) Rules() ([]RuleRef, error) {
 
 // find returns the value of key in a mapping, or nil.
 func find(m *yaml.Node, key string) *yaml.Node {
+	_, v := findKey(m, key)
+	return v
+}
+
+// findKey returns the key node and the value of key in a mapping, or nils.
+func findKey(m *yaml.Node, key string) (*yaml.Node, *yaml.Node) {
 	for i := 0; i+1 < len(m.Content); i += 2 {
 		if m.Content[i].Value == key {
-			return m.Content[i+1]
+			return m.Content[i], m.Content[i+1]
 		}
 	}
-	return nil
+	return nil, nil
+}
+
+// Source is "file:list[index]" of the rule as it is now: after an earlier
+// rule was removed, the index is smaller than in ref.Rule.Source.
+func (e *Editor) Source(ref RuleRef) string {
+	if seq := find(e.root, ref.List); seq != nil {
+		if i := slices.Index(seq.Content, ref.node); i >= 0 {
+			return fmt.Sprintf("%s:%s[%d]", e.path, ref.List, i)
+		}
+	}
+	return ref.Rule.Source
 }
 
 // RemoveRule deletes the rule, with its comments, from its list. It does not
 // save.
 func (e *Editor) RemoveRule(ref RuleRef) error {
-	seq := find(e.root, ref.List)
+	key, seq := findKey(e.root, ref.List)
 	if seq != nil {
 		if i := slices.Index(seq.Content, ref.node); i >= 0 {
 			seq.Content = slices.Delete(seq.Content, i, i+1)
+			if len(seq.Content) == 0 && key.LineComment != "" {
+				// "ignore: # comment" and [] on the next line is not YAML:
+				// the comment goes behind the [].
+				seq.LineComment, key.LineComment = key.LineComment, ""
+			}
 			return nil
 		}
 	}
@@ -186,7 +208,10 @@ func (e *Editor) SetUntil(ref RuleRef, until string) error {
 		if until == "" {
 			m.Content = slices.Delete(m.Content, i, i+2)
 		} else {
-			*m.Content[i+1] = *untilNode(until)
+			old := m.Content[i+1]
+			n := untilNode(until)
+			n.HeadComment, n.LineComment, n.FootComment = old.HeadComment, old.LineComment, old.FootComment
+			*old = *n
 		}
 		ref.Rule.Until = until
 		return ref.Rule.Compile()
