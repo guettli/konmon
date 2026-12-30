@@ -267,7 +267,7 @@ acknowledged:
 	if err != nil {
 		t.Fatal(err)
 	}
-	var sources []string
+	sources := make([]string, 0, len(refs))
 	for _, r := range refs {
 		sources = append(sources, r.List+" "+r.Rule.Source)
 	}
