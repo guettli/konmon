@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/dop251/goja"
@@ -238,6 +239,11 @@ func compile(src Source) (*goja.Program, error) {
 	default:
 		return nil, fmt.Errorf("%s: check files must end in .ts or .js", src.Path)
 	}
+	// With source maps on, esbuild reads the source map a sourceMappingURL
+	// comment names, any file: a check must not make konmon read one.
+	if sourceMapComment.MatchString(src.Code) {
+		return nil, fmt.Errorf("%s: a sourceMappingURL comment is not allowed in a check", src.Path)
+	}
 	res := api.Build(api.BuildOptions{
 		Stdin: &api.StdinOptions{
 			Contents: src.Code,
@@ -255,7 +261,8 @@ func compile(src Source) (*goja.Program, error) {
 		Plugins:    []api.Plugin{konmonModule},
 		// Stack traces (errors, timeouts) point to the lines of the check
 		// file, not to the bundle.
-		Sourcemap: api.SourceMapInline,
+		Sourcemap:      api.SourceMapInline,
+		SourcesContent: api.SourcesContentExclude,
 	})
 	if len(res.Errors) > 0 {
 		return nil, buildError(src.Path, res.Errors)
@@ -275,6 +282,10 @@ func compile(src Source) (*goja.Program, error) {
 	}
 	return prg, nil
 }
+
+// sourceMapComment matches a sourceMappingURL comment as esbuild and goja
+// read it (//# or //@, also in /* */).
+var sourceMapComment = regexp.MustCompile(`[#@]\s*sourceMappingURL`)
 
 // noSourceMapFiles: only the inline source map of esbuild is used, a check
 // cannot make konmon read a file.

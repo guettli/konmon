@@ -389,7 +389,7 @@ export default defineCheck({
 		t.Fatalf("want one failure, got %+v", res.Failures)
 	}
 	got := res.Failures[0].Err.Error()
-	want := "at spin (test.ts:4:11) <- outer (test.ts:7:14) <- check (test.ts:13:10)"
+	want := "check used more than 200ms of CPU time: it does too much work for one object, at spin (test.ts:4) <- outer (test.ts:7) <- check (test.ts:13)"
 	if !strings.Contains(got, want) {
 		t.Errorf("got %q, want it to contain %q", got, want)
 	}
@@ -408,8 +408,8 @@ export default defineCheck({
 });`)
 	evaluate(t, e, nil) // makes the runtimes
 	for _, rt := range e.runtimes {
-		rt.cpuClock = func() (func() time.Duration, bool) {
-			return func() time.Duration { return 5 * time.Millisecond }, true
+		rt.threadClock = func() (func() (time.Duration, bool), bool) {
+			return func() (time.Duration, bool) { return 5 * time.Millisecond, true }, true
 		}
 	}
 	start := time.Now()
@@ -421,9 +421,46 @@ export default defineCheck({
 		t.Errorf("ended after %s, before the wall-clock limit of 2s", d)
 	}
 	got := res.Failures[0].Err.Error()
-	want := "check did not finish within 2s, but got only 5ms of CPU time in it: konmon gets too little CPU"
+	want := "check did not finish within 2s although it got less than 200ms of CPU time: konmon gets too little CPU"
 	if !strings.Contains(got, want) {
 		t.Errorf("got %q, want it to contain %q", got, want)
+	}
+}
+
+// A CPU clock which cannot be read: the limit is wall-clock time.
+func TestTimeoutClockFails(t *testing.T) {
+	e := load(t, `import { defineCheck } from "konmon";
+export default defineCheck({
+  name: "noclock",
+  match: { resources: ["pods"] },
+  check() {
+    for (;;) {}
+  },
+});`)
+	evaluate(t, e, nil) // makes the runtimes
+	for _, rt := range e.runtimes {
+		rt.threadClock = func() (func() (time.Duration, bool), bool) {
+			n := 0
+			return func() (time.Duration, bool) { n++; return 0, n == 1 }, true
+		}
+	}
+	start := time.Now()
+	res := evaluate(t, e, []Item{pod("a")})
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("ended after %s, want the wall-clock limit of 200ms", d)
+	}
+	if len(res.Failures) != 1 || !strings.Contains(res.Failures[0].Err.Error(), "check took longer than 200ms") {
+		t.Fatalf("want a timeout of wall-clock time, got %+v", res.Failures)
+	}
+}
+
+// esbuild would read the file a sourceMappingURL comment names.
+func TestSourceMapCommentRejected(t *testing.T) {
+	for _, c := range []string{"//# sourceMappingURL=file:///etc/hostname", "/*@ sourceMappingURL=/etc/hostname */"} {
+		_, err := Load(nil, []Source{{Path: "test.js", Code: c + "\nexport default 1;"}}, Options{})
+		if err == nil || !strings.Contains(err.Error(), "sourceMappingURL comment is not allowed") {
+			t.Errorf("%s: got %v", c, err)
+		}
 	}
 }
 

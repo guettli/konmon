@@ -48,7 +48,7 @@ func (c *checkFlags) register(f *pflag.FlagSet) {
 	f.StringSliceVar(&c.excludeNamespaces, "exclude-namespace", nil, "Namespaces to ignore (not stored, not checked). Comma-separated, glob patterns allowed.")
 	f.StringSliceVar(&c.excludeResources, "exclude-resource", []string{"leases.coordination.k8s.io", "endpointslices.discovery.k8s.io", "events.events.k8s.io"},
 		"Resource types not to check or store, as resource.group (core: resource). Comma-separated, glob patterns allowed. A check can still read them if it lists them in reads. Of Secrets and the tokens of Rancher, only the metadata is read, and only for a check which names them.")
-	f.DurationVar(&c.timeout, "check-timeout", time.Second, "Limit of CPU time for one call of a check function. Time spent waiting for a CPU does not count; the wall-clock limit is 10 times this.")
+	f.DurationVar(&c.timeout, "check-timeout", time.Second, "Limit of CPU time for one call of a check function (on Linux; elsewhere wall-clock time). Time spent waiting for a CPU does not count; the wall-clock limit is 10 times this.")
 }
 
 // engine loads the core checks and the checks of --checks. only (glob
