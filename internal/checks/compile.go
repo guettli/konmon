@@ -240,8 +240,8 @@ func compile(src Source) (*goja.Program, error) {
 	}
 	res := api.Build(api.BuildOptions{
 		Stdin: &api.StdinOptions{
-			Contents:   src.Code,
-			Loader:     loader,
+			Contents: src.Code,
+			Loader:   loader,
 			// goja resolves the source of the map relative to src.Path.
 			Sourcefile: filepath.Base(src.Path),
 		},
