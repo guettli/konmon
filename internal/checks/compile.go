@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/dop251/goja"
+	"github.com/dop251/goja/parser"
 	"github.com/evanw/esbuild/pkg/api"
 )
 
@@ -241,7 +242,8 @@ func compile(src Source) (*goja.Program, error) {
 		Stdin: &api.StdinOptions{
 			Contents:   src.Code,
 			Loader:     loader,
-			Sourcefile: src.Path,
+			// goja resolves the source of the map relative to src.Path.
+			Sourcefile: filepath.Base(src.Path),
 		},
 		Bundle:     true,
 		Format:     api.FormatIIFE,
@@ -251,6 +253,9 @@ func compile(src Source) (*goja.Program, error) {
 		Write:      false,
 		LogLevel:   api.LogLevelSilent,
 		Plugins:    []api.Plugin{konmonModule},
+		// Stack traces (errors, timeouts) point to the lines of the check
+		// file, not to the bundle.
+		Sourcemap: api.SourceMapInline,
 	})
 	if len(res.Errors) > 0 {
 		return nil, buildError(src.Path, res.Errors)
@@ -260,11 +265,21 @@ func compile(src Source) (*goja.Program, error) {
 	}
 	// Strict mode: writes to the read-only objects throw instead of being
 	// ignored silently.
-	prg, err := goja.Compile(src.Path, string(res.OutputFiles[0].Contents), true)
+	ast, err := parser.ParseFile(nil, src.Path, string(res.OutputFiles[0].Contents), 0, parser.WithSourceMapLoader(noSourceMapFiles))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", src.Path, err)
+	}
+	prg, err := goja.CompileAST(ast, true)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", src.Path, err)
 	}
 	return prg, nil
+}
+
+// noSourceMapFiles: only the inline source map of esbuild is used, a check
+// cannot make konmon read a file.
+func noSourceMapFiles(path string) ([]byte, error) {
+	return nil, fmt.Errorf("source map %s: only inline source maps are read", path)
 }
 
 // konmonModule makes "konmon" the only module a check can import. Checks

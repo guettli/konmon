@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -83,6 +84,8 @@ type jsRuntime struct {
 	dateCtor *goja.Object
 	// broken is set if preparing an evaluation failed; all calls fail.
 	broken error
+	// cpuClock measures the CPU time of a call (threadCPU; tests replace it).
+	cpuClock func() (func() time.Duration, bool)
 }
 
 type loadedCheck struct {
@@ -94,10 +97,68 @@ type loadedCheck struct {
 	base *goja.Object
 }
 
-var errTimeout = errors.New("timeout")
+// wallFactor: the wall-clock limit of a call is this times its CPU time
+// limit (Options.Timeout).
+const wallFactor = 10
+
+// maxStackFrames is the number of frames a timeout error shows.
+const maxStackFrames = 8
+
+// timeoutError tells which limit a call hit and where the check was.
+type timeoutError struct {
+	limit, wallLimit time.Duration
+	cpu, wall        time.Duration
+	// cpuKnown is false if the CPU time of the thread could not be read:
+	// cpu is then the wall-clock time.
+	cpuKnown bool
+	stack    string
+}
+
+func (e *timeoutError) Error() string {
+	var msg string
+	switch {
+	case !e.cpuKnown:
+		msg = fmt.Sprintf("check took longer than %s", e.limit)
+	case e.cpu >= e.limit:
+		msg = fmt.Sprintf("check used more than %s of CPU time (it ran %s): it does too much work for one object", e.limit, round(e.wall))
+	default:
+		msg = fmt.Sprintf("check did not finish within %s, but got only %s of CPU time in it: konmon gets too little CPU (raise its CPU request, or the node is overloaded)", e.wallLimit, round(e.cpu))
+	}
+	if e.stack != "" {
+		msg += ", at " + e.stack
+	}
+	return msg
+}
+
+func round(d time.Duration) time.Duration {
+	if d >= time.Second {
+		return d.Round(10 * time.Millisecond)
+	}
+	return d.Round(time.Millisecond)
+}
+
+// formatStack formats the innermost frames of a JavaScript stack in one line:
+// "fn (file.ts:12:3) <- caller (file.ts:40:5)".
+func formatStack(frames []goja.StackFrame) string {
+	parts := make([]string, 0, min(len(frames), maxStackFrames)+1)
+	for i := range frames {
+		if len(parts) == maxStackFrames {
+			parts = append(parts, "...")
+			break
+		}
+		f := &frames[i]
+		p := f.Position()
+		if p.Filename == "" {
+			parts = append(parts, f.FuncName())
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("%s (%s:%d:%d)", f.FuncName(), p.Filename, p.Line, p.Column))
+	}
+	return strings.Join(parts, " <- ")
+}
 
 func newRuntime(defs []*Definition, opts Options) (*jsRuntime, error) {
-	rt := &jsRuntime{vm: goja.New(), opts: opts, byName: map[string]*loadedCheck{}}
+	rt := &jsRuntime{vm: goja.New(), opts: opts, byName: map[string]*loadedCheck{}, cpuClock: threadCPU}
 	// Checks must give the same result for the same input: Date and
 	// Math.random are deterministic.
 	rt.vm.SetTimeSource(func() time.Time { return rt.now })
@@ -962,22 +1023,46 @@ func (rt *jsRuntime) call(lc *loadedCheck, obj goja.Value, resource *goja.Object
 	}
 	rt.current = lc
 	rt.rand = 0x9E3779B97F4A7C15
+	// The limit is CPU time of the call: a process which waits for a CPU
+	// (a busy node, a small CPU request) must not fail its checks. The
+	// wall-clock limit ends a call which gets almost no CPU.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	cpu, cpuOK := rt.cpuClock()
+	start := time.Now()
+	limit, wallLimit := rt.opts.Timeout, rt.opts.Timeout*wallFactor
 	// A timer which fires just after the call ended must not interrupt the
 	// next call: done is checked under the lock.
 	var mu sync.Mutex
 	done := false
-	timer := time.AfterFunc(rt.opts.Timeout, func() {
+	var timer *time.Timer
+	var watch func()
+	watch = func() {
 		mu.Lock()
 		defer mu.Unlock()
-		if !done {
-			rt.vm.Interrupt(errTimeout)
+		if done {
+			return
 		}
-	})
+		wall := time.Since(start)
+		used := wall
+		if cpuOK {
+			used = cpu()
+		}
+		if used < limit && wall < wallLimit {
+			next := min(limit-used, wallLimit-wall)
+			timer = time.AfterFunc(max(next, time.Millisecond), watch)
+			return
+		}
+		rt.vm.Interrupt(&timeoutError{limit: limit, wallLimit: wallLimit, cpu: used, wall: wall, cpuKnown: cpuOK})
+	}
+	mu.Lock()
+	timer = time.AfterFunc(limit, watch)
+	mu.Unlock()
 	defer func() {
 		mu.Lock()
 		done = true
-		mu.Unlock()
 		timer.Stop()
+		mu.Unlock()
 		rt.vm.ClearInterrupt()
 		rt.current = nil
 		if r := recover(); r != nil {
@@ -988,7 +1073,10 @@ func (rt *jsRuntime) call(lc *loadedCheck, obj goja.Value, resource *goja.Object
 	if err != nil {
 		var ie *goja.InterruptedError
 		if errors.As(err, &ie) {
-			return nil, fmt.Errorf("check took longer than %s", rt.opts.Timeout)
+			if te, ok := ie.Value().(*timeoutError); ok {
+				te.stack = formatStack(ie.Stack())
+				return nil, te
+			}
 		}
 		return nil, err
 	}

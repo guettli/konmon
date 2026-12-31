@@ -41,7 +41,7 @@ konmon orphaned [flags]
 
 ```
       --check-param stringArray            Override a check parameter: check.param=value, e.g. pod-container-restarts.restarts=10. The check may be a glob pattern: it sets the param on every matching check which has it, e.g. '*-expires-soon.warningDays=21'. Can be given multiple times.
-      --check-timeout duration             Time limit for one call of a check function. (default 1s)
+      --check-timeout duration             Limit of CPU time for one call of a check function. Time spent waiting for a CPU does not count; the wall-clock limit is 10 times this. (default 1s)
       --checks stringArray                 Directory with own checks (*.ts, *.js). A check with the name of a core check replaces it. Can be given multiple times.
       --config stringArray                 Config file with ignore rules and condition polarity (YAML, see docs/config.md). Can be given multiple times: the rules are merged.
       --context string                     Kubeconfig context to use. Default: current context.
