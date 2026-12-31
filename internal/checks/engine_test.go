@@ -345,7 +345,7 @@ export default defineCheck({
 });`)
 	res := evaluate(t, e, []Item{pod("dup"), pod("fine"), pod("loop"), pod("nomsg"), pod("throw")})
 	want := map[string]string{
-		"uid-dup": "two findings", "uid-loop": "longer than", "uid-nomsg": "message", "uid-throw": "boom",
+		"uid-dup": "two findings", "uid-loop": "used more than 200ms of CPU time", "uid-nomsg": "message", "uid-throw": "boom",
 	}
 	if len(res.Failures) != len(want) {
 		t.Fatalf("want %d failures, got %+v", len(want), res.Failures)
@@ -363,6 +363,104 @@ export default defineCheck({
 	}
 	if ok == nil || ok.UID != "uid-fine" || !ok.Since.Equal(time.Date(2025, 12, 31, 23, 0, 0, 0, time.UTC)) {
 		t.Fatalf("finding of the good object: %+v", ok)
+	}
+}
+
+// A timeout names the frames of the check file, mapped to its lines.
+func TestTimeoutStack(t *testing.T) {
+	e := load(t, `import { defineCheck } from "konmon";
+function spin(): number {
+  let n = 0;
+  for (;;) n++;
+}
+function outer(): number {
+  return spin();
+}
+export default defineCheck({
+  name: "slow",
+  match: { resources: ["pods"] },
+  check() {
+    outer();
+    return [];
+  },
+});`)
+	res := evaluate(t, e, []Item{pod("a")})
+	if len(res.Failures) != 1 {
+		t.Fatalf("want one failure, got %+v", res.Failures)
+	}
+	got := res.Failures[0].Err.Error()
+	want := "check used more than 200ms of CPU time: it does too much work for one object, at spin (test.ts:4) <- outer (test.ts:7) <- check (test.ts:13)"
+	if !strings.Contains(got, want) {
+		t.Errorf("got %q, want it to contain %q", got, want)
+	}
+}
+
+// A call which waits for a CPU is not a slow check: only the wall-clock limit
+// ends it, and the error says that konmon got too little CPU.
+func TestTimeoutStarved(t *testing.T) {
+	e := load(t, `import { defineCheck } from "konmon";
+export default defineCheck({
+  name: "starved",
+  match: { resources: ["pods"] },
+  check() {
+    for (;;) {}
+  },
+});`)
+	evaluate(t, e, nil) // makes the runtimes
+	for _, rt := range e.runtimes {
+		rt.threadClock = func() (func() (time.Duration, bool), bool) {
+			return func() (time.Duration, bool) { return 5 * time.Millisecond, true }, true
+		}
+	}
+	start := time.Now()
+	res := evaluate(t, e, []Item{pod("a")})
+	if len(res.Failures) != 1 {
+		t.Fatalf("want one failure, got %+v", res.Failures)
+	}
+	if d := time.Since(start); d < 2*time.Second {
+		t.Errorf("ended after %s, before the wall-clock limit of 2s", d)
+	}
+	got := res.Failures[0].Err.Error()
+	want := "check did not finish within 2s although it got less than 200ms of CPU time: konmon gets too little CPU"
+	if !strings.Contains(got, want) {
+		t.Errorf("got %q, want it to contain %q", got, want)
+	}
+}
+
+// A CPU clock which cannot be read: the limit is wall-clock time.
+func TestTimeoutClockFails(t *testing.T) {
+	e := load(t, `import { defineCheck } from "konmon";
+export default defineCheck({
+  name: "noclock",
+  match: { resources: ["pods"] },
+  check() {
+    for (;;) {}
+  },
+});`)
+	evaluate(t, e, nil) // makes the runtimes
+	for _, rt := range e.runtimes {
+		rt.threadClock = func() (func() (time.Duration, bool), bool) {
+			n := 0
+			return func() (time.Duration, bool) { n++; return 0, n == 1 }, true
+		}
+	}
+	start := time.Now()
+	res := evaluate(t, e, []Item{pod("a")})
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("ended after %s, want the wall-clock limit of 200ms", d)
+	}
+	if len(res.Failures) != 1 || !strings.Contains(res.Failures[0].Err.Error(), "check took longer than 200ms") {
+		t.Fatalf("want a timeout of wall-clock time, got %+v", res.Failures)
+	}
+}
+
+// esbuild would read the file a sourceMappingURL comment names.
+func TestSourceMapCommentRejected(t *testing.T) {
+	for _, c := range []string{"//# sourceMappingURL=file:///etc/hostname", "/*@ sourceMappingURL=/etc/hostname */"} {
+		_, err := Load(nil, []Source{{Path: "test.js", Code: c + "\nexport default 1;"}}, Options{})
+		if err == nil || !strings.Contains(err.Error(), "sourceMappingURL comment is not allowed") {
+			t.Errorf("%s: got %v", c, err)
+		}
 	}
 }
 

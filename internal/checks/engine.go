@@ -36,7 +36,9 @@ type Options struct {
 	// plain string). The check name may be a glob pattern: the param is
 	// set on every matching check which has it (see resolveParams).
 	Params map[string]map[string]string
-	// Timeout is the limit for one call of a check function.
+	// Timeout is the limit of CPU time for one call of a check function (on
+	// Linux; elsewhere wall-clock time). The wall-clock limit is wallFactor
+	// times this.
 	Timeout time.Duration
 	// Workers is the number of JavaScript runtimes; 0 means GOMAXPROCS.
 	Workers int
