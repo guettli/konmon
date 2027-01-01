@@ -9,7 +9,7 @@ Reports resources which neither a controller nor a GitOps tool manages: created 
 | Severity | info |
 | Default | off (`--enable-check orphaned` turns it on) |
 | Runs on | all types, also `secrets`, except `events`, `events.events.k8s.io`, `bindings` |
-| Reads | `helmcharts.helm.cattle.io`, `statefulsets.apps` |
+| Reads | `helmcharts.helm.cattle.io`, `deployments.apps`, `statefulsets.apps`, `daemonsets.apps` |
 | Ported from | korphan |
 | Source | [orphaned.ts](../../checks/orphaned.ts), [orphaned.md](../../checks/orphaned.md), [orphaned.test.yaml](../../checks/orphaned.test.yaml) |
 
@@ -24,6 +24,7 @@ A resource is managed, and not reported, if it:
 - was created by the control plane, the kubelet or the distribution (RKE2's bootstrap RBAC and NetworkPolicies, Calico's defaults, what `argocd cluster add` creates);
 - belongs to a Helm release of a HelmChart (the helm-controller of k3s and RKE2) which is managed itself, or to a system chart Rancher installs itself (fleet, rancher-webhook, in their `cattle-*` namespace). A plain `helm install`, Rancher itself and apps of the Rancher UI are reported;
 - is reconciled by an operator which sets no `ownerReference`: a label in the domain of an installed operator's API group, cert-manager Secrets, GitOps credentials, leader-election ConfigMaps, istiod's CA, kinds on the skip list. Rancher counts as such an operator for what only Rancher itself wrote in its own places (cattle.io groups and CRDs, its namespaces and roles), unless a user created it through the Rancher API (`field.cattle.io/creatorId`);
+- was written only by controllers which run in the cluster: each field manager in `metadata.managedFields` (without writes to a subresource) is named like a Deployment, StatefulSet or DaemonSet, or like one of their containers or images (`fleetagent` for the Deployment `fleet-agent`, the kubebuilder default `manager` for a container `manager`). kubectl commands which only change objects (`kubectl-edit`, `kubectl-patch`, `kubectl-label`, ...) are left out: editing what a controller made is drift, not an orphan. A write by a client of a person keeps the object reported, even if a workload has the same name: any other kubectl command (`kubectl-client-side-apply`, `kubectl-create`), `helm`, `curl`, `Go-http-client`, `python-requests`, `OpenAPI-Generator`, `Mozilla`, `k9s`. A tool of your own which runs in the cluster and writes under its container's name is taken for a controller;
 - is a PersistentVolumeClaim of a `volumeClaimTemplate` of an existing StatefulSet, within its replicas.
 
 A Pod or Job without owner is only reported once it is older than `maxDebugPodAge`: `kubectl run` for debugging is fine for a while. A finished Job with `ttlSecondsAfterFinished` is never reported: it deletes itself.
@@ -54,7 +55,7 @@ Change them with `--check-param orphaned.NAME=VALUE`.
 From the test cases in [orphaned.test.yaml](../../checks/orphaned.test.yaml), which CI runs (`konmon checks test`). Their clock is 2026-01-01T00:00:00Z, unless a case sets `now`.
 
 <details markdown="1">
-<summary>Reported in the tests (54)</summary>
+<summary>Reported in the tests (58)</summary>
 
 - hand-made ConfigMap: `not managed by a controller or GitOps tool`
 - hand-made Secret with a kubernetes.io label only: `not managed by a controller or GitOps tool`
@@ -77,6 +78,10 @@ From the test cases in [orphaned.test.yaml](../../checks/orphaned.test.yaml), wh
 - a GitOps manager of the status only does not count: `not managed by a controller or GitOps tool`
 - field managers give hints: `not managed by a controller or GitOps tool; likely: kubectl apply, manager kubectl-edit`
 - the field manager helm adds no second helm hint: `not managed by a controller or GitOps tool; likely: helm release app/web`
+- written by a controller and applied with kubectl: `not managed by a controller or GitOps tool; likely: manager manager, kubectl apply`
+- a client of a person wins over a workload of the same name: `not managed by a controller or GitOps tool; likely: manager curl`
+- a plain helm install from a Pod in the cluster is still reported: `not managed by a controller or GitOps tool; likely: helm`
+- a writer which is no workload in the cluster: `not managed by a controller or GitOps tool; likely: manager manager, manager my-tool`
 - maxDebugPodAge: `Job without owner, older than 30m`
 - Pod without creationTimestamp counts as old: `Pod without owner, older than 2h`
 - ignoreNames does not match across the class: `not managed by a controller or GitOps tool`
@@ -114,7 +119,7 @@ From the test cases in [orphaned.test.yaml](../../checks/orphaned.test.yaml), wh
 </details>
 
 <details markdown="1">
-<summary>Not reported in the tests (85)</summary>
+<summary>Not reported in the tests (89)</summary>
 
 - owned
 - Flux label while Flux runs in another cluster
@@ -155,6 +160,10 @@ From the test cases in [orphaned.test.yaml](../../checks/orphaned.test.yaml), wh
 - claim with start ordinal
 - CRD written by argocd-controller without tracking annotation
 - Flux server-side apply without labels
+- written by a controller named like its Deployment
+- written by a controller named like its container
+- written by a controller named like its image, of a DaemonSet
+- a controller's object edited with kubectl later
 - managerAnnotations accepts plain helm installs
 - managerLabels
 - fieldManagers
