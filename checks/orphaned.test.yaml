@@ -514,6 +514,158 @@ cases:
     expect:
       - message: "not managed by a controller or GitOps tool; likely: helm release app/web"
         group: "helm release app/web is not managed by a controller or GitOps tool"
+  # Written only by controllers in the cluster (controllerWritten).
+  - name: written by a controller named like its Deployment
+    resource: secrets
+    object:
+      kind: Secret
+      metadata:
+        name: fleet-agent
+        namespace: cattle-fleet-system
+        managedFields: [{manager: fleetagent, operation: Update}]
+    related:
+      - resource: deployments.apps
+        object:
+          kind: Deployment
+          metadata: {name: fleet-agent, namespace: cattle-fleet-system}
+    expect: []
+  - name: written by a controller named like its container
+    resource: secrets
+    object:
+      kind: Secret
+      metadata:
+        name: cattle-webhook-tls
+        namespace: cattle-system
+        managedFields: [{manager: webhook, operation: Update}]
+    related:
+      - resource: deployments.apps
+        object:
+          kind: Deployment
+          metadata: {name: rancher-webhook, namespace: cattle-system}
+          spec:
+            template:
+              spec:
+                containers: [{name: webhook, image: rancher/rancher-webhook:v0.7.1}]
+    expect: []
+  - name: written by a controller named like its image, of a DaemonSet
+    resource: configmaps
+    object:
+      kind: ConfigMap
+      metadata:
+        name: state
+        namespace: net
+        managedFields: [{manager: cni-agent, operation: Apply}]
+    related:
+      - resource: daemonsets.apps
+        object:
+          kind: DaemonSet
+          metadata: {name: agent, namespace: net}
+          spec:
+            template:
+              spec:
+                containers: [{name: main, image: "ghcr.io/example/cni-agent:v1.2@sha256:0123"}]
+    expect: []
+  - name: a controller's object edited with kubectl later
+    resource: configmaps
+    object:
+      kind: ConfigMap
+      metadata:
+        name: state
+        namespace: app
+        managedFields:
+          - {manager: manager, operation: Update}
+          - {manager: kubectl-edit, operation: Update}
+          - {manager: kube-controller-manager, operation: Update}
+    related:
+      - resource: statefulsets.apps
+        object:
+          kind: StatefulSet
+          metadata: {name: operator, namespace: app}
+          spec:
+            template:
+              spec:
+                containers: [{name: manager, image: example/operator:v1}]
+    expect: []
+  - name: written by a controller and applied with kubectl
+    resource: configmaps
+    object:
+      kind: ConfigMap
+      metadata:
+        name: state
+        namespace: app
+        managedFields:
+          - {manager: manager, operation: Update}
+          - {manager: kubectl-client-side-apply, operation: Update}
+    related:
+      - resource: deployments.apps
+        object:
+          kind: Deployment
+          metadata: {name: operator, namespace: app}
+          spec:
+            template:
+              spec:
+                containers: [{name: manager}]
+    expect:
+      - {message: "not managed by a controller or GitOps tool; likely: manager manager, kubectl apply"}
+  - name: a client of a person wins over a workload of the same name
+    resource: statefulsets.apps
+    object:
+      kind: StatefulSet
+      metadata:
+        name: demo
+        namespace: demo
+        managedFields: [{manager: curl, operation: Update}]
+    related:
+      - resource: deployments.apps
+        object:
+          kind: Deployment
+          metadata: {name: probe, namespace: monitoring}
+          spec:
+            template:
+              spec:
+                containers: [{name: curl, image: curlimages/curl:8.11.0}]
+    expect:
+      - {message: "not managed by a controller or GitOps tool; likely: manager curl"}
+  - name: a plain helm install from a Pod in the cluster is still reported
+    resource: configmaps
+    object:
+      kind: ConfigMap
+      metadata:
+        name: x
+        namespace: app
+        managedFields: [{manager: helm, operation: Update}]
+    related:
+      - resource: deployments.apps
+        object:
+          kind: Deployment
+          metadata: {name: ci-runner, namespace: ci}
+          spec:
+            template:
+              spec:
+                containers: [{name: helm, image: alpine/helm:3.16.2}]
+    expect:
+      - {message: "not managed by a controller or GitOps tool; likely: helm"}
+  - name: a writer which is no workload in the cluster
+    resource: configmaps
+    object:
+      kind: ConfigMap
+      metadata:
+        name: x
+        namespace: app
+        managedFields:
+          - {manager: manager, operation: Update}
+          - {manager: my-tool, operation: Apply}
+    related:
+      - resource: deployments.apps
+        object:
+          kind: Deployment
+          metadata: {name: operator, namespace: app}
+          spec:
+            template:
+              spec:
+                containers: [{name: manager}]
+    expect:
+      - {message: "not managed by a controller or GitOps tool; likely: manager manager, manager my-tool"}
   # Params.
   - name: managerAnnotations accepts plain helm installs
     resource: deployments.apps

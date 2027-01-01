@@ -653,6 +653,93 @@ function operatorOwned(obj: KubeObject, group: string, ctx: Context<Params>, cl:
   return operatorLabel(labels, cl) !== null;
 }
 
+// Field managers of clients a person runs: kubectl (every kubectl-*
+// manager), a plain helm install, HTTP clients and the browser (a
+// dashboard). They win over a workload of the same name: the guard's own
+// curl container does not make curl a controller.
+const humanClients = new Set([
+  "helm",
+  "Helm",
+  "curl",
+  "Go-http-client",
+  "python-requests",
+  "OpenAPI-Generator",
+  "Mozilla",
+  "k9s",
+]);
+
+// kubectl commands which only change objects others created. A person who
+// edits what a controller made causes drift, not an orphan.
+const modifyOnly = new Set([
+  "kubectl-patch",
+  "kubectl-label",
+  "kubectl-annotate",
+  "kubectl-edit",
+  "kubectl-set",
+  "kubectl-scale",
+  "kubectl-rollout",
+  "kubectl-taint",
+  "kubectl-cordon",
+]);
+
+const workloads = ["deployments.apps", "statefulsets.apps", "daemonsets.apps"];
+
+// A field manager or workload name, comparable: fleetagent is the manager
+// of the Deployment fleet-agent.
+function normName(s: string): string {
+  return s
+    .replace(/@.*$/, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+}
+
+// The name of an image without registry, tag and digest.
+function imageName(image: string): string {
+  const path = image.split("@")[0];
+  const last = path.slice(path.lastIndexOf("/") + 1);
+  return last.split(":")[0];
+}
+
+// The names of the workloads in the cluster: of each Deployment,
+// StatefulSet and DaemonSet its name, and of its containers the name and
+// image. Filled on first use in an evaluation.
+function workloadNames(ctx: Context<Params>, cl: Cluster): Set<string> {
+  if (!cl.workloads) {
+    const names = new Set<string>();
+    const add = (s: string | undefined) => {
+      const n = normName(s ?? "");
+      if (n) names.add(n);
+    };
+    for (const r of workloads) {
+      if (!ctx.has(r)) continue;
+      for (const w of ctx.list(r)) {
+        add(w.metadata.name);
+        for (const c of w.spec?.template?.spec?.containers ?? []) {
+          add(c.name);
+          if (typeof c.image === "string") add(imageName(c.image));
+        }
+      }
+    }
+    cl.workloads = names;
+  }
+  return cl.workloads;
+}
+
+// Written only by controllers which run in the cluster, by no client of a
+// person. The writers which could have created the object are the field
+// managers without modifyOnly and the common ones; each must be named like
+// a workload (fleetagent: the Deployment fleet-agent). konmon keeps no
+// times of managedFields, so the creator itself is not known: every
+// writer counts, and a person's write keeps the object reported.
+function controllerWritten(obj: KubeObject, ctx: Context<Params>, cl: Cluster): boolean {
+  const writers = fieldManagers(obj).filter((m) => !modifyOnly.has(m));
+  if (writers.some((m) => m.startsWith("kubectl") || humanClients.has(m))) return false;
+  const creators = writers.filter((m) => !commonFieldManagers.has(m) && !m.startsWith("k3s-supervisor@"));
+  if (creators.length === 0) return false;
+  const names = workloadNames(ctx, cl);
+  return creators.every((m) => names.has(normName(m)));
+}
+
 // How the object most likely got into the cluster, so you know where to
 // look. None of these make it managed.
 function hints(obj: KubeObject): string[] {
@@ -700,6 +787,8 @@ type Cluster = {
   // The releases of managed HelmCharts ("namespace/name"), filled on first
   // use in an evaluation.
   helmReleases?: Set<string>;
+  // The workload names of controllerWritten, filled on first use.
+  workloads?: Set<string>;
   // The types of Flux which reference Secrets.
   fluxTypes: string[];
   // Whether a label domain belongs to an installed operator's API group,
@@ -754,7 +843,7 @@ export default defineCheck<Params>({
   },
   // Watched even with --exclude-resource, and findings are held while the
   // HelmCharts sync (helmChartRelease).
-  reads: [helmCharts, statefulSets],
+  reads: [helmCharts, ...workloads],
   params: {
     maxDebugPodAge: "2h",
     managerLabels: [],
@@ -778,6 +867,7 @@ export default defineCheck<Params>({
     if (marked(obj, cl, p)) return [];
     if (kubeInternal(obj, group)) return [];
     if (operatorOwned(obj, group, ctx, cl)) return [];
+    if (controllerWritten(obj, ctx, cl)) return [];
     if (p.ignoreNames.some((g) => glob(g)?.test(meta.name))) return [];
 
     const ignore = annotations[ignoreAnnotation];
